@@ -10,7 +10,7 @@ if [ "$1" = undo ]; then
   "$ADB" -s $S shell input keyevent KEYCODE_HOME
   echo "### OLD HOME SCREEN BACK"; exit 0
 fi
-"$ADB" -s $S shell cmd package set-home-activity com.glasshome.launcher/.MainActivity
+"$ADB" -s $S shell cmd package set-home-activity com.glasshome.launcher/.HomeEntry
 "$ADB" -s $S shell input keyevent KEYCODE_HOME
 sleep 2
 "$ADB" -s $S shell am force-stop com.dofun.variety

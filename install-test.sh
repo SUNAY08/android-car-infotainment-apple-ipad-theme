@@ -27,7 +27,7 @@ fi
 echo "### installing"
 "$ADB" -s $S install -r GlassHome.apk || { echo "### retrying without streaming"; sleep 2; "$ADB" -s $S install --no-streaming -r GlassHome.apk; } || exit 1
 # a new version of a home app makes Android forget the default home ("Just once / Always"): set it again
-"$ADB" -s $S shell cmd package set-home-activity $P/.MainActivity
+"$ADB" -s $S shell cmd package set-home-activity $P/.HomeEntry
 echo "### permissions"
 for perm in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION WRITE_SECURE_SETTINGS READ_CONTACTS CALL_PHONE READ_EXTERNAL_STORAGE; do
   "$ADB" -s $S shell pm grant $P android.permission.$perm

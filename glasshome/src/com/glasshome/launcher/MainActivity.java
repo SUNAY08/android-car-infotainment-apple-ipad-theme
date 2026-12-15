@@ -712,6 +712,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         final long startedAt = SystemClock.elapsedRealtime();
         super.onCreate(b);
+        if (!isPanel()) ThemeMode.onOpened(this, getIntent());   // opening iPad Theme switches it on (see ThemeMode)
         NightDim.start(this);
         AudioFx.init(this);                 // bring back the saved equalizer
         RouteHub.restore(this);             // a route picked in "Where to?" survives Glass Home being closed by the unit
@@ -1013,6 +1014,7 @@ public class MainActivity extends Activity {
         super.onNewIntent(i);
         if (i != null && i.getBooleanExtra("keep", false)) return;     // Glass Home brought back over Google Maps: same screen
         setIntent(i);
+        if (!isPanel()) ThemeMode.onOpened(this, i);
         // Home button / ignition / any "open Glass Home": the screensaver steps aside (unless a screensaver was asked for)
         String sc = i == null ? null : i.getStringExtra("screen");
         if (gallery != null && gallery.showing() && (sc == null || !sc.startsWith("screensaver"))) gallery.stop();
@@ -1728,6 +1730,7 @@ public class MainActivity extends Activity {
             @Override public void lyrics() { showMusicScreen(); if (musicView != null && listenerAllowed) setMusicView(2); }
             @Override public void settings() { showAppearance(); }
             @Override public void nav() { if (navScreen != null) show(navScreen.view); }
+            @Override public void exitTheme() { ThemeMode.exit(MainActivity.this); }
             @Override public void apps() { showApps(); }
             @Override public void phone() { showPhone(); }
             @Override public CharSequence title() { return ccTitle; }
