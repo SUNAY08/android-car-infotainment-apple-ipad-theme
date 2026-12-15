@@ -22,7 +22,7 @@ public class MediaListener extends NotificationListenerService {
 
     @Override public void onListenerConnected() {
         connected = true;
-        NightDim.start(this);
+        if (ThemeMode.isActive(this)) NightDim.start(this);       // switched off: no dimming over the unit's launcher
         android.util.Log.i("GlassHome", "notification reader connected");
         try {
             for (StatusBarNotification sbn : getActiveNotifications()) onNotificationPosted(sbn);

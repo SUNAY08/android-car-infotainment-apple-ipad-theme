@@ -10,8 +10,7 @@ import android.util.Log;
 /**
  * Which app the unit opens when Home is pressed.
  *
- * <p>Used to respect the user's choice: once they pick another launcher as their Home app,
- * iPad Theme stops bringing itself to the front when the car starts.
+ * <p>Used by the Setup list ("iPad Theme as your Home screen") and by {@link ThemeMode} when the theme is switched on.
  */
 final class HomeApp {
     private static final String TAG = "GlassHome";
@@ -24,7 +23,7 @@ final class HomeApp {
         NONE,
         /** Another launcher is the default Home app. */
         OTHER,
-        /** The unit didn't say. Treated like {@link #NONE}, so the old behaviour is kept. */
+        /** The unit didn't say. */
         UNKNOWN
     }
 
@@ -48,14 +47,6 @@ final class HomeApp {
     /** True when iPad Theme is the unit's default Home app. */
     static boolean isOurs(Context c) {
         return current(c) == Choice.OURS;
-    }
-
-    /**
-     * May iPad Theme bring itself to the front by itself (car start, ignition on)?
-     * Not when the user picked another launcher: that is how they go back to the original home screen.
-     */
-    static boolean mayAutoOpen(Context c) {
-        return current(c) != Choice.OTHER;
     }
 
     /** The system's "which app?" dialog, shown while no default is set (AOSP: android/...ResolverActivity). */

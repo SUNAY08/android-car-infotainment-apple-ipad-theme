@@ -12,8 +12,8 @@ import android.util.Log;
  * then opens Glass Home. It opens again a few seconds later, because the unit's own launcher often comes up late
  * and would otherwise cover it.
  *
- * <p>Glass Home only opens itself while no other launcher is the default Home app (see {@link HomeApp}),
- * so choosing the unit's own launcher in Settings is enough to go back to it.
+ * <p>Does nothing while the theme is switched off ("Exit Theme", see {@link ThemeMode}): the unit's own launcher
+ * stays in charge until the user taps the iPad Theme app icon again.
  */
 public class BootReceiver extends BroadcastReceiver {
     private static final String TAG = "GlassHome";
@@ -23,6 +23,7 @@ public class BootReceiver extends BroadcastReceiver {
 
     /** Ignition on while Glass Home is running: come to the front (never over the reverse camera). */
     static void accOn(final Context c) {
+        if (!ThemeMode.isActive(c)) return;
         final Context app = c.getApplicationContext();
         GpsGuard.ensureOn(app);
         open(app);
@@ -32,6 +33,10 @@ public class BootReceiver extends BroadcastReceiver {
     }
 
     @Override public void onReceive(final Context c, Intent i) {
+        if (!ThemeMode.isActive(c)) {
+            Log.i(TAG, "boot: theme is switched off, staying out of the way");
+            return;
+        }
         GpsGuard.ensureOn(c);
         String a = i.getAction();
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(a) || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(a)) return;
@@ -48,14 +53,11 @@ public class BootReceiver extends BroadcastReceiver {
     }
 
     /**
-     * Opens Glass Home only when the reverse camera is certainly not showing (or can't be told apart: then not at all),
-     * and only while the user hasn't picked another launcher as their Home app.
+     * Opens Glass Home only while the theme is switched on, and only when the reverse camera is certainly not
+     * showing (or can't be told apart: then not at all). Checked again here because the second try runs seconds later.
      */
     private static void open(Context c) {
-        if (!HomeApp.mayAutoOpen(c)) {
-            Log.i(TAG, "boot: another launcher is the Home app, not opening");
-            return;
-        }
+        if (!ThemeMode.isActive(c)) return;
         if (!Safety.clear(c)) return;
         try {
             Intent home = new Intent(c, MainActivity.class);
