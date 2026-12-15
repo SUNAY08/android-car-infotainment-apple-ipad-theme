@@ -322,7 +322,7 @@ final class ControlCenter {
 
     /** "Exit Theme": the first tap asks, a second tap within 3 s goes back to the unit's own launcher. */
     private Circle exitButton() {
-        final Circle exit = new Circle(Glyphs.HOME, 0xFFFF453A, "Exit Theme");
+        final Circle exit = new Circle(Glyphs.EXIT, 0xFFFF453A, "Exit Theme");
         final long[] armedAt = {0};
         final Runnable disarm = new Runnable() { @Override public void run() { armedAt[0] = 0; exit.on(false); } };
         exit.tap(new Runnable() {

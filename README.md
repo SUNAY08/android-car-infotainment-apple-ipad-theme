@@ -9,9 +9,9 @@ settings bar. This theme replaces the **whole screen** with a clean, Apple iPad-
 the home screen, Now Playing with synced lyrics, Control Center, calls, volume and the weather.
 It feels like a premium car's infotainment system. It's one APK, with no subscription, no ads and no computer needed.
 
-### [▶ Try the interactive demo](https://sunay08.github.io/android-car-infotainment-apple-ipad-theme/)
+### [▶ Try the interactive demo](https://sunay08.github.io/android-car-infotainment-apple-ipad-theme/) &nbsp;·&nbsp; [⬇ Download the APK](https://github.com/SUNAY08/android-car-infotainment-apple-ipad-theme/releases/latest)
 
-The same screens as the app, right in your browser: Home, Navigation, Music with lyrics and Up Next, Phone, the Dock (Dark Mode, Screensaver, Brightness, Volume, Equalizer, Apps), Wi-Fi and Bluetooth, and Control Center. On a phone, tap **Full screen & lock (landscape)** and turn the phone sideways: the car screen fills the whole phone (the layout widens to the phone's shape, nothing is cut), nothing scrolls, and you can touch everything as on the unit. Touch the right edge to unlock.
+The same screens as the app, right in your browser: Home, Navigation, Music with lyrics and Up Next, Phone, the Dock (Dark Mode, Screensaver, Brightness, Volume, Equalizer, Apps), Wi-Fi and Bluetooth, and Control Center, including **Exit Theme** and switching back from the unit's own launcher. On a phone, tap **Full screen & lock (landscape)** and turn the phone sideways: the car screen fills the whole phone (the layout widens to the phone's shape, nothing is cut), nothing scrolls, and you can touch everything as on the unit. Touch the right edge to unlock.
 
 ![Apple iPad Theme demo](docs/screens/demo.gif)
 
@@ -100,7 +100,7 @@ Any Android 5+ head unit or tablet in landscape runs the home screen, music, wea
 ### Switching between iPad Theme and your original launcher
 
 **Back to the original launcher:** open **Control Center** (swipe down from the top edge) and tap **Exit Theme**
-(the house icon at the bottom right) twice. The unit's own launcher comes back straight away, and iPad Theme stays
+(the exit icon at the bottom right) twice. The unit's own launcher comes back straight away, and iPad Theme stays
 out of the way: it doesn't open when the car starts, and its night dimming, banners and equalizer are off.
 
 **Back to iPad Theme:** tap the **iPad Theme** app icon in the unit's app list. If the unit asks which Home app to
