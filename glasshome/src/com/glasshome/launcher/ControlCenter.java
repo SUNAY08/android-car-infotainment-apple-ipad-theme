@@ -49,6 +49,7 @@ final class ControlCenter {
         void lyrics();
         void settings();
         void nav();
+        void exitTheme();         // switch iPad Theme off and go back to the unit's own launcher
         void apps();
         void phone();
         CharSequence title();
@@ -310,10 +311,37 @@ final class ControlCenter {
         settings.tap(new Runnable() { @Override public void run() { hide(); host.settings(); } }, null);
         place(lyrics.view, 3, 2, 1, 1);
         place(settings.view, 3, 3, 1, 1);
-        Pill nav = new Pill(Glyphs.NAV, 0xFF0A84FF, "Navigation");
-        nav.set(false, "Maps");
+        Circle nav = new Circle(Glyphs.NAV, 0xFF0A84FF, "Navigation");
         nav.tap(new Runnable() { @Override public void run() { hide(); host.nav(); } }, null);
-        place(nav.view, 3, 4, 2, 1);
+        place(nav.view, 3, 4, 1, 1);
+        place(exitButton().view, 3, 5, 1, 1);
+    }
+
+    /** Within this time a second tap on "Exit Theme" confirms it. */
+    private static final long EXIT_CONFIRM_MS = 3000;
+
+    /** "Exit Theme": the first tap asks, a second tap within 3 s goes back to the unit's own launcher. */
+    private Circle exitButton() {
+        final Circle exit = new Circle(Glyphs.EXIT, 0xFFFF453A, "Exit Theme");
+        final long[] armedAt = {0};
+        final Runnable disarm = new Runnable() { @Override public void run() { armedAt[0] = 0; exit.on(false); } };
+        exit.tap(new Runnable() {
+            @Override public void run() {
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (armedAt[0] != 0 && now - armedAt[0] <= EXIT_CONFIRM_MS) {
+                    exit.view.removeCallbacks(disarm);
+                    hide();
+                    host.exitTheme();
+                    return;
+                }
+                armedAt[0] = now;
+                exit.on(true);
+                android.widget.Toast.makeText(ctx, "Tap again to go back to the original home screen", android.widget.Toast.LENGTH_SHORT).show();
+                exit.view.removeCallbacks(disarm);
+                exit.view.postDelayed(disarm, EXIT_CONFIRM_MS);
+            }
+        }, null);
+        return exit;
     }
 
     private void place(View v, int row, int col, int cols, int rows) {

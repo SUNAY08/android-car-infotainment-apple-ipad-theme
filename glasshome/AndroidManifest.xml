@@ -45,13 +45,26 @@
             android:resumeWhilePausing="true"
             android:windowSoftInputMode="adjustNothing"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|navigation|uiMode|density|fontScale|locale">
+            <!-- the app icon: tapping it switches iPad Theme on (ThemeMode) -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- iPad Theme as a Home app. A separate entry so "Exit Theme" can switch it off (ThemeMode):
+             then the unit's own launcher is the only Home app left and comes back by itself. -->
+        <activity-alias
+            android:name=".HomeEntry"
+            android:targetActivity=".MainActivity"
+            android:enabled="true"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
 
 
 

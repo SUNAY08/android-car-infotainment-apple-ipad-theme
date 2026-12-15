@@ -15,7 +15,9 @@ public class AudioSessionReceiver extends BroadcastReceiver {
         try {
             int s = i.getIntExtra(AudioEffect.EXTRA_AUDIO_SESSION, -1);
             String pkg = i.getStringExtra(AudioEffect.EXTRA_PACKAGE_NAME);
-            if (AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION.equals(i.getAction())) AudioFx.open(c, s, pkg);
+            if (AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION.equals(i.getAction())) {
+                if (ThemeMode.isActive(c)) AudioFx.open(c, s, pkg);       // switched off: leave the sound alone
+            }
             else if (AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION.equals(i.getAction())) AudioFx.close(s);
         } catch (Throwable ignored) {}
     }

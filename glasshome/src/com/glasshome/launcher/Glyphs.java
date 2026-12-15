@@ -11,7 +11,7 @@ final class Glyphs {
     static final int RADIO = 1, PHONE = 2, EQ = 3, FOLDER = 4, CAR = 5, GEAR = 6, MUSIC = 7,
             VIDEO = 8, PHOTO = 9, AUX = 10, BAG = 11, GRID = 12, PREV = 13, NEXT = 14, PLAY = 15,
             PAUSE = 16, WIFI = 17, BT = 18, SUN = 19, CLOUD = 20, RAIN = 21, STORM = 22, FOG = 23,
-            SEARCH = 24, GAUGE = 25, BACK = 26, CAMERA = 27, NAV = 28, HOME = 29, APPS4 = 30, SPEAKER = 31, SPLIT = 32, MOON = 33, CHECK = 34, ANTENNA = 35, LIST = 36, COVERS = 37, SUN_CLOUD = 38, MOON_CLOUD = 39, SNOW = 40, DRIZZLE = 41, QUOTE = 42, CRESCENT = 43;
+            SEARCH = 24, GAUGE = 25, BACK = 26, CAMERA = 27, NAV = 28, HOME = 29, APPS4 = 30, SPEAKER = 31, SPLIT = 32, MOON = 33, CHECK = 34, ANTENNA = 35, LIST = 36, COVERS = 37, SUN_CLOUD = 38, MOON_CLOUD = 39, SNOW = 40, DRIZZLE = 41, QUOTE = 42, CRESCENT = 43, EXIT = 44;
 
     private Glyphs() {}
 
@@ -256,6 +256,15 @@ final class Glyphs {
                 dark.setAlpha(Color.alpha(color) * 46 / 255);
                 c.drawCircle(50, 50, 36, dark);
                 c.drawPath(moonLit(50, 50, 36, moonPhase()), fl);
+                break;
+            }
+            case EXIT: {                                  // "Exit Theme": an open door frame with an arrow leaving it, like SF Symbols "rectangle.portrait.and.arrow.right"
+                p.moveTo(50, 16); p.lineTo(30, 16); p.quadTo(18, 16, 18, 28); p.lineTo(18, 72); p.quadTo(18, 84, 30, 84); p.lineTo(50, 84);
+                c.drawPath(p, st);
+                c.drawLine(40, 50, 84, 50, st);
+                p.reset();
+                p.moveTo(68, 33); p.lineTo(85, 50); p.lineTo(68, 67);
+                c.drawPath(p, st);
                 break;
             }
             case CRESCENT: {                              // Dark Mode button: crescent, like SF Symbols "moon.fill"

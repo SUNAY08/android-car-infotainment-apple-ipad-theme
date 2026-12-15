@@ -9,9 +9,9 @@ settings bar. This theme replaces the **whole screen** with a clean, Apple iPad-
 the home screen, Now Playing with synced lyrics, Control Center, calls, volume and the weather.
 It feels like a premium car's infotainment system. It's one APK, with no subscription, no ads and no computer needed.
 
-### [▶ Try the interactive demo](https://sunay08.github.io/android-car-infotainment-apple-ipad-theme/)
+### [▶ Try the interactive demo](https://sunay08.github.io/android-car-infotainment-apple-ipad-theme/) &nbsp;·&nbsp; [⬇ Download the APK](https://github.com/SUNAY08/android-car-infotainment-apple-ipad-theme/releases/latest)
 
-The same screens as the app, right in your browser: Home, Navigation, Music with lyrics and Up Next, Phone, the Dock (Dark Mode, Screensaver, Brightness, Volume, Equalizer, Apps), Wi-Fi and Bluetooth, and Control Center. On a phone, tap **Full screen & lock (landscape)** and turn the phone sideways: the car screen fills the whole phone (the layout widens to the phone's shape, nothing is cut), nothing scrolls, and you can touch everything as on the unit. Touch the right edge to unlock.
+The same screens as the app, right in your browser: Home, Navigation, Music with lyrics and Up Next, Phone, the Dock (Dark Mode, Screensaver, Brightness, Volume, Equalizer, Apps), Wi-Fi and Bluetooth, and Control Center, including **Exit Theme** and switching back from the unit's own launcher. On a phone, tap **Full screen & lock (landscape)** and turn the phone sideways: the car screen fills the whole phone (the layout widens to the phone's shape, nothing is cut), nothing scrolls, and you can touch everything as on the unit. Touch the right edge to unlock.
 
 ![Apple iPad Theme demo](docs/screens/demo.gif)
 
@@ -97,20 +97,17 @@ Developer options are **not** needed.
 
 Any Android 5+ head unit or tablet in landscape runs the home screen, music, weather, maps and wallpapers. Some features use the unit's own **TW / TOPWAY** system: the volume and call banners, the reverse camera, and Bluetooth music info from the unit's Bluetooth app. On other units those features simply stay off.
 
-### Going back to your original launcher
+### Switching between iPad Theme and your original launcher
 
-You can always go back to the unit's own home screen. Nothing on the unit is changed for good.
+**Back to the original launcher:** open **Control Center** (swipe down from the top edge) and tap **Exit Theme**
+(the exit icon at the bottom right) twice. The unit's own launcher comes back straight away, and iPad Theme stays
+out of the way: it doesn't open when the car starts, and its night dimming, banners and equalizer are off.
 
-**Remove the theme (back to exactly how it was):**
-1. Open **Settings → Apps** (on some units: *Apps & notifications → See all apps*).
-2. Tap **iPad Theme → Uninstall**. If you don't want the wallpapers either, do the same for **iPad Wallpapers**.
-3. Press **Home**. The unit's own launcher comes back. If it asks which app to use, pick the unit's launcher and **Always**.
+**Back to iPad Theme:** tap the **iPad Theme** app icon in the unit's app list. If the unit asks which Home app to
+use, choose **iPad Theme** and **Always**. From then on it is the home screen again, also after a restart, until you
+tap Exit Theme.
 
-**Keep the theme installed, but use the old home screen:**
-1. Open **Settings → Apps → Default apps → Home app** (on some units: *Settings → Apps → iPad Theme → Open by default → Clear defaults*, then press Home and pick the unit's launcher with **Always**).
-2. Pick the unit's own launcher, then press **Home**.
-
-From then on the theme no longer opens by itself when the car starts. To switch back to it, pick **iPad Theme** as the Home app again.
+**Remove it completely:** Settings → Apps → **iPad Theme → Uninstall** (and **iPad Wallpapers** if you like).
 
 ## Build from source
 

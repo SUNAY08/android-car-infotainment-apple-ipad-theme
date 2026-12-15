@@ -5,7 +5,7 @@ cd "$(dirname "$0")"; mkdir -p logs
 ADB=$PWD/platform-tools/adb; S=172.20.10.6:5555; P=com.glasshome.launcher
 "$ADB" connect $S >/dev/null 2>&1
 exec > >(tee logs/home-setup.log) 2>&1
-"$ADB" -s $S shell cmd package set-home-activity $P/.MainActivity
+"$ADB" -s $S shell cmd package set-home-activity $P/.HomeEntry
 "$ADB" -s $S shell appops set $P GET_USAGE_STATS allow
 echo "### home screen is now: $("$ADB" -s $S shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)"
 read -p "Restart the unit now to test? (y/n) " a
