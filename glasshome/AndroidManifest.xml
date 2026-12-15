@@ -28,6 +28,8 @@
 
     <application
         android:label="iPad Theme"
+        android:icon="@mipmap/ic_theme"
+        android:roundIcon="@mipmap/ic_theme_round"
         android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:theme="@style/GlassTheme">
