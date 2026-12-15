@@ -97,6 +97,21 @@ Developer options are **not** needed.
 
 Any Android 5+ head unit or tablet in landscape runs the home screen, music, weather, maps and wallpapers. Some features use the unit's own **TW / TOPWAY** system: the volume and call banners, the reverse camera, and Bluetooth music info from the unit's Bluetooth app. On other units those features simply stay off.
 
+### Going back to your original launcher
+
+You can always go back to the unit's own home screen. Nothing on the unit is changed for good.
+
+**Remove the theme (back to exactly how it was):**
+1. Open **Settings → Apps** (on some units: *Apps & notifications → See all apps*).
+2. Tap **iPad Theme → Uninstall**. If you don't want the wallpapers either, do the same for **iPad Wallpapers**.
+3. Press **Home**. The unit's own launcher comes back. If it asks which app to use, pick the unit's launcher and **Always**.
+
+**Keep the theme installed, but use the old home screen:**
+1. Open **Settings → Apps → Default apps → Home app** (on some units: *Settings → Apps → iPad Theme → Open by default → Clear defaults*).
+2. Pick the unit's own launcher, then press **Home**.
+
+The theme still opens by itself when the car starts. To stop that as well, uninstall it as above.
+
 ## Build from source
 
 Builds run on **macOS** with plain shell scripts. There's no Gradle and no Android Studio project: `javac`, `d8` and `aapt2` are called directly.
