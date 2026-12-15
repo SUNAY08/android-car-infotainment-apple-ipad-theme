@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/icon-512.png" width="112" alt="iPad Theme app icon">
+
 # Apple iPad Theme for Android Car Infotainment
 
 **A free iPad / CarPlay-style launcher for Android car head units (Topway TS10 / TS18 and similar).**
