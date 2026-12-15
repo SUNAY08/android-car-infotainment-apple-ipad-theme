@@ -6,7 +6,6 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Process;
@@ -70,10 +69,7 @@ final class SetupScreen {
         card.addView(sv, svl);
 
         steps.add(new Step(Glyphs.HOME, "iPad Theme as your Home screen", "Choose iPad Theme, then “Always”") {
-            boolean ok() {
-                ResolveInfo r = a.getPackageManager().resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY);
-                return r != null && r.activityInfo != null && a.getPackageName().equals(r.activityInfo.packageName);
-            }
+            boolean ok() { return HomeApp.isOurs(a); }
             void fix() {
                 if (open(new Intent(Settings.ACTION_HOME_SETTINGS))) return;
                 open(Intent.createChooser(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), "Home screen"));

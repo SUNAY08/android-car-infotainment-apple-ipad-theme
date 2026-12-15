@@ -107,10 +107,10 @@ You can always go back to the unit's own home screen. Nothing on the unit is cha
 3. Press **Home**. The unit's own launcher comes back. If it asks which app to use, pick the unit's launcher and **Always**.
 
 **Keep the theme installed, but use the old home screen:**
-1. Open **Settings → Apps → Default apps → Home app** (on some units: *Settings → Apps → iPad Theme → Open by default → Clear defaults*).
+1. Open **Settings → Apps → Default apps → Home app** (on some units: *Settings → Apps → iPad Theme → Open by default → Clear defaults*, then press Home and pick the unit's launcher with **Always**).
 2. Pick the unit's own launcher, then press **Home**.
 
-The theme still opens by itself when the car starts. To stop that as well, uninstall it as above.
+From then on the theme no longer opens by itself when the car starts. To switch back to it, pick **iPad Theme** as the Home app again.
 
 ## Build from source
 
