@@ -89,6 +89,7 @@ final class Gearware {
         showing = new Page(a);
         int at = Welcome.showing() ? Math.max(0, root.getChildCount() - 1) : root.getChildCount();
         root.addView(showing, at, new FrameLayout.LayoutParams(-1, -1));
+        Log.i(TAG, "gearware: page up" + (pending(a) ? ", theme put on" : ""));
     }
 
     /** Takes the page away without counting it as seen (another screen was asked for, or the activity ends). */
@@ -149,7 +150,6 @@ final class Gearware {
         private final Bitmap logo, qr;
         private final boolean first;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private final Paint sharp = new Paint();                 // the QR code: hard edges, no smoothing
         private final RectF r = new RectF();
         private final Path clip = new Path();
         private final Button go, see, back;
@@ -171,7 +171,8 @@ final class Gearware {
             a = act;
             first = pending(act);
             logo = Gearware.logo(act);
-            qr = picture(act, "gearware/qr.png");
+            Bitmap code = picture(act, "gearware/qr.png");       // one pixel per square: enlarged here, as newer Android smooths it
+            qr = code == null ? null : Bitmap.createScaledBitmap(code, code.getWidth() * 20, code.getHeight() * 20, false);
             setClickable(true);                                  // nothing underneath gets a touch
             go = new Button(first ? "Install Theme" : "Done", true, new Runnable() { @Override public void run() { close(a, first); } });
             see = new Button("See Features", false, new Runnable() { @Override public void run() { open(true); } });
@@ -253,7 +254,7 @@ final class Gearware {
             if (qr != null) {
                 float q = 292 * u, qt = top + 162 * u;
                 r.set(cx - q / 2f, qt, cx + q / 2f, qt + q);
-                c.drawBitmap(qr, null, r, sharp);
+                c.drawBitmap(qr, null, r, p);
             }
             text(c, "Scan with your phone", cx, top + 514 * u, 25 * u, Ui.D_BOLD, INK, Paint.Align.CENTER);
             text(c, LINK, cx, top + 550 * u, 20 * u, Ui.MED, BLUE, Paint.Align.CENTER);
