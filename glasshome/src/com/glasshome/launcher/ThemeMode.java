@@ -65,13 +65,21 @@ final class ThemeMode {
      * on top of the unit's launcher.
      */
     static void exit(final Activity a) {
+        // Never leave the unit without a Home app: with the unit's own launcher switched off (only-glass-home.sh
+        // disables it) Android would hang on "Android is starting..." looking for one.
+        Intent home = otherHome(a);
+        if (home == null) {
+            Log.w(TAG, "theme: no other Home app is switched on, staying on");
+            Toast.makeText(a, "The unit's own home screen is switched off. Turn it on in Settings \u2192 Apps, then try again.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
         prefs(a).edit().putBoolean(KEY_ACTIVE, false).commit();       // written before the process ends
         PackageManager pm = a.getPackageManager();
         pm.clearPackagePreferredActivities(a.getPackageName());          // forget "iPad Theme, Always"
         setHomeEntryEnabled(a, false);
         Log.i(TAG, "theme: switched off, back to the unit's launcher");
 
-        Intent home = otherHome(a);
         try {
             a.startActivity(home);
         } catch (RuntimeException e) {
@@ -82,6 +90,19 @@ final class ThemeMode {
         new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
             @Override public void run() { android.os.Process.killProcess(android.os.Process.myPid()); }
         }, EXIT_DELAY_MS);
+    }
+
+    /**
+     * Safety net, run at every boot and after every update: if the theme is switched off but no other Home app is
+     * switched on (the unit's launcher was disabled after "Exit Theme"), switch the theme back on so the unit has a
+     * home screen. Returns true when it did.
+     */
+    static boolean repairIfNoHome(Context c) {
+        if (isActive(c) || otherHome(c) != null) return false;
+        prefs(c).edit().putBoolean(KEY_ACTIVE, true).commit();
+        setHomeEntryEnabled(c, true);
+        Log.w(TAG, "theme: no Home app was left, switched iPad Theme back on");
+        return true;
     }
 
     /** Shows the unit's Home picker, so the user can choose iPad Theme and "Always". */
@@ -116,7 +137,7 @@ final class ThemeMode {
         }
     }
 
-    /** The unit's own launcher: another Home app, a system one first. Falls back to the plain Home intent. */
+    /** The unit's own launcher: another switched-on Home app, a system one first. Null when there is none. */
     private static Intent otherHome(Context c) {
         Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
         List<ResolveInfo> homes = c.getPackageManager().queryIntentActivities(query, 0);
@@ -127,9 +148,9 @@ final class ThemeMode {
             if (pick == null || system) pick = r;
             if (system) break;
         }
-        Intent home = new Intent(query).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (pick != null) home.setComponent(new ComponentName(pick.activityInfo.packageName, pick.activityInfo.name));
-        return home;
+        if (pick == null) return null;
+        return new Intent(query).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .setComponent(new ComponentName(pick.activityInfo.packageName, pick.activityInfo.name));
     }
 
     private static boolean fromAppIcon(Intent i) {

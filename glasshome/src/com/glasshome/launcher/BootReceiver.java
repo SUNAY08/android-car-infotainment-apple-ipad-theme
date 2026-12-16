@@ -33,6 +33,7 @@ public class BootReceiver extends BroadcastReceiver {
     }
 
     @Override public void onReceive(final Context c, Intent i) {
+        ThemeMode.repairIfNoHome(c);                                // never boot into a unit with no home screen
         if (!ThemeMode.isActive(c)) {
             Log.i(TAG, "boot: theme is switched off, staying out of the way");
             return;
