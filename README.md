@@ -108,7 +108,7 @@ Any Android 5+ head unit or tablet in landscape runs the home screen, music, wea
 (the exit icon at the bottom right) twice. The unit's own launcher comes back straight away, and iPad Theme stays
 out of the way: it doesn't open when the car starts, and its night dimming, banners and equalizer are off.
 
-**Back to iPad Theme:** tap the **iPad Theme** app icon in the unit's app list. If the unit asks which Home app to
+**Back to iPad Theme:** tap the **iPad Theme** app icon in the unit's app list and press **Install Theme**. If the unit asks which Home app to
 use, choose **iPad Theme** and **Always**. From then on it is the home screen again, also after a restart, until you
 tap Exit Theme.
 

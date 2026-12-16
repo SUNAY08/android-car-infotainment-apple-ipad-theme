@@ -2,6 +2,7 @@ package com.glasshome.launcher;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -26,8 +27,8 @@ import java.io.InputStream;
  * Gearware Auto, the YouTube channel the theme comes from: its logo, and the page with a QR code that opens the
  * channel on a phone, and from there a second page with pictures of what the theme can do.
  *
- * <p>The page comes up once, the first time the theme is opened after it was installed, before the Home picker and
- * the set-up list. "Install Theme" makes the theme the Home screen. It also closes with Back, or by itself when nobody
+ * <p>The page comes up whenever the theme is put on: the first time it is opened after an install or an update, and when
+ * it is switched on again after "Exit Theme". It comes before the Home picker and the set-up list. "Install Theme" makes the theme the Home screen. It also closes with Back, or by itself when nobody
  * touches it for a while, so it can never keep a driver from the home screen. Appearance > "Gearware Auto" opens it again.
  */
 final class Gearware {
@@ -35,7 +36,7 @@ final class Gearware {
     static final String NAME = "Gearware Auto", LINK = "youtube.com/@GearwareAuto";
 
     private static final String TAG = "GlassHome";
-    private static final String PREFS = "gearware", KEY_SEEN = "seen";
+    private static final String PREFS = "gearware", KEY_SEEN_INSTALL = "seen_install";
     /** Without a touch, the page closes by itself after this long; the features take longer to read. */
     private static final long CLOSES_AFTER_MS = 45_000, FEATURES_CLOSE_AFTER_MS = 120_000;
 
@@ -53,9 +54,23 @@ final class Gearware {
 
     private Gearware() {}
 
-    /** True until the page was closed once on this unit. */
+    /** True until the page was closed once since this copy was installed, or since "Exit Theme". */
     static boolean pending(Context c) {
-        return !prefs(c).getBoolean(KEY_SEEN, false);
+        return prefs(c).getLong(KEY_SEEN_INSTALL, -1) != installedAt(c);
+    }
+
+    /** "Exit Theme": the page comes again when the theme is switched back on. Written at once, as the process ends next. */
+    static void showAgain(Context c) {
+        prefs(c).edit().remove(KEY_SEEN_INSTALL).commit();
+    }
+
+    /** When this copy of the app was installed or last updated. */
+    private static long installedAt(Context c) {
+        try {
+            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException e) {
+            return 0;                                            // can't happen for our own package
+        }
     }
 
     static boolean showing() {
@@ -93,7 +108,7 @@ final class Gearware {
     private static void close(MainActivity a, boolean install) {
         if (showing == null) return;
         boolean first = pending(a);
-        prefs(a).edit().putBoolean(KEY_SEEN, true).apply();
+        prefs(a).edit().putLong(KEY_SEEN_INSTALL, installedAt(a)).apply();
         hide();
         if (first) a.afterGearware(install);
     }

@@ -928,7 +928,7 @@ public class MainActivity extends Activity {
         readVolume();
         watchNavVoice();
         openScreenFrom(getIntent());
-        if (!isPanel() && Gearware.pending(this) && !asksForScreen(getIntent())) Gearware.show(this);   // first start after installing
+        showGearwareIfDue(getIntent());
         // Coming back from CarPlay (or any app) starts this screen again with no request.
         // That is not a car start. The hello plays only when boot or ignition sends screen=welcome.
     }
@@ -1035,6 +1035,7 @@ public class MainActivity extends Activity {
         if (asksForScreen(i)) Gearware.hide();
         showHome();
         openScreenFrom(i);
+        showGearwareIfDue(i);
     }
 
     /** A certain page was asked for (a script, the music panel), not just "open the theme" or the car-start hello. */
@@ -1043,8 +1044,13 @@ public class MainActivity extends Activity {
         return sc != null && !sc.startsWith("welcome");
     }
 
+    /** The theme was just installed, updated or switched back on: the Gearware page comes first. */
+    private void showGearwareIfDue(Intent i) {
+        if (!isPanel() && !asksForScreen(i) && !Gearware.showing() && Gearware.pending(this)) Gearware.show(this);
+    }
+
     /**
-     * The Gearware page was closed for the first time: now what waited behind it. First the Home picker (if it comes, it
+     * The Gearware page was closed after the theme was put on: now what waited behind it. First the Home picker (if it comes, it
      * is up within the delay and this screen is paused; onResume then goes on), then the location question, then set-up.
      */
     void afterGearware(boolean install) {

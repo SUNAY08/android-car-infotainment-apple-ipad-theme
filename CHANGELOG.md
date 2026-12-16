@@ -8,6 +8,11 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## v1.4 (not released yet)
+
+- **The first page comes back** whenever the theme is put on again: after **Exit Theme**, and after installing or
+  updating. Install Theme and See Features are always the first thing you see.
+
 ## v1.3 (17 Dec 2026)
 
 **New**

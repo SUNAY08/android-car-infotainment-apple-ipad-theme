@@ -32,7 +32,8 @@ for perm in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION WRITE_SECURE_SETTINGS RE
 done
 "$ADB" -s $EMU shell cmd notification allow_listener $P/$P.MediaListener 2>/dev/null
 "$ADB" -s $EMU shell am force-stop $P
-"$ADB" -s $EMU shell am start -n $P/.MainActivity --es screen "${1:-home}" >/dev/null
+if [ -n "$1" ]; then "$ADB" -s $EMU shell am start -n $P/.MainActivity --es screen "$1" >/dev/null       # straight to one screen
+else "$ADB" -s $EMU shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $P/.MainActivity >/dev/null; fi   # like tapping the icon
 sleep 3
 "$ADB" -s $EMU shell screencap -p /sdcard/p.png && "$ADB" -s $EMU pull /sdcard/p.png logs/preview-${1:-home}.png >/dev/null
 echo "### PREVIEW READY - look at the emulator window (screenshot: logs/preview-${1:-home}.png)"

@@ -67,7 +67,7 @@ final class ThemeMode {
         }
         setHomeEntryEnabled(a, true);                          // also repairs a mismatch between the flag and the alias
         if (!wasActive || (fromAppIcon(i) && !HomeApp.isOurs(a))) {
-            if (Gearware.pending(a)) askLater = true;              // first start: the picker would cover the Gearware page
+            if (Gearware.pending(a)) askLater = true;              // the picker would cover the Gearware page
             else askToBeHome(a);
         }
     }
@@ -88,6 +88,7 @@ final class ThemeMode {
             return;
         }
         prefs(a).edit().putBoolean(KEY_ACTIVE, false).commit();       // written before the process ends
+        Gearware.showAgain(a);
         PackageManager pm = a.getPackageManager();
         pm.clearPackagePreferredActivities(a.getPackageName());          // forget "iPad Theme, Always"
         setHomeEntryEnabled(a, false);
