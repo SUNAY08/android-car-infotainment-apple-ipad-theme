@@ -11,7 +11,7 @@ settings bar. This theme replaces the **whole screen** with a clean, Apple iPad-
 the home screen, Now Playing with synced lyrics, Control Center, calls, volume and the weather.
 It feels like a premium car's infotainment system. It's one APK, with no subscription, no ads and no computer needed.
 
-### [▶ Try the interactive demo](https://sunay08.github.io/android-car-infotainment-apple-ipad-theme/) &nbsp;·&nbsp; [⬇ Download the APK](https://github.com/SUNAY08/android-car-infotainment-apple-ipad-theme/releases/latest)
+### [▶ Try the interactive demo](https://sunay08.github.io/android-car-infotainment-apple-ipad-theme/) &nbsp;·&nbsp; [⬇ Download the APK](https://github.com/SUNAY08/android-car-infotainment-apple-ipad-theme/releases/latest/download/Apple-iPad-Theme.apk) &nbsp;·&nbsp; [What's new](CHANGELOG.md)
 
 The same screens as the app, right in your browser: Home, Navigation, Music with lyrics and Up Next, Phone, the Dock (Dark Mode, Screensaver, Brightness, Volume, Equalizer, Apps), Wi-Fi and Bluetooth, and Control Center, including **Exit Theme** and switching back from the unit's own launcher. On a phone, tap **Full screen & lock (landscape)** and turn the phone sideways: the car screen fills the whole phone (the layout widens to the phone's shape, nothing is cut), nothing scrolls, and you can touch everything as on the unit. Touch the right edge to unlock.
 
@@ -74,7 +74,7 @@ The screenshots above come from the web demo. On the car it looks like this (wal
 
 ## Install on a head unit (no computer needed)
 
-1. Download **Apple-iPad-Theme.apk** and **iPad-Wallpapers.apk** from [Releases](../../releases).
+1. Download the newest **[Apple-iPad-Theme.apk](https://github.com/SUNAY08/android-car-infotainment-apple-ipad-theme/releases/latest/download/Apple-iPad-Theme.apk)** and **[iPad-Wallpapers.apk](https://github.com/SUNAY08/android-car-infotainment-apple-ipad-theme/releases/latest/download/iPad-Wallpapers.apk)** (these links always give the latest version; all versions are on [Releases](../../releases), and what changed is in the [Changelog](CHANGELOG.md)).
 2. Copy them to a pen drive, or send them to the unit.
 3. On the unit, open the File Manager and tap each APK. If it asks, allow installing from this source.
 4. Press **Home**, then choose **iPad Theme** and **Always**.
@@ -110,6 +110,10 @@ use, choose **iPad Theme** and **Always**. From then on it is the home screen ag
 tap Exit Theme.
 
 **Remove it completely:** Settings → Apps → **iPad Theme → Uninstall** (and **iPad Wallpapers** if you like).
+
+Exit Theme needs the unit's own launcher to be switched on. If it was switched off (with adb or a debloat tool), Exit
+Theme stays on and says so, rather than leaving the unit with no home screen. Switch the launcher back on in
+Settings → Apps (show system apps), then try again.
 
 ## Build from source
 
@@ -153,6 +157,8 @@ Optional keys for Google map tiles and traffic: `./set-maps-key.sh AIza…`, `./
 | `TopBanner.java` | The glass volume card and the call banner |
 | `Tw.java`, `Safety.java` | The unit's TW command service (calls, volume, reverse status) and the reverse-camera guard |
 | `SetupScreen.java` | The first-run set-up list |
+| `ThemeMode.java`, `HomeApp.java` | Exit Theme / switching back on, and which app is the Home app |
+| `Fit.java` | Scales the theme to the real screen size |
 | `WallArt.java` | Wallpapers drawn in code (shared with Glass Walls) |
 | `glasswalls/` | The iPad Wallpapers app |
 | `docs/index.html` | The web demo (GitHub Pages) |

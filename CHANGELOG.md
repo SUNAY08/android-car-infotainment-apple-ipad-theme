@@ -1,0 +1,42 @@
+# Changelog
+
+Every release is on the [Releases](https://github.com/SUNAY08/android-car-infotainment-apple-ipad-theme/releases) page.
+These links always download the newest version:
+
+- Theme: https://github.com/SUNAY08/android-car-infotainment-apple-ipad-theme/releases/latest/download/Apple-iPad-Theme.apk
+- Wallpapers: https://github.com/SUNAY08/android-car-infotainment-apple-ipad-theme/releases/latest/download/iPad-Wallpapers.apk
+
+Each version installs over the one before; nothing needs to be set up again.
+
+## v1.2 (16 Dec 2026)
+
+**Fixes**
+- **Exit Theme never leaves the unit without a home screen.** If the unit's own launcher had been switched off, Exit
+  Theme used to leave Android with no home screen, stuck on *"Android is starting…"* after a restart. Now Exit Theme
+  stays on and says how to turn the unit's home screen back on (Settings → Apps).
+- **A unit that is already stuck recovers by itself.** At every start and after every update, if no home screen is
+  left, iPad Theme switches itself back on.
+
+**Improvements**
+- **Fits any screen**: the whole theme scales from the real screen, from small units up to 4K, and allows for bars
+  that can't be hidden and camera notches. Android's font size is capped so text stays inside its cards.
+- **Dock**: tiles scale with the screen, and get smaller instead of overlapping when many apps are pinned.
+- **Newer Android**:
+  - Night dimming works on Android 12+, and taps still go through.
+  - Set-up guides through Android 13+ *"Restricted setting"* for apps installed from a file.
+  - Android 14+ text sizes follow the theme's limits.
+- **Wallpaper**: a fresh install starts with the Classic wallpaper, drawn in code.
+- **Music**: the volume line on the home music card follows the music screen's volume.
+
+## v1.1 (15 Dec 2026)
+
+- **App icon**: iPad Theme has its own icon in the unit's app list (a steering wheel with the theme on a tablet),
+  instead of Android's default robot.
+
+## v1.0 (15 Dec 2026)
+
+First release.
+- iPad-style home screen, Now Playing with synced lyrics, Control Center, Phone, Navigation, weather effects,
+  StandBy screensavers, and the volume and call banners.
+- **Exit Theme** in Control Center goes back to the unit's own launcher; tap the iPad Theme app icon to come back.
+- iPad Wallpapers: 33 wallpapers drawn in code, plus your own pictures.
