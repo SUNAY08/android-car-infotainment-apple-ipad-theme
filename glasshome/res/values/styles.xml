@@ -3,6 +3,7 @@
     <!-- Same look as before (Theme.Black, full screen), minus the old yellow/orange selector
          that Android draws on a tapped or focused button. -->
     <style name="GlassTheme" parent="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/start_screen</item>
         <item name="android:selectableItemBackground">@android:color/transparent</item>
         <item name="android:selectableItemBackgroundBorderless">@android:color/transparent</item>
         <item name="android:listSelector">@android:color/transparent</item>

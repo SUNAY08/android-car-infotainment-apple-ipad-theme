@@ -928,6 +928,7 @@ public class MainActivity extends Activity {
         readVolume();
         watchNavVoice();
         openScreenFrom(getIntent());
+        if (!isPanel() && Gearware.pending(this) && !asksForScreen(getIntent())) Gearware.show(this);   // first start after installing
         // Coming back from CarPlay (or any app) starts this screen again with no request.
         // That is not a car start. The hello plays only when boot or ignition sends screen=welcome.
     }
@@ -998,6 +999,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         super.onDestroy();
+        if (Gearware.showing()) Gearware.hide();
         if (banner != null) banner.destroy();
         wallWorker.shutdownNow();                       // no thread left behind if the launcher is restarted
         try { unregisterReceiver(pkgReceiver); } catch (Exception ignored) {}
@@ -1030,8 +1032,31 @@ public class MainActivity extends Activity {
         String sc = i == null ? null : i.getStringExtra("screen");
         if (gallery != null && gallery.showing() && (sc == null || !sc.startsWith("screensaver"))) gallery.stop();
         if (sc == null || !sc.startsWith("welcome")) Welcome.dismiss();          // Home always gets you out of the hello screen
+        if (asksForScreen(i)) Gearware.hide();
         showHome();
         openScreenFrom(i);
+    }
+
+    /** A certain page was asked for (a script, the music panel), not just "open the theme" or the car-start hello. */
+    private static boolean asksForScreen(Intent i) {
+        String sc = i == null ? null : i.getStringExtra("screen");
+        return sc != null && !sc.startsWith("welcome");
+    }
+
+    /**
+     * The Gearware page was closed for the first time: now what waited behind it. First the Home picker (if it comes, it
+     * is up within the delay and this screen is paused; onResume then goes on), then the location question, then set-up.
+     */
+    void afterGearware(boolean install) {
+        ThemeMode.askAfterGearware(this, install);
+        ui.removeCallbacks(setupCheck);
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (!resumed) return;
+                if (hasLocation()) setupCheck.run();
+                else startGps();                             // asks; set-up follows when the answer brings us back (onResume)
+            }
+        }, 1500);
     }
 
     private Boolean release;
@@ -1108,6 +1133,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (Gearware.showing()) { Gearware.back(this); return; }
         if (setup != null && setup.showing()) { setup.hide(); return; }
         if (cc != null && cc.showing()) { cc.hide(); return; }
         if (gallery.showing()) { gallery.stop(); return; }
@@ -1243,7 +1269,7 @@ public class MainActivity extends Activity {
     /** A sheet, the keyboard or the hello is on top: its sliders and keys get every drag, the page never swipes. */
     private boolean overlayOpen() {
         return (cc != null && cc.showing()) || (connect != null && connect.showing()) || (eq != null && eq.showing())
-                || (keys != null && keys.isUp()) || Welcome.showing()
+                || (keys != null && keys.isUp()) || Welcome.showing() || Gearware.showing()
                 || (navScreen != null && navScreen.where().showing());
     }
 
@@ -3237,11 +3263,17 @@ public class MainActivity extends Activity {
                 || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** The location question was asked since this screen was built. */
+    private boolean askedLocation;
+
     private void startGps() {
         GpsGuard.ensureOn(this);
         if (!hasLocation()) {
-            if (Build.VERSION.SDK_INT >= 23)
+            // Once only: after "Deny" the set-up list offers it. Never over the Gearware page: afterGearware() asks then.
+            if (Build.VERSION.SDK_INT >= 23 && !askedLocation && !Gearware.showing()) {
+                askedLocation = true;
                 requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 1);
+            }
             return;
         }
         try {
@@ -3261,6 +3293,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
+        if (p.length == 0) return;        // not an answer: Android says this at once when another question is still open
         if (resumed) startGps();
         if (setup != null) setup.refresh();
         Welcome.prepareFolders(this);
@@ -3270,7 +3303,7 @@ public class MainActivity extends Activity {
 
     SetupScreen setup;
     private final Runnable setupCheck = new Runnable() {
-        @Override public void run() { if (resumed && setup != null && !Welcome.showing()) setup.maybeShow(); }
+        @Override public void run() { if (resumed && setup != null && !Welcome.showing() && !Gearware.showing()) setup.maybeShow(); }
     };
 
     private static final int PICK_VIDEO = 4711;

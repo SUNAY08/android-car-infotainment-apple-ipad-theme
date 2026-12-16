@@ -142,8 +142,11 @@ final class Welcome {
             try (java.io.InputStream in = c.getAssets().open("welcome-car.png")) { car = BitmapFactory.decodeStream(in); }
             catch (Throwable ignored) {}
         }
-        final long total = hello ? 6500 : Math.min(holdMs, 4000);
+        // no logo or car of your own (the build for others): the Gearware Auto logo instead of an empty black screen
+        Bitmap channel = hello && logo == null && car == null ? Gearware.logo(c) : null;
+        final long total = channel != null ? 3800 : hello ? 6500 : Math.min(holdMs, 4000);
         final Flash flash = new Flash(c, logo, car, front, quarter, hello, total);
+        flash.channel = channel;
         o.addView(flash, new FrameLayout.LayoutParams(-1, -1));
 
         root.addView(o, new FrameLayout.LayoutParams(-1, -1));
@@ -340,6 +343,7 @@ final class Welcome {
             float cx = w / 2f, cy = h / 2f;
 
             if (!hello) { goodbye(c, w, h, t); return; }
+            if (channel != null) { channelStart(c, w, h, t); return; }
 
             float bottom = h * 0.88f;
             float sideW = w * 0.64f;
@@ -571,6 +575,25 @@ final class Welcome {
         }
 
         private final android.graphics.Path path = new android.graphics.Path();
+
+        /** Set when there is no picture of your own to show. */
+        Bitmap channel;
+
+        private void channelStart(Canvas c, float w, float h, float t) {
+            Gearware.background(c, w, h, p);
+            Gearware.startLogo(c, channel, w, h, t, p);
+            float in = ease((t - 0.9f) / 0.6f);
+            if (in <= 0f) return;
+            p.setTypeface(Ui.D_MED);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(h * 0.05f);
+            p.setLetterSpacing(0.04f);
+            p.setColor(0xFFFFFFFF);
+            p.setAlpha(Math.round(225 * in));
+            c.drawText("Drive safe", w / 2f, h * 0.7f, p);
+            p.setAlpha(255);
+            p.setLetterSpacing(0f);
+        }
 
         private void goodbye(Canvas c, float w, float h, float t) {
             p.setTypeface(Ui.D_BOLD);

@@ -26,8 +26,9 @@
     <!-- equalizer / bass boost / surround on the sound output -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
+    <!-- this label is what Android's own install screen shows; the app icon keeps the short name below -->
     <application
-        android:label="iPad Theme"
+        android:label="iPad Theme by Gearware Auto"
         android:icon="@mipmap/ic_theme"
         android:roundIcon="@mipmap/ic_theme_round"
         android:allowBackup="false"
@@ -58,6 +59,7 @@
              then the unit's own launcher is the only Home app left and comes back by itself. -->
         <activity-alias
             android:name=".HomeEntry"
+            android:label="iPad Theme"
             android:targetActivity=".MainActivity"
             android:enabled="true"
             android:exported="true">

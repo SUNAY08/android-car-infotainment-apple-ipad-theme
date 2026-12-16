@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Android shows while the theme is still loading (it used to be plain black): the Gearware Auto logo.
+     MainActivity paints its own window black once it is ready. Same colours as Gearware.background(). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:angle="315" android:startColor="#12305E" android:endColor="#070B16" />
+        </shape>
+    </item>
+    <item>
+        <bitmap android:src="@drawable/gearware_logo" android:gravity="center" />
+    </item>
+</layer-list>

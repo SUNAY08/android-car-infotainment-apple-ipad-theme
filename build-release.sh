@@ -34,6 +34,8 @@ Your own start video: copy a video of your car into the folder  GlassHome/Startu
 
 Your own wallpapers: copy pictures into  GlassHome/Wallpapers  - they appear in iPad Wallpapers under "Yours".
 
+New themes, updates and how-to videos: Gearware Auto on YouTube, https://www.youtube.com/@GearwareAuto
+
 Volume and call banners, reverse camera and Bluetooth music info use the unit's own TW / TOPWAY system;
 on other head units those parts simply stay off and everything else works.
 TXT

@@ -13,6 +13,8 @@ It feels like a premium car's infotainment system. It's one APK, with no subscri
 
 ### [▶ Try the interactive demo](https://sunay08.github.io/android-car-infotainment-apple-ipad-theme/) &nbsp;·&nbsp; [⬇ Download the APK](https://github.com/SUNAY08/android-car-infotainment-apple-ipad-theme/releases/latest/download/Apple-iPad-Theme.apk) &nbsp;·&nbsp; [What's new](CHANGELOG.md)
 
+**[▶ Gearware Auto on YouTube](https://www.youtube.com/@GearwareAuto)**: new themes, updates and how-to videos
+
 The same screens as the app, right in your browser: Home, Navigation, Music with lyrics and Up Next, Phone, the Dock (Dark Mode, Screensaver, Brightness, Volume, Equalizer, Apps), Wi-Fi and Bluetooth, and Control Center, including **Exit Theme** and switching back from the unit's own launcher. On a phone, tap **Full screen & lock (landscape)** and turn the phone sideways: the car screen fills the whole phone (the layout widens to the phone's shape, nothing is cut), nothing scrolls, and you can touch everything as on the unit. Touch the right edge to unlock.
 
 ![Apple iPad Theme demo](docs/screens/demo.gif)
@@ -77,8 +79,9 @@ The screenshots above come from the web demo. On the car it looks like this (wal
 1. Download the newest **[Apple-iPad-Theme.apk](https://github.com/SUNAY08/android-car-infotainment-apple-ipad-theme/releases/latest/download/Apple-iPad-Theme.apk)** and **[iPad-Wallpapers.apk](https://github.com/SUNAY08/android-car-infotainment-apple-ipad-theme/releases/latest/download/iPad-Wallpapers.apk)** (these links always give the latest version; all versions are on [Releases](../../releases), and what changed is in the [Changelog](CHANGELOG.md)).
 2. Copy them to a pen drive, or send them to the unit.
 3. On the unit, open the File Manager and tap each APK. If it asks, allow installing from this source.
-4. Press **Home**, then choose **iPad Theme** and **Always**.
-5. The theme shows a short **Set up** list. Press each **Turn On**, switch it on in Settings, then press Back.
+4. Open **iPad Theme**. The first page shows the Gearware Auto channel; **See Features** shows what the theme does.
+5. Press **Install Theme**, then choose **iPad Theme** and **Always**.
+6. The theme shows a short **Set up** list. Press each **Turn On**, switch it on in Settings, then press Back.
 
 | Set-up step | What it's for |
 |---|---|
@@ -156,6 +159,7 @@ Optional keys for Google map tiles and traffic: `./set-maps-key.sh AIza…`, `./
 | `MusicUi.java`, `Lyrics.java`, `BtMusic.java`, `ArtCache.java` | Now Playing, synced lyrics, Bluetooth song info, album art |
 | `TopBanner.java` | The glass volume card and the call banner |
 | `Tw.java`, `Safety.java` | The unit's TW command service (calls, volume, reverse status) and the reverse-camera guard |
+| `Gearware.java` | The first page after installing: the channel's QR code, the features and Install Theme |
 | `SetupScreen.java` | The first-run set-up list |
 | `ThemeMode.java`, `HomeApp.java` | Exit Theme / switching back on, and which app is the Home app |
 | `Fit.java` | Scales the theme to the real screen size |

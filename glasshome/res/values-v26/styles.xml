@@ -2,6 +2,7 @@
 <resources>
     <!-- Android 8+: no automatic "focus highlight" (the yellow box with yellow border) on any view -->
     <style name="GlassTheme" parent="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/start_screen</item>
         <item name="android:selectableItemBackground">@android:color/transparent</item>
         <item name="android:selectableItemBackgroundBorderless">@android:color/transparent</item>
         <item name="android:listSelector">@android:color/transparent</item>
