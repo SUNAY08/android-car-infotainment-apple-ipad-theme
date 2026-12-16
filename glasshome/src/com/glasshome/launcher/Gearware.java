@@ -2,6 +2,7 @@ package com.glasshome.launcher;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -26,8 +27,8 @@ import java.io.InputStream;
  * Gearware Auto, the YouTube channel the theme comes from: its logo, and the page with a QR code that opens the
  * channel on a phone, and from there a second page with pictures of what the theme can do.
  *
- * <p>The page comes up once, the first time the theme is opened after it was installed, before the Home picker and
- * the set-up list. "Install Theme" makes the theme the Home screen. It also closes with Back, or by itself when nobody
+ * <p>The page comes up whenever the theme is put on: the first time it is opened after an install or an update, and when
+ * it is switched on again after "Exit Theme". It comes before the Home picker and the set-up list. "Install Theme" makes the theme the Home screen. It also closes with Back, or by itself when nobody
  * touches it for a while, so it can never keep a driver from the home screen. Appearance > "Gearware Auto" opens it again.
  */
 final class Gearware {
@@ -35,7 +36,7 @@ final class Gearware {
     static final String NAME = "Gearware Auto", LINK = "youtube.com/@GearwareAuto";
 
     private static final String TAG = "GlassHome";
-    private static final String PREFS = "gearware", KEY_SEEN = "seen";
+    private static final String PREFS = "gearware", KEY_SEEN_INSTALL = "seen_install";
     /** Without a touch, the page closes by itself after this long; the features take longer to read. */
     private static final long CLOSES_AFTER_MS = 45_000, FEATURES_CLOSE_AFTER_MS = 120_000;
 
@@ -53,9 +54,23 @@ final class Gearware {
 
     private Gearware() {}
 
-    /** True until the page was closed once on this unit. */
+    /** True until the page was closed once since this copy was installed, or since "Exit Theme". */
     static boolean pending(Context c) {
-        return !prefs(c).getBoolean(KEY_SEEN, false);
+        return prefs(c).getLong(KEY_SEEN_INSTALL, -1) != installedAt(c);
+    }
+
+    /** "Exit Theme": the page comes again when the theme is switched back on. Written at once, as the process ends next. */
+    static void showAgain(Context c) {
+        prefs(c).edit().remove(KEY_SEEN_INSTALL).commit();
+    }
+
+    /** When this copy of the app was installed or last updated. */
+    private static long installedAt(Context c) {
+        try {
+            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException e) {
+            return 0;                                            // can't happen for our own package
+        }
     }
 
     static boolean showing() {
@@ -74,6 +89,7 @@ final class Gearware {
         showing = new Page(a);
         int at = Welcome.showing() ? Math.max(0, root.getChildCount() - 1) : root.getChildCount();
         root.addView(showing, at, new FrameLayout.LayoutParams(-1, -1));
+        Log.i(TAG, "gearware: page up" + (pending(a) ? ", theme put on" : ""));
     }
 
     /** Takes the page away without counting it as seen (another screen was asked for, or the activity ends). */
@@ -93,7 +109,7 @@ final class Gearware {
     private static void close(MainActivity a, boolean install) {
         if (showing == null) return;
         boolean first = pending(a);
-        prefs(a).edit().putBoolean(KEY_SEEN, true).apply();
+        prefs(a).edit().putLong(KEY_SEEN_INSTALL, installedAt(a)).apply();
         hide();
         if (first) a.afterGearware(install);
     }
@@ -134,7 +150,6 @@ final class Gearware {
         private final Bitmap logo, qr;
         private final boolean first;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private final Paint sharp = new Paint();                 // the QR code: hard edges, no smoothing
         private final RectF r = new RectF();
         private final Path clip = new Path();
         private final Button go, see, back;
@@ -156,7 +171,8 @@ final class Gearware {
             a = act;
             first = pending(act);
             logo = Gearware.logo(act);
-            qr = picture(act, "gearware/qr.png");
+            Bitmap code = picture(act, "gearware/qr.png");       // one pixel per square: enlarged here, as newer Android smooths it
+            qr = code == null ? null : Bitmap.createScaledBitmap(code, code.getWidth() * 20, code.getHeight() * 20, false);
             setClickable(true);                                  // nothing underneath gets a touch
             go = new Button(first ? "Install Theme" : "Done", true, new Runnable() { @Override public void run() { close(a, first); } });
             see = new Button("See Features", false, new Runnable() { @Override public void run() { open(true); } });
@@ -238,7 +254,7 @@ final class Gearware {
             if (qr != null) {
                 float q = 292 * u, qt = top + 162 * u;
                 r.set(cx - q / 2f, qt, cx + q / 2f, qt + q);
-                c.drawBitmap(qr, null, r, sharp);
+                c.drawBitmap(qr, null, r, p);
             }
             text(c, "Scan with your phone", cx, top + 514 * u, 25 * u, Ui.D_BOLD, INK, Paint.Align.CENTER);
             text(c, LINK, cx, top + 550 * u, 20 * u, Ui.MED, BLUE, Paint.Align.CENTER);

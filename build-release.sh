@@ -26,7 +26,7 @@ Apple iPad Theme for Android car head units
 1. Copy Apple-iPad-Theme.apk and iPad-Wallpapers.apk to a pen drive (or send them to the unit).
 2. On the unit, open the File Manager and tap Apple-iPad-Theme.apk. If it asks, allow installing from this source.
    Do the same for iPad-Wallpapers.apk (the wallpaper app).
-3. Press Home and choose iPad Theme, then "Always".
+3. Open iPad Theme. "See Features" shows what it does. Press "Install Theme", then choose iPad Theme and "Always".
 4. The theme shows a short "Set up" list: press each "Turn On", switch it on in Settings, press Back.
 
 Your own start video: copy a video of your car into the folder  GlassHome/Startup Video  on the unit

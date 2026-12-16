@@ -68,11 +68,10 @@ final class SetupScreen {
         svl.topMargin = Ui.dp(14);
         card.addView(sv, svl);
 
-        steps.add(new Step(Glyphs.HOME, "iPad Theme as your Home screen", "Choose iPad Theme, then “Always”") {
+        steps.add(new Step(Glyphs.HOME, "iPad Theme as your Home screen", "Choose iPad Theme when Android asks") {
             boolean ok() { return HomeApp.isOurs(a); }
             void fix() {
-                if (open(new Intent(Settings.ACTION_HOME_SETTINGS))) return;
-                open(Intent.createChooser(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), "Home screen"));
+                ThemeMode.askToBeHome(a);
             }
         });
         steps.add(new Step(Glyphs.MUSIC, "Song info and album art", "Notification access - for the music on screen", 33) {

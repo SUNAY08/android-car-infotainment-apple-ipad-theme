@@ -8,6 +8,17 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## v1.4 (17 Dec 2026)
+
+- **The first page comes back** whenever the theme is put on again: after **Exit Theme**, and after installing or
+  updating. Install Theme and See Features are always the first thing you see.
+- **Choosing the home screen is quicker on Android 10+**: one pop-up over the theme instead of a Settings page. It only
+  comes after pressing Install Theme, never by itself.
+- Back closes the Gearware page and the Set up list when they were opened from Appearance.
+- Opening iPad Theme right after Exit Theme no longer closes it again.
+- The QR code is sharp on Android 10 and newer.
+- On slow units the location question no longer appears on top of the home screen question.
+
 ## v1.3 (17 Dec 2026)
 
 **New**

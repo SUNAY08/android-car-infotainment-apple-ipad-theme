@@ -928,7 +928,7 @@ public class MainActivity extends Activity {
         readVolume();
         watchNavVoice();
         openScreenFrom(getIntent());
-        if (!isPanel() && Gearware.pending(this) && !asksForScreen(getIntent())) Gearware.show(this);   // first start after installing
+        showGearwareIfDue(getIntent());
         // Coming back from CarPlay (or any app) starts this screen again with no request.
         // That is not a car start. The hello plays only when boot or ignition sends screen=welcome.
     }
@@ -1035,28 +1035,36 @@ public class MainActivity extends Activity {
         if (asksForScreen(i)) Gearware.hide();
         showHome();
         openScreenFrom(i);
+        showGearwareIfDue(i);
     }
 
-    /** A certain page was asked for (a script, the music panel), not just "open the theme" or the car-start hello. */
+    /** A certain page or a test was asked for (a script, the music panel), not just "open the theme" or the car-start hello. */
     private static boolean asksForScreen(Intent i) {
-        String sc = i == null ? null : i.getStringExtra("screen");
-        return sc != null && !sc.startsWith("welcome");
+        if (i == null) return false;
+        String sc = i.getStringExtra("screen");
+        return (sc != null && !sc.startsWith("welcome")) || i.hasExtra("wx") || i.hasExtra("democall") || i.hasExtra("demovol");
+    }
+
+    /** The theme was just installed, updated or switched back on: the Gearware page comes first. */
+    private void showGearwareIfDue(Intent i) {
+        if (!isPanel() && !asksForScreen(i) && !Gearware.showing() && Gearware.pending(this)) Gearware.show(this);
     }
 
     /**
-     * The Gearware page was closed for the first time: now what waited behind it. First the Home picker (if it comes, it
-     * is up within the delay and this screen is paused; onResume then goes on), then the location question, then set-up.
+     * The Gearware page was closed after the theme was put on: now what waited behind it. With "Install Theme" Android
+     * asks about the Home screen, and onResume goes on once that is answered. Otherwise the location question, then set-up.
      */
     void afterGearware(boolean install) {
-        ThemeMode.askAfterGearware(this, install);
         ui.removeCallbacks(setupCheck);
+        final boolean asksHome = install && !HomeApp.isOurs(this);
+        if (asksHome) ThemeMode.askToBeHome(this);
         ui.postDelayed(new Runnable() {
             @Override public void run() {
                 if (!resumed) return;
                 if (hasLocation()) setupCheck.run();
                 else startGps();                             // asks; set-up follows when the answer brings us back (onResume)
             }
-        }, 1500);
+        }, asksHome ? 5000 : 800);                           // 5 s: a slow unit needs a while to bring up the Home question
     }
 
     private Boolean release;
@@ -1145,6 +1153,8 @@ public class MainActivity extends Activity {
     }
 
     @Override public boolean onKeyDown(int code, KeyEvent e) {
+        // a page on top of everything gets Back first (onBackPressed), not the screen under it
+        if (code == KeyEvent.KEYCODE_BACK && (Gearware.showing() || (setup != null && setup.showing()))) return super.onKeyDown(code, e);
         if (code == KeyEvent.KEYCODE_BACK && gallery.showing()) { gallery.stop(); return true; }
         if (code == KeyEvent.KEYCODE_BACK && appsBack()) return true;
         if (code == KeyEvent.KEYCODE_BACK && connect != null && connect.showing()) { connect.close(); return true; }
@@ -1270,6 +1280,7 @@ public class MainActivity extends Activity {
     private boolean overlayOpen() {
         return (cc != null && cc.showing()) || (connect != null && connect.showing()) || (eq != null && eq.showing())
                 || (keys != null && keys.isUp()) || Welcome.showing() || Gearware.showing()
+                || (setup != null && setup.showing())
                 || (navScreen != null && navScreen.where().showing());
     }
 
@@ -3330,6 +3341,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, final Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == ThemeMode.REQUEST_HOME_ROLE) { ThemeMode.onHomeRoleAnswer(this, res); return; }
         if (req != PICK_VIDEO || res != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
         Toast.makeText(this, "Copying the video\u2026", Toast.LENGTH_SHORT).show();
