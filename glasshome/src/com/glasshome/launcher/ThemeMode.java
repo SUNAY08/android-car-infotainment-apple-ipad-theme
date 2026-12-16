@@ -137,13 +137,14 @@ final class ThemeMode {
         }
     }
 
-    /** The unit's own launcher: another switched-on Home app, a system one first. Null when there is none. */
+    /** The unit's own launcher: another switched-on, real Home app, a system one first. Null when there is none. */
     private static Intent otherHome(Context c) {
         Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
         List<ResolveInfo> homes = c.getPackageManager().queryIntentActivities(query, 0);
         ResolveInfo pick = null;
         for (ResolveInfo r : homes) {
             if (r.activityInfo == null || c.getPackageName().equals(r.activityInfo.packageName)) continue;
+            if (isFallback(r)) continue;                                // not a launcher: Android's "Android is starting...
             boolean system = (r.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
             if (pick == null || system) pick = r;
             if (system) break;
@@ -151,6 +152,14 @@ final class ThemeMode {
         if (pick == null) return null;
         return new Intent(query).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .setComponent(new ComponentName(pick.activityInfo.packageName, pick.activityInfo.name));
+    }
+
+    /**
+     * Android's own placeholder Home (Settings' FallbackHome, priority -1000): it only shows "Android is starting..."
+     * until a real launcher is there, so it never counts as one. Real launchers have priority 0 or more.
+     */
+    private static boolean isFallback(ResolveInfo r) {
+        return r.priority < 0 || (r.activityInfo.name != null && r.activityInfo.name.endsWith("FallbackHome"));
     }
 
     private static boolean fromAppIcon(Intent i) {
