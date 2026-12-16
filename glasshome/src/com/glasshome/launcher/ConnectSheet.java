@@ -710,7 +710,7 @@ final class ConnectSheet {
             pw.setHintTextColor(0x66EBEBF5);
             pw.setHint("Password");
             pw.setTypeface(Ui.REG);
-            pw.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 19);
+            pw.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(19));
             pw.setSingleLine(true);
             pw.setPadding(0, Ui.dp(14), 0, Ui.dp(14));
             pw.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);

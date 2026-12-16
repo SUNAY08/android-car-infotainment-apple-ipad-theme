@@ -76,7 +76,7 @@ final class WhereTo {
         field.setHintTextColor(0x66EBEBF5);
         field.setHint("Search a place, shop or address");
         field.setTypeface(Ui.REG);
-        field.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 19);
+        field.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(19));
         field.setSingleLine(true);
         field.setPadding(Ui.dp(10), Ui.dp(12), 0, Ui.dp(12));
         box.addView(field, MainActivity.lp(0, -2, 1));

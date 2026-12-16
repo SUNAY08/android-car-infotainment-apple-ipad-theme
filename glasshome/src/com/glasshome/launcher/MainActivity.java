@@ -136,10 +136,10 @@ public class MainActivity extends Activity {
                     if (style == Ui.WALL_PHOTO) b = Ui.customWallpaper(MainActivity.this, w, h);
                     if (b == null) {
                         int st = style == Ui.WALL_PHOTO ? 0 : style;
-                        java.io.File f = new java.io.File(getCacheDir(), "wall-" + st + "-" + w + "x" + h + "-v3.jpg");
+                        java.io.File f = new java.io.File(getCacheDir(), "wall-" + st + "-" + w + "x" + h + "-v4.jpg");
                         if (f.exists()) b = android.graphics.BitmapFactory.decodeFile(f.getPath());
                         if (b == null) {
-                            b = Ui.wallpaper(w, h, st);
+                            b = Ui.wallpaper(MainActivity.this, w, h, st);
                             try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { b.compress(Bitmap.CompressFormat.JPEG, 95, o); }
                             catch (Exception ignored) {}
                         }
@@ -311,8 +311,6 @@ public class MainActivity extends Activity {
     private boolean shownDark;
     private ImageView artView;
     private ProgressLine progress;
-    /** The volume lines on the home music cards; they follow the Now Playing slider (MusicUi.VolumeSlider.twins). */
-    private final List<MusicUi.VolumeSlider> cardVols = new ArrayList<>();
     private LinearLayout centerGrid;
     private GridView grid;
     private AppLibrary library;
@@ -936,13 +934,26 @@ public class MainActivity extends Activity {
 
     @Override public void onConfigurationChanged(android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
-        Fit.apply(this);                    // Android puts its own dpi back after a change: fit the screen again
+        // Android puts its own dpi back after a change: fit the screen again
+        if (Math.abs(Fit.apply(this) - Ui.density) > 0.01f) recreate();     // another screen size: build it to fit
     }
+
+    /** Once everything is laid out: did the window get the whole screen? If not, build the theme to the size it got. */
+    private final Runnable fitCheck = new Runnable() {
+        @Override public void run() {
+            if (resumed && hasWindowFocus() && Fit.window(root.getWidth(), root.getHeight())) {
+                android.util.Log.i("GlassHome", "window is only " + root.getWidth() + " x " + root.getHeight() + ": fitting again");
+                recreate();
+            }
+        }
+    };
 
     @Override protected void onResume() {
         super.onResume();
         Fit.apply(this);
         resumed = true;
+        ui.removeCallbacks(fitCheck);
+        ui.postDelayed(fitCheck, 1500);
         hideBars();
         updateClock();
         updateRadios();
@@ -1740,21 +1751,7 @@ public class MainActivity extends Activity {
             @Override public long position() { return livePosition(); }
             @Override public long duration() { return nowDur; }
             @Override public String source() { return ccSource; }
-            @Override public void seek(float f) {
-                if (controller == null) return;
-                try {
-                    MediaMetadata m = controller.getMetadata();
-                    PlaybackState s = controller.getPlaybackState();
-                    long dur = m == null ? 0 : m.getLong(MediaMetadata.METADATA_KEY_DURATION);
-                    if (dur <= 0) dur = nowDur;
-                    if (dur > 0 && s != null && (s.getActions() & PlaybackState.ACTION_SEEK_TO) != 0) {
-                        long to = (long) (f * dur);
-                        controller.getTransportControls().seekTo(to);
-                        nowPos = to;
-                        nowPosAt = SystemClock.elapsedRealtime();
-                    }
-                } catch (Throwable ignored) {}
-            }
+            @Override public void seek(float f) { seekFraction(f); }
         });
         return cc;
     }
@@ -2021,11 +2018,11 @@ public class MainActivity extends Activity {
             mid.addView(queueScroll1, new LinearLayout.LayoutParams(-1, Ui.dp(168)));   // three rows show, scroll for the rest
             music.addView(mid, new LinearLayout.LayoutParams(-1, -2));
         }
-        // the song's line: still a thin 5dp bar, but a 21dp strip to grab; drag to move through the song
         progress = new ProgressLine(this);
-        progress.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
-        progress.seek = new ProgressLine.Seek() { @Override public void to(float fr) { seekSong(fr); } };
-        LinearLayout.LayoutParams prl = new LinearLayout.LayoutParams(-1, Ui.dp(21));
+        progress.setPadding(0, Ui.dp(8), 0, Ui.dp(8));          // a 6dp line in a 22dp strip: easy to grab while driving
+        progress.seek = new ProgressLine.Seek() { @Override public void to(float fr) { seekFraction(fr); } };
+        LinearLayout.LayoutParams prl = new LinearLayout.LayoutParams(-1, Ui.dp(22));
+        prl.topMargin = Ui.dp(1);
         music.addView(progress, prl);
         LinearLayout times = new LinearLayout(this);
         elapsed1 = Ui.text(this, 13, Ui.DIM, Ui.REG);
@@ -2034,6 +2031,7 @@ public class MainActivity extends Activity {
         times.addView(new View(this), lp(0, 1, 1));
         times.addView(total1);
         LinearLayout.LayoutParams tml = new LinearLayout.LayoutParams(-1, -2);
+        tml.topMargin = 0;
         music.addView(times, tml);
         LinearLayout ctr = new LinearLayout(this);
         ctr.setGravity(Gravity.CENTER_VERTICAL);
@@ -2058,41 +2056,32 @@ public class MainActivity extends Activity {
         ctl.bottomMargin = Ui.dp(4);
         music.setClipChildren(false);
         music.addView(ctr, ctl);
+        homeVol = new MusicUi.VolumeSlider(this);              // volume, right on the home card: drag left / right
+        homeVol.horizontal = true;
+        homeVol.setListener(new MusicUi.VolumeSlider.Listener() {
+            @Override public void onLevel(float f) { setVolume(f); if (volume != null) volume.set(f); }
+            @Override public void onRelease() { lastVolStep = -1; ui.postDelayed(new Runnable() { @Override public void run() { readVolume(); } }, 250); }
+        });
+        if (volume != null) { volume.follower = homeVol; homeVol.set(volume.level()); }
+        LinearLayout.LayoutParams hvl = new LinearLayout.LayoutParams(-1, Ui.dp(30));
+        hvl.bottomMargin = Ui.dp(2);
+        music.addView(homeVol, hvl);
         prev.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { media(0); } });
         playGlyph.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { media(1); } });
         next.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { media(2); } });
         top.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { showMusicScreen(); } });
 
-        // volume, same as Now Playing: small speaker - line - big speaker on a glass pill; grows under the finger
-        FrameLayout volPill = new FrameLayout(this);
-        volPill.setBackground(new Ui.Glass(Ui.dp(22), 0x26FFFFFF));
-        volPill.setClipChildren(false);
-        final MusicUi.VolumeSlider cv = new MusicUi.VolumeSlider(this);
-        cv.horizontal = true;
-        cv.setListener(new MusicUi.VolumeSlider.Listener() {
-            @Override public void onLevel(float f) {
-                setVolume(f);
-                if (volume != null) volume.set(f);          // Now Playing and the other card follow along
-                else if (floatPanel != null) floatPanel.setVolume(f);
-            }
-            @Override public void onRelease() { lastVolStep = -1; ui.postDelayed(new Runnable() { @Override public void run() { readVolume(); } }, 250); }
-        });
-        if (volume != null) cv.set(volume.level());
-        cardVols.add(cv);
-        FrameLayout.LayoutParams cvl = new FrameLayout.LayoutParams(-1, Ui.dp(30), Gravity.CENTER_VERTICAL);
-        cvl.leftMargin = Ui.dp(10);
-        cvl.rightMargin = Ui.dp(10);
-        volPill.addView(cv, cvl);
-        LinearLayout.LayoutParams vpl = new LinearLayout.LayoutParams(-1, Ui.dp(44));
-        vpl.topMargin = Ui.dp(6);
-        music.addView(volPill, vpl);
-
         return music;
     }
 
-    /** Jump to a point of the song (0..1), when the playing app allows seeking; the line and lyrics move there at once. */
-    private void seekSong(float f) {
-        if (controller == null) return;
+    private MusicUi.VolumeSlider homeVol;
+
+    /** Jumps to a point of the song (0..1), if the player allows it: the home card, Now Playing and Control Center. */
+    private void seekFraction(float f) {
+        if (controller == null) {                       // Bluetooth through the unit's own stack: no way to jump
+            Toast.makeText(this, "Jumping in the song isn't possible over this Bluetooth link", Toast.LENGTH_SHORT).show();
+            return;
+        }
         try {
             MediaMetadata m = controller.getMetadata();
             PlaybackState s = controller.getPlaybackState();
@@ -2103,8 +2092,9 @@ public class MainActivity extends Activity {
                 controller.getTransportControls().seekTo(to);
                 nowPos = to;
                 nowPosAt = SystemClock.elapsedRealtime();
-                if (elapsed1 != null) elapsed1.setText(MusicUi.time(to));
-                if (total1 != null) total1.setText("-" + MusicUi.time(dur - to));
+                if (isBt(controller)) { btPosMs = to; btPosAt = SystemClock.elapsedRealtime(); }
+            } else {
+                Toast.makeText(this, "This player doesn't allow jumping in the song", Toast.LENGTH_SHORT).show();
             }
         } catch (Throwable ignored) {}
     }
@@ -2228,14 +2218,7 @@ public class MainActivity extends Activity {
         progress2 = new ProgressLine(this);
         progress2.setPadding(0, Ui.dp(4), 0, Ui.dp(2));
         progress2.seek = new ProgressLine.Seek() {
-            @Override public void to(float fr) {
-                if (controller == null) return;
-                MediaMetadata m = controller.getMetadata();
-                PlaybackState s = controller.getPlaybackState();
-                long dur = m == null ? 0 : m.getLong(MediaMetadata.METADATA_KEY_DURATION);
-                if (dur > 0 && s != null && (s.getActions() & PlaybackState.ACTION_SEEK_TO) != 0)
-                    controller.getTransportControls().seekTo((long) (fr * dur));
-            }
+            @Override public void to(float fr) { seekFraction(fr); }
         };
         tr.addView(progress2, new LinearLayout.LayoutParams(-1, Ui.dp(24)));
         LinearLayout times = new LinearLayout(this);
@@ -2282,7 +2265,7 @@ public class MainActivity extends Activity {
 
         volume = new MusicUi.VolumeSlider(this);
         volume.horizontal = true;
-        volume.twins = cardVols;                        // every level it gets also goes to the home card's slider
+        if (homeVol != null) { volume.follower = homeVol; }
         volume.setListener(new MusicUi.VolumeSlider.Listener() {
             @Override public void onLevel(float f) { setVolume(f); }
             @Override public void onRelease() { lastVolStep = -1; ui.postDelayed(new Runnable() { @Override public void run() { readVolume(); } }, 250); }
@@ -2717,7 +2700,7 @@ public class MainActivity extends Activity {
         search.setHint("Search apps");
         search.setHintTextColor(0x99FFFFFF);
         search.setTextColor(WHITE);
-        search.setTextSize(20);
+        search.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(20));
         search.setSingleLine(true);
         search.setPadding(Ui.dp(12), 0, 0, 0);
         try { search.setShowSoftInputOnFocus(false); } catch (Throwable ignored) {}   // our glass keyboard instead
@@ -3087,7 +3070,6 @@ public class MainActivity extends Activity {
                 if (GpsGuard.ensureOn(c) && resumed) startGps();
                 return;
             }
-            if (ConnectivityManager.CONNECTIVITY_ACTION.equals(i.getAction()) && isOnline()) weatherOnline();
             updateClock();
             updateRadios();
         }
@@ -3360,73 +3342,22 @@ public class MainActivity extends Activity {
     /** Where and when the weather was last asked for (a new place gets new weather). */
     private double wxLat, wxLon;
     private long wxAt;
-    /** Last good answer (elapsedRealtime), a fetch running now, and how many tries failed in a row. */
-    private long wxOkAt;
-    private volatile boolean wxBusy;
-    private int wxFails;
-    private boolean wxCacheShown;
-
-    private final Runnable wxRetry = new Runnable() { @Override public void run() { fetchWeather(); } };
-
-    /** Internet just came up (hotspot joined after ignition): ask right away instead of waiting for the next retry. */
-    private void weatherOnline() {
-        if (wxBusy) return;
-        if (wxOkAt == 0 || SystemClock.elapsedRealtime() - wxOkAt > 15 * 60_000L) {
-            ui.removeCallbacks(wxRetry);
-            ui.postDelayed(wxRetry, 1500);         // let DNS settle a moment after the link comes up
-        }
-    }
-
-    /** The weather saved last time, shown at once on start so the top row never sits at "--°C" (up to 6 h old). */
-    private void showCachedWeather() {
-        if (wxCacheShown || tempTv == null || weatherGlyph == null) return;
-        wxCacheShown = true;
-        android.content.SharedPreferences p = getSharedPreferences("weather", MODE_PRIVATE);
-        long at = p.getLong("at", 0);
-        if (at == 0 || System.currentTimeMillis() - at > 6 * 3600_000L) return;
-        applyWeather(p.getInt("t", 0), p.getInt("code", 0), p.getBoolean("day", true), p.getString("place", null));
-    }
-
-    private void applyWeather(int t, int code, boolean isDay, String place) {
-        if (tempTv == null || weatherGlyph == null) return;
-        tempTv.setText(t + "°C");
-        int g = weatherGlyphFor(code, isDay);
-        weatherGlyph.color = g == Glyphs.SUN ? 0xFFFFD60A : g == Glyphs.MOON ? 0xFFE5E5EA : 0xFFF2F2F7;
-        if (weatherLayer != null && !testWx) weatherLayer.set(code, isDay);
-        weatherGlyph.set(g);
-        weatherGlyph.invalidate();
-        if (place != null && placeTv != null) placeTv.setText(place);
-        if (homeTop != null) homeTop.requestLayout();
-    }
 
     private void fetchWeather() {
-        showCachedWeather();
-        if (wxBusy) return;                        // one request at a time: loops, GPS and the network don't stack up
-        ui.removeCallbacks(wxRetry);
-        if (lastLoc == null && lm != null && hasLocation()) {       // GPS not fixed yet: use the last known place, not the default
-            try {
-                lastLoc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-                if (lastLoc == null) lastLoc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
-            } catch (Exception ignored) {}
-        }
-        if (!isOnline()) { retryWeather(); return; }   // no internet yet: weatherOnline() fires the moment it connects
         final double lat = lastLoc != null ? lastLoc.getLatitude() : 28.73;
         final double lon = lastLoc != null ? lastLoc.getLongitude() : 77.78;
         final boolean real = lastLoc != null;
         if (real) weatherFromGps = true;
         wxLat = lat; wxLon = lon; wxAt = SystemClock.elapsedRealtime();
-        wxBusy = true;
         new Thread(new Runnable() {
             @Override public void run() {
-                HttpURLConnection c = null;
                 try {
                     URL u = new URL(String.format(Locale.US,
                             "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=temperature_2m,weather_code,is_day",
                             lat, lon));
-                    c = (HttpURLConnection) u.openConnection();
-                    c.setConnectTimeout(6000);
-                    c.setReadTimeout(6000);
-                    c.setUseCaches(false);
+                    HttpURLConnection c = (HttpURLConnection) u.openConnection();
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(10000);
                     BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
                     StringBuilder sb = new StringBuilder();
                     String line;
@@ -3436,45 +3367,31 @@ public class MainActivity extends Activity {
                     final int t = (int) Math.round(cur.getDouble("temperature_2m"));
                     final int code = cur.getInt("weather_code");
                     final boolean isDay = cur.optInt("is_day", 1) == 1;
-                    // show it now: the place name (Geocoder can be slow on the unit) follows on its own
-                    ui.post(new Runnable() {
-                        @Override public void run() {
-                            wxBusy = false; wxFails = 0; wxOkAt = SystemClock.elapsedRealtime();
-                            applyWeather(t, code, isDay, null);
-                        }
-                    });
-                    getSharedPreferences("weather", MODE_PRIVATE).edit().putLong("at", System.currentTimeMillis())
-                            .putInt("t", t).putInt("code", code).putBoolean("day", isDay).apply();
+                    String place = null;
                     if (real && Geocoder.isPresent()) {
                         try {
                             List<Address> a = new Geocoder(MainActivity.this, EN).getFromLocation(lat, lon, 1);
-                            final String fp = a != null && !a.isEmpty() ? a.get(0).getLocality() : null;
-                            if (fp != null) {
-                                getSharedPreferences("weather", MODE_PRIVATE).edit().putString("place", fp).apply();
-                                ui.post(new Runnable() {
-                                    @Override public void run() {
-                                        placeTv.setText(fp);
-                                        if (homeTop != null) homeTop.requestLayout();
-                                    }
-                                });
-                            }
+                            if (a != null && !a.isEmpty()) place = a.get(0).getLocality();
                         } catch (Exception ignored) {}
                     }
+                    final String fp = place;
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            tempTv.setText(t + "°C");
+                            int g = weatherGlyphFor(code, isDay);
+                            weatherGlyph.color = g == Glyphs.SUN ? 0xFFFFD60A : g == Glyphs.MOON ? 0xFFE5E5EA : 0xFFF2F2F7;
+                            if (weatherLayer != null && !testWx) weatherLayer.set(code, isDay);
+                            weatherGlyph.set(g);
+                            weatherGlyph.invalidate();
+                            if (fp != null) placeTv.setText(fp);
+                            if (homeTop != null) homeTop.requestLayout();
+                        }
+                    });
                 } catch (Exception e) {
-                    ui.post(new Runnable() { @Override public void run() { wxBusy = false; retryWeather(); } });
-                } finally {
-                    if (c != null) c.disconnect();
+                    ui.postDelayed(new Runnable() { @Override public void run() { fetchWeather(); } }, 5 * 60 * 1000);
                 }
             }
         }).start();
-    }
-
-    /** Failed or offline: try again soon (10 s, 20 s, 40 s … at most 2 min), not after 5 minutes. */
-    private void retryWeather() {
-        long d = Math.min(120_000L, 10_000L << Math.min(wxFails, 4));
-        wxFails++;
-        ui.removeCallbacks(wxRetry);
-        ui.postDelayed(wxRetry, d);
     }
 
     /** Open-Meteo weather code -> icon; clear and partly cloudy follow day / night like iOS. */
@@ -4202,19 +4119,17 @@ public class MainActivity extends Activity {
         @Override public boolean onTouchEvent(android.view.MotionEvent e) {
             if (seek == null) return false;
             int act = e.getActionMasked();
-            if (act == android.view.MotionEvent.ACTION_DOWN) { dragging = true; getParent().requestDisallowInterceptTouchEvent(true); Ui.zoom(this, true, 1.07f); }
-            if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) { dragging = false; Ui.zoom(this, false, 1f); }
+            if (act == android.view.MotionEvent.ACTION_DOWN) { getParent().requestDisallowInterceptTouchEvent(true); Ui.zoom(this, true, 1.07f); }
+            if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) Ui.zoom(this, false, 1f);
             float fr = Math.max(0f, Math.min(1f, e.getX() / getWidth()));
             if (act == android.view.MotionEvent.ACTION_DOWN || act == android.view.MotionEvent.ACTION_MOVE) { f = fr; invalidate(); }
-            if (act == android.view.MotionEvent.ACTION_UP) { f = fr; invalidate(); seek.to(fr); }
+            if (act == android.view.MotionEvent.ACTION_UP) seek.to(fr);
             return true;
         }
         private float f;
-        /** While the finger is on it, the once-a-second progress tick doesn't pull the line back. */
-        private boolean dragging;
         private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), fg = new Paint(Paint.ANTI_ALIAS_FLAG);
         ProgressLine(Context c) { super(c); bg.setColor(0x40FFFFFF); fg.setColor(0xFFFFFFFF); }
-        void set(float v) { if (!dragging && Math.abs(v - f) > 0.001f) { f = v; invalidate(); } }
+        void set(float v) { if (Math.abs(v - f) > 0.001f) { f = v; invalidate(); } }
         @Override protected void onDraw(Canvas c) {
             bg.setColor(Theme.track());
             fg.setColor(Theme.text());
