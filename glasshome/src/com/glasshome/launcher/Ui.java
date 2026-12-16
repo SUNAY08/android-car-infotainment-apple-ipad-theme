@@ -24,6 +24,8 @@ final class Ui {
     static float density = 1f;
 
     static int dp(float v) { return Math.round(v * density); }
+    /** Text size in pixels. Not left to Android's "sp": from Android 14 that ignores the limit Fit puts on the font size. */
+    static float sp(float v) { return v * density * Fit.font; }
 
     // iPhone-like type: Inter (an open lookalike of Apple's SF Pro, which may only ship on Apple devices).
     // Text sizes use Inter; big numbers use Inter Display, like SF Pro Display. System fonts until fonts() runs.
@@ -58,7 +60,7 @@ final class Ui {
 
     static TextView text(Context c, float sp, int color, Typeface tf) {
         TextView t = new TextView(c);
-        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, sp(sp));
         t.setTextColor(color);
         t.setTypeface(tf);
         t.setIncludeFontPadding(false);
@@ -273,11 +275,13 @@ final class Ui {
         v.setElevation(seeThrough ? 0 : dp(elevationDp));
     }
 
-    /** Default wallpaper, generated in code: deep sea green-blue, soft light ripples and warm orange glows. */
     // ------------------------------------------------------------ wallpapers (chosen in Appearance)
 
-    /** The six offered in Appearance: the first six of the collection (Glass Walls has all of them). */
-    static final String[] WALL_NAMES = {WallArt.ALL[0].name, WallArt.ALL[1].name, WallArt.ALL[2].name,
+    /** The picture inside the APK that a fresh install starts with (style 0). Without it, style 0 is WallArt's Classic. */
+    private static final String DEFAULT_WALL = "wallpaper-default.jpg";
+
+    /** The six offered in Appearance: the default, then the next five of the collection (Glass Walls has all of them). */
+    static final String[] WALL_NAMES = {"Default", WallArt.ALL[1].name, WallArt.ALL[2].name,
             WallArt.ALL[3].name, WallArt.ALL[4].name, WallArt.ALL[5].name};
 
     static int wallStyle(android.content.Context c) {
@@ -296,10 +300,47 @@ final class Ui {
     /** The photo at .../GlassHome/wallpaper.jpg is used only while "Photo" is the chosen wallpaper. */
     static final int WALL_PHOTO = 99;
 
-    static Bitmap wallpaper(int w, int h) { return wallpaper(w, h, 0); }
-
-    static Bitmap wallpaper(int w, int h, int style) {
+    static Bitmap wallpaper(android.content.Context c, int w, int h, int style) {
+        if (style == 0) {
+            Bitmap b = defaultWallpaper(c, w, h);
+            if (b != null) return b;
+        }
         return WallArt.render(WallArt.ALL[Math.max(0, Math.min(WALL_NAMES.length - 1, style))], w, h);
+    }
+
+    /** The picture from the APK's assets, cropped to fill w x h; null if this build has none. */
+    private static Bitmap defaultWallpaper(android.content.Context c, int w, int h) {
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        try (java.io.InputStream in = c.getAssets().open(DEFAULT_WALL)) {
+            android.graphics.BitmapFactory.decodeStream(in, null, o);
+        } catch (java.io.IOException e) { return null; }
+        int sample = sampleFor(o, w, h);
+        o = new android.graphics.BitmapFactory.Options();
+        o.inSampleSize = sample;
+        try (java.io.InputStream in = c.getAssets().open(DEFAULT_WALL)) {
+            Bitmap src = android.graphics.BitmapFactory.decodeStream(in, null, o);
+            return src == null ? null : fill(src, w, h);
+        } catch (java.io.IOException e) { return null; }
+    }
+
+    /** How far a picture can be shrunk while loading and still cover w x h. */
+    private static int sampleFor(android.graphics.BitmapFactory.Options o, int w, int h) {
+        int sample = 1;
+        while (o.outWidth / (sample * 2) >= w && o.outHeight / (sample * 2) >= h) sample *= 2;
+        return sample;
+    }
+
+    /** Scales and centre-crops src to exactly w x h. Recycles src. */
+    private static Bitmap fill(Bitmap src, int w, int h) {
+        float sc = Math.max(w / (float) src.getWidth(), h / (float) src.getHeight());
+        Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        c.translate((w - src.getWidth() * sc) / 2f, (h - src.getHeight() * sc) / 2f);
+        c.scale(sc, sc);
+        c.drawBitmap(src, 0, 0, new Paint(Paint.FILTER_BITMAP_FLAG));
+        src.recycle();
+        return out;
     }
 
     /** iOS-style background from album art: the cover blurred into soft colour fields, darkened for readable text. */
@@ -348,20 +389,13 @@ final class Ui {
             android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
             o.inJustDecodeBounds = true;
             android.graphics.BitmapFactory.decodeFile(f.getPath(), o);
-            int sample = 1;
-            while (o.outWidth / (sample * 2) >= w && o.outHeight / (sample * 2) >= h) sample *= 2;
+            int sample = sampleFor(o, w, h);
             o = new android.graphics.BitmapFactory.Options();
             o.inSampleSize = sample;
             Bitmap src = android.graphics.BitmapFactory.decodeFile(f.getPath(), o);
             if (src == null) continue;
-            float sc = Math.max(w / (float) src.getWidth(), h / (float) src.getHeight());
-            Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Bitmap out = fill(src, w, h);
             Canvas c = new Canvas(out);
-            c.translate((w - src.getWidth() * sc) / 2f, (h - src.getHeight() * sc) / 2f);
-            c.scale(sc, sc);
-            c.drawBitmap(src, 0, 0, new Paint(Paint.FILTER_BITMAP_FLAG));
-            src.recycle();
-            c.setMatrix(null);
             Paint dim = new Paint();
             dim.setShader(new LinearGradient(0, 0, 0, h, 0x26000000, 0x73000000, Shader.TileMode.CLAMP));
             c.drawRect(0, 0, w, h, dim);   // keeps white text readable on bright photos

@@ -253,8 +253,8 @@ final class AppearanceScreen {
             }
             if (thumb == null) {
                 int t = Math.round(s);
-                thumb = style == Ui.WALL_PHOTO ? Ui.customWallpaper(getContext(), t * 2, t) : Ui.wallpaper(t * 2, t, style);
-                if (thumb == null) thumb = Ui.wallpaper(t * 2, t, 0);
+                thumb = style == Ui.WALL_PHOTO ? Ui.customWallpaper(getContext(), t * 2, t) : Ui.wallpaper(getContext(), t * 2, t, style);
+                if (thumb == null) thumb = Ui.wallpaper(getContext(), t * 2, t, 0);
             }
             float r = s / 2f - Ui.dp(4);
             clip.reset();

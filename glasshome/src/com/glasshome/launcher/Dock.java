@@ -53,14 +53,12 @@ final class Dock extends FrameLayout {
     private static final android.view.animation.Interpolator EASE = new android.view.animation.DecelerateInterpolator(1.8f);
     static final int MAX_PINNED = 8;
 
-    private static int tile;
-
-    /** Tile size from the real screen: ~12.5% of its short side (90 px on this 1280x720 unit; was 83). */
-    static int tilePx() {
-        if (tile > 0) return tile;
-        android.util.DisplayMetrics m = android.content.res.Resources.getSystem().getDisplayMetrics();
-        return tile = Math.max(Ui.dp(64), Math.round(Math.min(m.widthPixels, m.heightPixels) * 0.125f));
-    }
+    /** Tile size: 90 px on the 1280 x 720 unit, scaled like everything else (see Fit), so a full dock fits any screen. */
+    static int tilePx() { return Ui.dp(90); }
+    /** With many apps pinned a place can be narrower than a tile: the tile gets smaller instead of running into its neighbour. */
+    static float tileIn(int placeW) { return Math.min(tilePx(), placeW - Ui.dp(6)); }
+    /** Top of a tile of size t inside its place: smaller ones sit in the middle of the row. */
+    static float tileTop(float t) { return Ui.dp(2) + (tilePx() - t) / 2f; }
     static int heightPx() { return tilePx() + Ui.dp(40); }
 
     private static final float MAX = 0.42f;   // extra size right under the finger
@@ -422,7 +420,7 @@ final class Dock extends FrameLayout {
         @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
             setPivotX(w / 2f);
             setPivotY(tilePx() + Ui.dp(2));             // grow upwards from the tile's foot
-            float t = tilePx(), x = (w - t) / 2f, y = Ui.dp(2);
+            float t = tileIn(w), x = (w - t) / 2f, y = tileTop(t);
             shape = Icons.squircle(x, y, t);              // the tile's own outline, for its shine
             shine.setShader(new LinearGradient(0, y, 0, y + t * 0.5f, 0x40FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
             rim.setStyle(Paint.Style.STROKE);
@@ -431,7 +429,7 @@ final class Dock extends FrameLayout {
         }
 
         @Override protected void onDraw(Canvas c) {
-            float t = tilePx(), x = (getWidth() - t) / 2f, y = Ui.dp(2);
+            float t = tileIn(getWidth()), x = (getWidth() - t) / 2f, y = tileTop(t);
             dst.set(x, y, x + t, y + t);
             Ui.drawDepth(c, bmp, dst, p, shade);         // shine and a soft shadow in the tile's own shape
             if (active) c.drawCircle(getWidth() / 2f, y + t + Ui.dp(7), Ui.dp(2.4f), dot);

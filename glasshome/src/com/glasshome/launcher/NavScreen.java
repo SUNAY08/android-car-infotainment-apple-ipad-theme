@@ -91,7 +91,7 @@ final class NavScreen {
         summary.addView(endBtn);
         top.addView(summary, MainActivity.lp(0, -2, 1));
         whereBtn = smallPill("\u2315  Where to?", 0xE61C1C1E);
-        whereBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18);
+        whereBtn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(18));
         whereBtn.setPadding(Ui.dp(22), Ui.dp(14), Ui.dp(22), Ui.dp(14));
         whereBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { where().show(); } });
         LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-2, -2);

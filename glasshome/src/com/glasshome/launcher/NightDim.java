@@ -199,12 +199,30 @@ final class NightDim {
         // anything is drawn over them: step aside whenever one of those is in front
         String fg = Safety.lastForeground();
         boolean sysDialog = fg != null && (fg.equals("com.android.systemui") || fg.equals("com.android.packageinstaller")
-                || fg.equals("com.google.android.packageinstaller") || fg.equals("com.android.settings") || fg.equals("android"));
+                || fg.equals("com.google.android.packageinstaller") || fg.equals("com.android.permissioncontroller")      // Android 10+
+                || fg.equals("com.google.android.permissioncontroller") || fg.equals("com.android.settings") || fg.equals("android"));
         boolean want = safe && !sysDialog && alpha() > 0.005f;
         if (want != applied) {
             applied = want;
             if (want) showLayer(); else hideLayer();
-        } else if (want && layer != null) layer.setAlpha(alpha());
+        } else if (want && layer != null) updateDim();
+    }
+
+    /**
+     * Android 12+ throws away taps that go through another app's layer, unless the layer's WINDOW is at most 80 %
+     * opaque (how see-through the view inside it is doesn't count). There the window carries the dimming.
+     */
+    private static final boolean WINDOW_DIMS = android.os.Build.VERSION.SDK_INT >= 31;
+    private static final float MAX_WINDOW_ALPHA = 0.8f;
+
+    private float windowAlpha() { return WINDOW_DIMS ? Math.min(MAX_WINDOW_ALPHA, alpha()) : 1f; }
+
+    private void updateDim() {
+        if (!WINDOW_DIMS) { layer.setAlpha(alpha()); return; }
+        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) layer.getLayoutParams();
+        if (layer.getParent() == null || lp == null || lp.alpha == windowAlpha()) return;
+        lp.alpha = windowAlpha();
+        ((WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE)).updateViewLayout(layer, lp);
     }
 
     private void showLayer() {
@@ -213,7 +231,7 @@ final class NightDim {
                 layer = new View(ctx);
                 layer.setBackgroundColor(0xFF000000);
             }
-            layer.setAlpha(alpha());
+            layer.setAlpha(WINDOW_DIMS ? 1f : alpha());
             if (layer.getParent() != null) return;
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
@@ -221,6 +239,7 @@ final class NightDim {
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                     android.graphics.PixelFormat.TRANSLUCENT);
+            lp.alpha = windowAlpha();
             lp.setTitle("GlassHome night dim");
             ((WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE)).addView(layer, lp);
             Log.i(TAG, "night: dim layer on (" + Math.round(alpha() * 100) + "%)");

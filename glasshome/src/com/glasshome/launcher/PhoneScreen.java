@@ -96,7 +96,7 @@ final class PhoneScreen {
         search.setHint("Search contacts");
         search.setHintTextColor(0x99FFFFFF);
         search.setTextColor(Ui.WHITE);
-        search.setTextSize(18);
+        search.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(18));
         search.setSingleLine(true);
         search.setPadding(Ui.dp(10), 0, 0, 0);
         search.addTextChangedListener(new TextWatcher() {

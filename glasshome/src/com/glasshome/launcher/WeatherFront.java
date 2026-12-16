@@ -121,7 +121,7 @@ final class WeatherFront extends View {
             icons.add(rect(l, t, l + v.getWidth() * v.getScaleX(), t + v.getHeight() * v.getScaleY()));
         } else if ("wx-dock".equals(tag) && v.getWidth() > 0) {
             v.getLocationInWindow(at);
-            float s = Dock.tilePx(), l = at[0] - me[0] + (v.getWidth() - s) / 2f, t = at[1] - me[1] + Ui.dp(2);
+            float s = Dock.tileIn(v.getWidth()), l = at[0] - me[0] + (v.getWidth() - s) / 2f, t = at[1] - me[1] + Dock.tileTop(s);
             icons.add(rect(l, t, l + s, t + s));
         }
         if (v instanceof ViewGroup && !(v instanceof ImageView)) {

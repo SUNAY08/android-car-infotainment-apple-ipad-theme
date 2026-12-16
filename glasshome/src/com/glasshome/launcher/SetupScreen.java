@@ -75,20 +75,20 @@ final class SetupScreen {
                 open(Intent.createChooser(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), "Home screen"));
             }
         });
-        steps.add(new Step(Glyphs.MUSIC, "Song info and album art", "Notification access - for the music on screen") {
+        steps.add(new Step(Glyphs.MUSIC, "Song info and album art", "Notification access - for the music on screen", 33) {
             boolean ok() {
                 String s = Settings.Secure.getString(a.getContentResolver(), "enabled_notification_listeners");
                 return s != null && s.contains(a.getPackageName());
             }
             void fix() { if (!open(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))) details(); }
         });
-        steps.add(new Step(Glyphs.SPEAKER, "Volume and call banners", "Show over other apps") {
+        steps.add(new Step(Glyphs.SPEAKER, "Volume and call banners", "Show over other apps", 35) {
             boolean ok() { return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(a); }
             void fix() {
                 if (!open(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + a.getPackageName())))) details();
             }
         });
-        steps.add(new Step(Glyphs.CAMERA, "Reverse camera and calls", "Usage access - so nothing covers the camera") {
+        steps.add(new Step(Glyphs.CAMERA, "Reverse camera and calls", "Usage access - so nothing covers the camera", 35) {
             boolean ok() {
                 AppOpsManager ops = (AppOpsManager) a.getSystemService(android.content.Context.APP_OPS_SERVICE);
                 return ops != null && ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), a.getPackageName())
@@ -184,9 +184,18 @@ final class SetupScreen {
 
     private abstract class Step {
         final LinearLayout row;
-        final TextView action;
+        final TextView action, info;
+        private final String detail;
+        /** From this Android version on, the switch is blocked for apps that don't come from a store; 0 = never. */
+        private final int blockedFrom;
+        /** The switch's page was opened and it is still off: next, show how to unblock it. */
+        private boolean tried;
 
-        Step(int glyph, String title, String detail) {
+        Step(int glyph, String title, String detail) { this(glyph, title, detail, 0); }
+
+        Step(int glyph, String title, String detail, int blockedFrom) {
+            this.detail = detail;
+            this.blockedFrom = blockedFrom;
             row = new LinearLayout(a);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
@@ -200,22 +209,45 @@ final class SetupScreen {
             t.setPadding(Ui.dp(16), 0, Ui.dp(12), 0);
             TextView h = Ui.text(a, 19, Ui.WHITE, Ui.MED);
             h.setText(title);
-            TextView d = Ui.text(a, 15, Ui.DIM, Ui.REG);
-            d.setText(detail);
+            info = Ui.text(a, 15, Ui.DIM, Ui.REG);
+            info.setSingleLine(false);
+            info.setText(detail);
             t.addView(h);
-            t.addView(d);
+            t.addView(info);
             row.addView(t, MainActivity.lp(0, -2, 1));
             action = button("Turn On", 0xFF0A84FF);
-            action.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { if (!ok()) fix(); } });
+            action.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { press(); } });
             row.addView(action, MainActivity.sized(124, 44));
         }
 
         abstract boolean ok();
         abstract void fix();
 
+        /**
+         * Android 13+ greys out some switches for apps installed from a file ("Restricted setting"). It offers the way
+         * out only after that message was seen once, so the button takes turns: the switch, then the list of apps
+         * (where the user allows it), then the switch again.
+         */
+        private void press() {
+            if (ok()) return;
+            if (blocked()) {
+                tried = false;
+                if (!open(new Intent(Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS))) details();
+            } else {
+                tried = true;
+                fix();
+            }
+        }
+
+        private boolean blocked() { return tried && blockedFrom > 0 && Build.VERSION.SDK_INT >= blockedFrom; }
+
         void update() {
             boolean on = ok();
-            action.setText(on ? "✓  On" : "Turn On");
+            if (on) tried = false;
+            boolean help = blocked();
+            info.setText(help ? "Switch greyed out? Press Unblock, pick iPad Theme, then ⋮ at the top right and "
+                    + "“Allow restricted settings”. Come back and press Turn On again." : detail);
+            action.setText(on ? "✓  On" : help ? "Unblock" : "Turn On");
             action.setBackground(new Ui.Glass(Ui.dp(22), on ? 0x3334C759 : 0xFF0A84FF));
             action.setTextColor(on ? 0xFF34C759 : 0xFFFFFFFF);
             action.setClickable(!on);

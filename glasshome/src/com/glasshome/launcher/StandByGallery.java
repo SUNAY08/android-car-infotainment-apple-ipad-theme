@@ -164,7 +164,7 @@ final class StandByGallery {
             l.setText(o.label);
             r.addView(l, MainActivity.lp(0, -2, 1));
             final TextView v = pill(o.values[StandBy.get(index, o.key)] + "  \u203A", false);
-            v.setTextSize(15);
+            v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(15));
             v.setPadding(Ui.dp(14), Ui.dp(8), Ui.dp(14), Ui.dp(8));
             v.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View x) {
