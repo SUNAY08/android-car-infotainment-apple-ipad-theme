@@ -8,6 +8,21 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## v1.3 (17 Dec 2026)
+
+**New**
+- **A first page instead of a black screen.** Opening the theme for the first time shows
+  [Gearware Auto](https://www.youtube.com/@GearwareAuto), the channel it comes from, with a QR code for your phone.
+  **See Features** shows what the theme does, in pictures, and how to get your old screen back. **Install Theme** makes
+  it the home screen. Appearance → **Gearware Auto** opens the page again.
+- **Loading and car start** show the Gearware Auto logo. Your own start video still plays if you set one.
+
+**Fixes**
+- **No more crash on the first start** when the theme was opened again while Android's location question was still open.
+- The location question is asked once, after the first page. If you chose Deny, the Set up list offers it again.
+
+This release also brings everything listed under v1.2, which had no download of its own.
+
 ## v1.2 (16 Dec 2026)
 
 **Fixes**

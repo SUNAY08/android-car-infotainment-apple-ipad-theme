@@ -39,7 +39,17 @@ final class ThemeMode {
     /** Time for Android to register the re-enabled Home alias before the Home picker is shown. */
     private static final long PICKER_DELAY_MS = 500;
 
+    /** The Home picker is waiting for the Gearware page to be closed. */
+    private static boolean askLater;
+
     private ThemeMode() {}
+
+    /** The Gearware page is gone: shows the Home picker if "Install Theme" was pressed, or if it was put off for the page. */
+    static void askAfterGearware(Activity a, boolean install) {
+        boolean ask = install || askLater;
+        askLater = false;
+        if (ask) askToBeHome(a);
+    }
 
     static boolean isActive(Context c) {
         return prefs(c).getBoolean(KEY_ACTIVE, true);
@@ -56,7 +66,10 @@ final class ThemeMode {
             Log.i(TAG, "theme: switched on");
         }
         setHomeEntryEnabled(a, true);                          // also repairs a mismatch between the flag and the alias
-        if (!wasActive || (fromAppIcon(i) && !HomeApp.isOurs(a))) askToBeHome(a);
+        if (!wasActive || (fromAppIcon(i) && !HomeApp.isOurs(a))) {
+            if (Gearware.pending(a)) askLater = true;              // first start: the picker would cover the Gearware page
+            else askToBeHome(a);
+        }
     }
 
     /**

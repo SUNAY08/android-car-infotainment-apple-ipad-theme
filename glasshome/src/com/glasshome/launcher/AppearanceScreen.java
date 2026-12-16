@@ -46,6 +46,12 @@ final class AppearanceScreen {
         TextView setupBtn = pill("Set Up\u2026");
         setupBtn.setContentDescription("Permissions and set-up");
         setupBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { if (a.setup != null) a.setup.show(); } });
+        TextView channel = pill(Gearware.NAME);
+        channel.setContentDescription(Gearware.NAME + " on YouTube");
+        channel.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Gearware.show(a); } });
+        LinearLayout.LayoutParams chl = MainActivity.sized(146, 42);
+        chl.rightMargin = Ui.dp(10);
+        head.addView(channel, chl);
         head.addView(setupBtn, MainActivity.sized(110, 42));
         left.addView(head);
         status = Ui.text(a, 17, Ui.DIM, Ui.REG);
