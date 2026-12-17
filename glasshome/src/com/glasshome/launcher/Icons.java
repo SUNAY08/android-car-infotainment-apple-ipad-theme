@@ -157,13 +157,15 @@ final class Icons {
     }
 
     private static Bitmap make(Context ctx, ComponentName cn, int size, boolean dark) {
+        String own = Dock.system(cn);
+        if (own != null) return Dock.sysTile(own, size);                     // Screen Saver, Dark Mode...: the theme's own
         int kind = systemKind(cn.getPackageName(), cn.getClassName());
         if (kind == 1) return calendarTile(size, dark);
         if (kind == 2) return clockTile(size);
         int[] bi = builtIn(cn.getPackageName(), cn.getClassName());
         if (bi != null) return dark ? darkTile(bi[0], bi[1], size) : iosTile(bi[0], bi[1], size);
-        Bitmap own = appIcon(ctx, cn, size);
-        return dark ? darkify(own) : own;
+        Bitmap icon = appIcon(ctx, cn, size);
+        return dark ? darkify(icon) : icon;
     }
 
     // ------------------------------------------------------------ iOS dark icons

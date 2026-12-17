@@ -8,6 +8,22 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## v1.5 (17 Dec 2026)
+
+**New**
+- **The home screen is yours now.** Hold a finger on it to edit, like an iPad: move, resize (three sizes) or remove any
+  icon, and the rest make room. Up to five pages; Now Playing is the page after the last.
+- **Widgets.** Add Now Playing (several sizes), an album cover, a one-row music bar, Up Next, live lyrics, a clock, a
+  calendar, weather, speed, brightness and volume sliders, and screensaver faces — plus widgets from other apps on the
+  unit, where it allows them. Add them from **+ Add → Widgets** while editing.
+- **The Dock is customizable.** Drag to reorder, add or remove. Screen Saver, Dark Mode, Brightness, Volume and the
+  Equalizer are apps now too (in the App Library), so you can put them anywhere, on the home screen as well. Only Home
+  can’t be removed, so there is always a way back.
+- **Android Auto & Apple CarPlay buttons.** New icons that open the free
+  [Open Headunit](https://github.com/andreknieriem/open-headunit) app for Android Auto, or for CarPlay with a USB
+  CarPlay adapter. Install Open Headunit on the unit to use them.
+- **Reset** puts the home screen and Dock back to the start.
+
 ## v1.4 (17 Dec 2026)
 
 - **The first page comes back** whenever the theme is put on again: after **Exit Theme**, and after installing or

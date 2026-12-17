@@ -99,6 +99,11 @@ final class Gearware {
         if (p != null && p.getParent() != null) ((ViewGroup) p.getParent()).removeView(p);
     }
 
+    /** The activity ends: takes the page away if it is on that one. */
+    static void hideFrom(MainActivity a) {
+        if (showing != null && showing.a == a) hide();
+    }
+
     /** Back: from the features to the first page, from there out. */
     static void back(MainActivity a) {
         if (showing != null && showing.features) showing.open(false);

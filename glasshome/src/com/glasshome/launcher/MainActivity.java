@@ -311,7 +311,6 @@ public class MainActivity extends Activity {
     private boolean shownDark;
     private ImageView artView;
     private ProgressLine progress;
-    private LinearLayout centerGrid;
     private GridView grid;
     private AppLibrary library;
     private TextView cancel;
@@ -707,9 +706,26 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------ lifecycle
 
+    /** The launcher that is on screen (or was last). */
+    private static java.lang.ref.WeakReference<MainActivity> current;
+
+    /**
+     * Android keeps the Home screen apart from an app opened with its icon. Opened with the icon and then chosen as the
+     * Home app, the theme would run twice: twice the memory, GPS, banners. The new one takes over, the older one goes.
+     */
+    private void onlyThisOne() {
+        MainActivity old = current == null ? null : current.get();
+        current = new java.lang.ref.WeakReference<>(this);
+        if (old == null || old == this || old.isDestroyed()) return;
+        android.util.Log.i("GlassHome", "already open in another task: closing the older one");
+        Gearware.hide();
+        old.finishAndRemoveTask();
+    }
+
     @Override protected void onCreate(Bundle b) {
         final long startedAt = SystemClock.elapsedRealtime();
         super.onCreate(b);
+        if (!isPanel()) onlyThisOne();
         if (!isPanel()) ThemeMode.onOpened(this, getIntent());   // opening iPad Theme switches it on (see ThemeMode)
         NightDim.start(this);
         AudioFx.init(this);                 // bring back the saved equalizer
@@ -911,11 +927,12 @@ public class MainActivity extends Activity {
         registerReceiver(accOffRx, off);
         tw.start();
         if (!isPanel()) {
-            NavHub.listener = new NavHub.Listener() {
+            navListener = new NavHub.Listener() {
                 @Override public void onNav(final NavHub.Info i) {
                     runOnUiThread(new Runnable() { @Override public void run() { updateNav(i); } });
                 }
             };
+            NavHub.listener = navListener;
             updateNav(NavHub.current);
         }
         bt.start(this);
@@ -956,6 +973,7 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(fitCheck);
         ui.postDelayed(fitCheck, 1500);
         hideBars();
+        listenWidgets();
         updateClock();
         updateRadios();
         startGps();
@@ -992,6 +1010,7 @@ public class MainActivity extends Activity {
         if (keys != null) keys.hide();                     // leaving for an app: the keyboard goes too
         ui.removeCallbacks(netLoop);
         resumed = false;
+        listenWidgets();
         stopGps();
         // keep following the song (Bluetooth play / pause, artwork) while the music panel floats over Maps
         if (floatPanel == null || !floatPanel.showing()) ui.removeCallbacks(progressLoop);
@@ -999,14 +1018,14 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         super.onDestroy();
-        if (Gearware.showing()) Gearware.hide();
+        Gearware.hideFrom(this);
         if (banner != null) banner.destroy();
         wallWorker.shutdownNow();                       // no thread left behind if the launcher is restarted
         try { unregisterReceiver(pkgReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(tickReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(radioReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(wallReceiver); } catch (Exception ignored) {}
-        if (!isPanel()) NavHub.listener = null;
+        if (NavHub.listener == navListener) NavHub.listener = null;       // not the one of a newer launcher
         if (floatPanel != null) floatPanel.hide();
         try { unregisterReceiver(accRx); } catch (Exception ignored) {}
         try { unregisterReceiver(accOffRx); } catch (Exception ignored) {}
@@ -1033,6 +1052,8 @@ public class MainActivity extends Activity {
         if (gallery != null && gallery.showing() && (sc == null || !sc.startsWith("screensaver"))) gallery.stop();
         if (sc == null || !sc.startsWith("welcome")) Welcome.dismiss();          // Home always gets you out of the hello screen
         if (asksForScreen(i)) Gearware.hide();
+        stopEditing();
+        if (homeGrid != null) homeGrid.flipTo(0);
         showHome();
         openScreenFrom(i);
         showGearwareIfDue(i);
@@ -1067,6 +1088,7 @@ public class MainActivity extends Activity {
         }, asksHome ? 5000 : 800);                           // 5 s: a slow unit needs a while to bring up the Home question
     }
 
+    private NavHub.Listener navListener;
     private Boolean release;
 
     /** The build you give to others has assets/release.txt: the test switches above do nothing there. */
@@ -1118,6 +1140,8 @@ public class MainActivity extends Activity {
         else if ("nav".equals(sc)) show(navScreen.view);
         else if ("music".equals(sc)) show(musicView);
         else if ("apps".equals(sc)) showApps();
+        else if ("edit-home".equals(sc)) editHome();
+        else if ("add-home".equals(sc)) { editHome(); addSheet().show(); }
         else if ("appearance".equals(sc) || "settings".equals(sc)) showAppearance();
         else if ("screensaver".equals(sc)) showGallery();
         else if ("screensaver-start".equals(sc)) gallery.start(StandBy.defaultStyle());
@@ -1144,17 +1168,27 @@ public class MainActivity extends Activity {
         if (Gearware.showing()) { Gearware.back(this); return; }
         if (setup != null && setup.showing()) { setup.hide(); return; }
         if (cc != null && cc.showing()) { cc.hide(); return; }
+        if (homeBack()) return;
         if (gallery.showing()) { gallery.stop(); return; }
         if (appsBack()) return;
         if (connect != null && connect.showing()) { connect.close(); return; }
         if (eq != null && eq.showing()) { closeEq(); return; }
         if (navScreen != null && navScreen.back()) return;
         if (home.getVisibility() != View.VISIBLE) showHome();
+        else if (homeGrid != null) homeGrid.flipTo(0);
+    }
+
+    /** Back on the home screen: closes "Add to Home", then ends the editing. */
+    private boolean homeBack() {
+        if (homeAdd != null && homeAdd.showing()) { homeAdd.hide(); return true; }
+        if (editingHome()) { homeGrid.edit(false); return true; }
+        return false;
     }
 
     @Override public boolean onKeyDown(int code, KeyEvent e) {
         // a page on top of everything gets Back first (onBackPressed), not the screen under it
         if (code == KeyEvent.KEYCODE_BACK && (Gearware.showing() || (setup != null && setup.showing()))) return super.onKeyDown(code, e);
+        if (code == KeyEvent.KEYCODE_BACK && homeBack()) return true;
         if (code == KeyEvent.KEYCODE_BACK && gallery.showing()) { gallery.stop(); return true; }
         if (code == KeyEvent.KEYCODE_BACK && appsBack()) return true;
         if (code == KeyEvent.KEYCODE_BACK && connect != null && connect.showing()) { connect.close(); return true; }
@@ -1176,10 +1210,12 @@ public class MainActivity extends Activity {
         InputMethodManager im = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (im != null && search != null) im.hideSoftInputFromWindow(search.getWindowToken(), 0);
         if (keys != null) keys.hide();
+        if (widgets != null && home.getVisibility() != View.VISIBLE) widgets.refresh(HomeWidgets.SAVER);   // another face may have been chosen
         show(home);
     }
 
     private void show(View v) {
+        if (v != home) stopEditing();
         for (View x : new View[]{home, apps, phone.view, musicView, appearance.view, gallery.view, navScreen.view}) x.setVisibility(x == v ? View.VISIBLE : View.GONE);
         if (rainGL != null) rainGL.busyUi(v == musicView);              // lyrics scrolling: the rain gives way a little
         if (navScreen != null) navScreen.visible(v == navScreen.view);       // Google Maps in the box only on the nav page
@@ -1187,6 +1223,8 @@ public class MainActivity extends Activity {
 
     /** A sheet, the keyboard or the hello is on top (Google Maps in the box steps aside for it). */
     boolean sheetOpen() { return overlayOpen() || (gallery != null && gallery.showing()); }
+
+    void startScreenSaver(int style) { gallery.start(style); }
 
     void showGallery() {
         gallery.open();
@@ -1227,7 +1265,7 @@ public class MainActivity extends Activity {
     private boolean swTracking, swTaken;
 
     /**
-     * Swipe left on Home = the Music page; swipe right on Music (from the left edge) = back Home.
+     * Swipe left on Home = the next home page, after the last one the Music page; swipe right = back.
      * Drags that start on a slider, the timeline, Cover Flow or a sideways list are left alone.
      */
     private float ccY0;
@@ -1257,8 +1295,14 @@ public class MainActivity extends Activity {
             float dx = e.getRawX() - swX, dy = e.getRawY() - swY;
             if (Math.abs(dy) > Ui.dp(40) && Math.abs(dy) > Math.abs(dx)) swTracking = false;
             else if (Math.abs(dx) > Ui.dp(48) && Math.abs(dx) > 1.5f * Math.abs(dy)) {
-                if (onHome && dx < 0) { swTaken = true; cancelChildren(e); slide(home, musicView, true); }
-                else if (onMusic && dx > 0) { swTaken = true; cancelChildren(e); slide(musicView, home, false); }
+                if (onHome && dx < 0) { swTaken = true; cancelChildren(e); if (homeGrid == null || !homeGrid.flip(1)) slide(home, musicView, true); }
+                else if (onHome && homeGrid != null && homeGrid.page() > 0) { swTaken = true; cancelChildren(e); homeGrid.flip(-1); }
+                else if (onMusic && dx > 0) {
+                    swTaken = true;
+                    cancelChildren(e);
+                    if (homeGrid != null) homeGrid.jumpTo(homeGrid.pages() - 1);      // Music comes after the last home page
+                    slide(musicView, home, false);
+                }
                 else swTracking = false;
             }
         }
@@ -1281,8 +1325,11 @@ public class MainActivity extends Activity {
         return (cc != null && cc.showing()) || (connect != null && connect.showing()) || (eq != null && eq.showing())
                 || (keys != null && keys.isUp()) || Welcome.showing() || Gearware.showing()
                 || (setup != null && setup.showing())
+                || editingHome() || (homeAdd != null && homeAdd.showing())
                 || (navScreen != null && navScreen.where().showing());
     }
+
+    private boolean editingHome() { return homeGrid != null && homeGrid.editing(); }
 
     private void cancelChildren(MotionEvent e) {
         MotionEvent c = MotionEvent.obtain(e);
@@ -1306,15 +1353,17 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    /** Two little page dots (Home, Music) so it's clear you can swipe. */
-    private View pageDots(final int active) {
+    /** Little page dots: the home pages, then Music, so it's clear you can swipe. */
+    private View pageDots(final boolean music) {
         return new View(this) {
             final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas c) {
-                float cy = getHeight() / 2f, cx = getWidth() / 2f, gap = Ui.dp(8);
-                for (int i = 0; i < 2; i++) {
+                int pages = homeGrid == null ? 1 : homeGrid.pages(), n = editingHome() ? pages : pages + 1;   // Music isn't a page you can edit
+                int active = music ? pages : homeGrid == null ? 0 : homeGrid.page();
+                float cy = getHeight() / 2f, gap = Ui.dp(16), x0 = getWidth() / 2f - (n - 1) * gap / 2f;
+                for (int i = 0; i < n; i++) {
                     p.setColor(i == active ? 0xF2FFFFFF : 0x66FFFFFF);
-                    c.drawCircle(cx + (i - 0.5f) * 2 * gap, cy, Ui.dp(3.5f), p);
+                    c.drawCircle(x0 + i * gap, cy, Ui.dp(3.5f), p);
                 }
             }
         };
@@ -1387,20 +1436,21 @@ public class MainActivity extends Activity {
     }
 
     /** macOS-style dock under a screen's body. {@code selected}: 0 home, 1 navigation, 2 music, 3 phone, 4 apps, -1 none. */
-    void addDock(LinearLayout screen, int selected) {
+    Dock addDock(LinearLayout screen, int selected) {
         String[] keys = {Dock.HOME, Dock.NAV, Dock.MUSIC, Dock.PHONE, Dock.APPS};
-        Dock.addTo(screen, selected >= 0 && selected < keys.length ? keys[selected] : null, new Dock.Listener() {
+        return Dock.addTo(screen, selected >= 0 && selected < keys.length ? keys[selected] : null, new Dock.Listener() {
             @Override public void pick(String k) { dockAction(k); }
             @Override public void hold(String k) {
                 if (Dock.DARK.equals(k)) showAppearance();
                 else if (Dock.STANDBY.equals(k)) showGallery();
             }
+            @Override public void edit() { editHome(); }
         });
     }
 
     private void dockAction(String k) {
         switch (k) {
-            case Dock.HOME: showHome(); break;
+            case Dock.HOME: firstHomePage(); showHome(); break;
             case Dock.NAV: show(navScreen.view); break;
             case Dock.MUSIC: showMusicScreen(); break;
             case Dock.PHONE: showPhone(); break;
@@ -1410,6 +1460,8 @@ public class MainActivity extends Activity {
             case Dock.BRIGHT: sliderPopup(true, Dock.lastX); break;
             case Dock.VOLUME: sliderPopup(false, Dock.lastX); break;
             case Dock.EQ: eqSheet().show(); break;
+            case Dock.AA: Projection.open(this, true); break;
+            case Dock.CARPLAY: Projection.open(this, false); break;
             default:
                 if (k.startsWith(Dock.APP)) {
                     ComponentName cn = ComponentName.unflattenFromString(k.substring(Dock.APP.length()));
@@ -1497,17 +1549,23 @@ public class MainActivity extends Activity {
         o.animate().alpha(0f).setDuration(160).withEndAction(new Runnable() { @Override public void run() { root.removeView(o); } }).start();
     }
 
-    /** Long-press on an app (Apps screen or search): add to / remove from the Dock, or its Android info page. */
+    /** Long-press on an app (Apps screen or search): add to / remove from the home screen or the Dock, or its Android info page. */
     void appMenu(View anchor, final ComponentName cn) {
         PopupMenu m = new PopupMenu(this, anchor);
-        final boolean on = Dock.has(this, cn);
+        final boolean on = Dock.has(this, Dock.appKey(cn));
         m.getMenu().add(0, 1, 1, on ? "Remove from Dock" : "Add to Dock");
-        m.getMenu().add(0, 2, 2, "App info");
+        final String key = Dock.appKey(cn);
+        final boolean atHome = homeGrid != null && homeGrid.has(key);
+        if (homeGrid != null) m.getMenu().add(0, 3, 0, atHome ? "Remove from Home Screen" : "Add to Home Screen");
+        if (Dock.system(cn) == null) m.getMenu().add(0, 2, 2, "App info");
         m.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             @Override public boolean onMenuItemClick(android.view.MenuItem mi) {
                 if (mi.getItemId() == 1) {
-                    if (on) { Dock.remove(MainActivity.this, Dock.appKey(cn)); Toast.makeText(MainActivity.this, "Removed from Dock", Toast.LENGTH_SHORT).show(); }
-                    else if (Dock.add(MainActivity.this, cn)) Toast.makeText(MainActivity.this, "Added to Dock", Toast.LENGTH_SHORT).show();
+                    if (on) { Dock.remove(MainActivity.this, key); Toast.makeText(MainActivity.this, "Removed from Dock", Toast.LENGTH_SHORT).show(); }
+                    else if (Dock.add(MainActivity.this, key)) Toast.makeText(MainActivity.this, "Added to Dock", Toast.LENGTH_SHORT).show();
+                } else if (mi.getItemId() == 3) {
+                    if (atHome) { homeGrid.remove(key); Toast.makeText(MainActivity.this, "Removed from Home Screen", Toast.LENGTH_SHORT).show(); }
+                    else if (addToHome(key, APP_SIZES[0])) Toast.makeText(MainActivity.this, "Added to Home Screen", Toast.LENGTH_SHORT).show();
                 } else appDetails(cn.getPackageName());
                 return true;
             }
@@ -1515,29 +1573,214 @@ public class MainActivity extends Activity {
         m.show();
     }
 
-    private View appTile(final App a, int iconDp) {
+    /** An app on the home screen, w x h squares big: small ones have a small icon and name, large ones large. */
+    private View appTile(final App a, int w, int width, int height) {
+        int icon, text, gap;
+        if (w == 2) { icon = Ui.dp(ICON); text = 19; gap = 10; }
+        else if (w == 1) { text = 14; gap = 6; icon = Math.min(width - Ui.dp(26), height - Ui.dp(30)); }
+        else { text = 24; gap = 14; icon = Math.min(Ui.dp(212), Math.min(width - Ui.dp(40), height - Ui.dp(64))); }
         LinearLayout t = new LinearLayout(this);
         t.setOrientation(LinearLayout.VERTICAL);
-        t.setGravity(Gravity.CENTER_HORIZONTAL);
+        t.setGravity(Gravity.CENTER);
         Ui.DepthIcon iv = new Ui.DepthIcon(this);       // shine and shadow cut to the icon's own shape: no box behind it
-        iv.setIcon(Icons.get(this, a.cn, Ui.dp(iconDp)));
+        iv.setIcon(Icons.get(this, a.cn, icon));
         iv.setTag("wx");                                // rain splashes / snow settles on it
         t.setClipChildren(false);                       // the shadow falls a little below the icon
-        t.addView(iv, sized(iconDp, iconDp));
+        t.addView(iv, new LinearLayout.LayoutParams(icon, icon));
         final boolean isPhone = "com.tw.bt".equals(a.cn.getPackageName());
-        TextView l = Ui.text(this, 19, WHITE, Ui.MED);
+        TextView l = Ui.text(this, text, WHITE, Ui.MED);
         l.setGravity(Gravity.CENTER);
         l.setText(isPhone ? "Phone" : "com.dofun.carsetting".equals(a.cn.getPackageName()) ? "Car" : a.label);
         LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(-1, -2);
-        ll.topMargin = Ui.dp(10);
+        ll.topMargin = Ui.dp(gap);
         t.addView(l, ll);
         t.setClickable(true);
         Ui.pressable(t);
         t.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { if (isPhone) showPhone(); else launch(a.cn); }
+            @Override public void onClick(View v) {
+                int[] at = new int[2];
+                v.getLocationOnScreen(at);
+                if (isPhone) showPhone();
+                else if (Dock.system(a.cn) != null) openSystem(Dock.system(a.cn), at[0] + v.getWidth() / 2f);
+                else launch(a.cn);
+            }
         });
         return t;
     }
+
+    // ------------------------------------------------------------ the home screen's icons and widgets: what, where, how big
+
+    private static final int[][] APP_SIZES = {{2, 2}, {1, 1}, {3, 3}};
+    private static final String HOME_LAYOUT = "layout";
+    private HomeGrid homeGrid;
+    private HomeWidgets widgets;
+    private AppWidgets appWidgets;
+    private HomeAdd homeAdd;
+    private Dock homeDock;
+    private View musicWidget, editBar, homeDots;
+
+    private android.content.SharedPreferences homePrefs() { return getSharedPreferences("home", 0); }
+
+    private HomeGrid.Host gridHost(final View body) {
+        return new HomeGrid.Host() {
+            @Override public View make(String key, int w, int h, int width, int height) {
+                if (HomeWidgets.MUSIC.equals(key)) return musicWidget;
+                if (key.startsWith(AppWidgets.KEY)) return appWidgets.make(key, width, height);
+                if (isApp(key)) return appTile(appFor(key), w, width, height);
+                return widgets.make(key, w, h, width, height);
+            }
+            @Override public int[][] sizes(String key) {
+                if (key.startsWith(AppWidgets.KEY)) return AppWidgets.sizes();
+                HomeWidgets.Kind k = HomeWidgets.kind(key);
+                return k == null ? APP_SIZES : k.sizes;
+            }
+            @Override public void removed(String key) {
+                if (key.startsWith(AppWidgets.KEY)) appWidgets.forget(AppWidgets.id(key));
+                else widgets.removed(key);
+            }
+            @Override public void changed() {
+                homePrefs().edit().putString(HOME_LAYOUT, HomeLayout.write(homeGrid.items())).apply();
+                listenWidgets();
+            }
+            @Override public void editing(boolean on) {
+                swTracking = false;                          // this finger moves an icon now, not the page
+                ccTrack = false;
+                editBar.setVisibility(on ? View.VISIBLE : View.GONE);
+                homeTop.setVisibility(on ? View.INVISIBLE : View.VISIBLE);
+                homeDock.edit(on);
+                resetAsked(false);
+                weatherPause(on);                            // the unit's whole power for the moving icons
+            }
+            @Override public void paged() { if (homeDots != null) homeDots.invalidate(); }
+            @Override public void lively(boolean on) { body.setLayerType(on ? View.LAYER_TYPE_NONE : View.LAYER_TYPE_HARDWARE, null); }
+            @Override public boolean slider(MotionEvent e) { return draggable(homeGrid, (int) e.getRawX(), (int) e.getRawY()); }
+        };
+    }
+
+    /** An app's icon, or one of the theme's own "apps" (Screen Saver, Dark Mode...); else it's a widget. */
+    private static boolean isApp(String key) { return key.startsWith(Dock.APP) || Dock.isSystem(key); }
+
+    /** The app behind a home icon. An update can rename the part that opens it: then it is found by its package. */
+    private App appFor(String key) {
+        if (Dock.isSystem(key)) return new App(Dock.name(key), Dock.systemApp(this, key));
+        ComponentName cn = ComponentName.unflattenFromString(key.substring(Dock.APP.length()));
+        if (cn == null) return null;
+        for (App a : allApps) if (a.cn.equals(cn)) return a;
+        return find(cn.getPackageName());
+    }
+
+    /** Puts something on the home screen. False, with a word about it, if every page is full. */
+    private boolean addToHome(String key, int[] size) {
+        if (homeGrid == null) return false;
+        HomeLayout.Item old = HomeLayout.find(homeGrid.items(), key);
+        if (old != null && !old.gone) return true;
+        if (!homeGrid.room(size[0], size[1])) {
+            Toast.makeText(this, "The home screen is full: remove something or make it smaller", Toast.LENGTH_LONG).show();
+            return false;
+        }
+        if (old != null) homeGrid.items().remove(old);
+        homeGrid.add(new HomeLayout.Item(key, 0, 0, 0, size[0], size[1]));
+        return true;
+    }
+
+    private void toggleHome(String key) {
+        if (homeGrid.has(key)) { homeGrid.remove(key); return; }
+        HomeWidgets.Kind k = HomeWidgets.kind(key);
+        addToHome(key, k == null ? APP_SIZES[0] : k.sizes[0]);
+    }
+
+    private void stopEditing() {
+        if (homeAdd != null) homeAdd.hide();
+        if (homeGrid != null) homeGrid.edit(false);
+    }
+
+    /** The Dock's Home: ends the editing, or goes to the first page. */
+    private void firstHomePage() {
+        if (homeGrid == null) return;
+        if (editingHome()) stopEditing();
+        else if (home.getVisibility() == View.VISIBLE) homeGrid.flipTo(0);
+        else homeGrid.jumpTo(0);
+    }
+
+    /** Appearance > Edit Home: the same as holding a finger on the home screen. */
+    void editHome() {
+        showHome();
+        if (homeGrid != null) homeGrid.edit(true);
+    }
+
+    /** Other apps' widgets are kept up to date only while this screen is in front. */
+    private void listenWidgets() {
+        if (homeGrid == null) return;
+        boolean any = false;
+        for (HomeLayout.Item i : homeGrid.items()) any |= i.key.startsWith(AppWidgets.KEY);
+        appWidgets.listen(any && resumed);
+    }
+
+    private TextView resetPill;
+    private boolean resetAsked;
+
+    /** Reset wants a second tap: it throws away the whole layout, and the Dock's. */
+    private void resetAsked(boolean asked) {
+        resetAsked = asked;
+        resetPill.setText(asked ? "Tap again to reset" : "Reset");
+    }
+
+    private void resetHome() {
+        for (HomeLayout.Item i : homeGrid.items()) if (i.key.startsWith(AppWidgets.KEY)) appWidgets.forget(AppWidgets.id(i.key));
+        homePrefs().edit().remove(HOME_LAYOUT).apply();
+        Dock.reset(this);
+        buildCenter();
+        homeGrid.flipTo(0);
+        listenWidgets();
+    }
+
+    private View buildEditBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(Ui.dp(32), 0, Ui.dp(28), 0);
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        TextView title = Ui.text(this, 28, WHITE, Ui.SEMI);
+        title.setText("Edit Home Screen");
+        t.addView(title);
+        TextView how = Ui.text(this, 17, WHITE, Ui.REG);
+        how.setText("Drag to move  \u00B7  pull the corner to resize  \u00B7  minus to remove");
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(-1, -2);
+        hl.topMargin = Ui.dp(6);
+        t.addView(how, hl);
+        bar.addView(t, lp(0, -2, 1));
+        resetPill = pill("Reset");
+        resetPill.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { if (resetAsked) resetHome(); resetAsked(!resetAsked); }
+        });
+        TextView add = pill("+  Add"), done = pill("Done");
+        add.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { resetAsked(false); addSheet().show(); } });
+        done.setBackground(new Ui.Glass(Ui.dp(28), 0xFF0A84FF));
+        done.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { homeGrid.edit(false); } });
+        TextView[] pills = {resetPill, add, done};
+        int[] wide = {180, 130, 130};
+        for (int i = 0; i < pills.length; i++) {
+            LinearLayout.LayoutParams l = sized(wide[i], 56);
+            l.leftMargin = Ui.dp(12);
+            bar.addView(pills[i], l);
+        }
+        return bar;
+    }
+
+    private HomeAdd addSheet() {
+        if (homeAdd == null) homeAdd = new HomeAdd(this, root, new HomeAdd.Host() {
+            @Override public List<App> apps() { return allApps; }
+            @Override public boolean has(String key) { return homeGrid.has(key); }
+            @Override public void toggle(String key) { toggleHome(key); }
+            @Override public List<android.appwidget.AppWidgetProviderInfo> offered() { return appWidgets.offered(); }
+            @Override public String label(android.appwidget.AppWidgetProviderInfo i) { return appWidgets.label(i); }
+            @Override public void pick(android.appwidget.AppWidgetProviderInfo i) { appWidgets.pick(i); }
+        });
+        return homeAdd;
+    }
+
+    String speedText() { return speedTv == null ? "-- km/h" : speedTv.getText().toString(); }
+    int weatherColor() { return weatherGlyph.color; }
 
     // ------------------------------------------------------------ home screen
 
@@ -1674,40 +1917,52 @@ public class MainActivity extends Activity {
         // was a fixed 118dp: the 76sp clock + date didn't fit and the date's bottom got clipped
         topRow.setMinimumHeight(Ui.dp(118));
         topRow.setPadding(Ui.dp(24), Ui.dp(10), Ui.dp(24), Ui.dp(4));
-        v.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
+        FrameLayout topFrame = new FrameLayout(this);      // while you edit the home screen, the edit bar takes the row's place
+        topFrame.addView(topRow, new FrameLayout.LayoutParams(-1, -2));
+        editBar = buildEditBar();
+        editBar.setVisibility(View.GONE);
+        topFrame.addView(editBar, new FrameLayout.LayoutParams(-1, -1));
+        v.addView(topFrame, new LinearLayout.LayoutParams(-1, -2));
         homeTop = topRow;
 
-        // ---- body: app icons, and the music card on the right
-        LinearLayout body = new LinearLayout(this);
-        body.setPadding(Ui.dp(28), Ui.dp(6), Ui.dp(28), Ui.dp(14));
+        // ---- body: app icons and widgets, each where you put it (at first: eight icons, and the music card on the right)
+        final FrameLayout body = new FrameLayout(this);
+        body.setPadding(Ui.dp(28), Ui.dp(12), Ui.dp(20), Ui.dp(10));
+        body.setClipChildren(false);
+        body.setClipToPadding(false);
         // icons, cards and their shadows are kept as one GPU texture: the weather animating over them every frame
         // no longer makes the whole screen redraw (it is re-drawn only when something in it changes, ~once a second)
         body.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         v.addView(body, lp(-1, 0, 1));
 
-        centerGrid = new LinearLayout(this);
-        centerGrid.setOrientation(LinearLayout.VERTICAL);
-        centerGrid.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams cl = lp(0, -1, 1);
-        cl.rightMargin = Ui.dp(24);
-        body.addView(centerGrid, cl);
-
+        // the music card, with Google Maps' next turn above it while you are being guided
         LinearLayout rightCol = new LinearLayout(this);
         rightCol.setOrientation(LinearLayout.VERTICAL);
-        rightCol.setGravity(Gravity.CENTER_VERTICAL);
+        rightCol.setPadding(HomeWidgets.inset(), HomeWidgets.inset(), HomeWidgets.inset(), HomeWidgets.inset());
+        rightCol.setClipChildren(false);
+        rightCol.setClipToPadding(false);
         navCard = buildNavCard();
         navCard.setVisibility(View.GONE);
-        rightCol.addView(navCard, new LinearLayout.LayoutParams(-1, -2));
-        LinearLayout music = buildMusicCard(true);
+        LinearLayout.LayoutParams ncl = new LinearLayout.LayoutParams(-1, -2);
+        ncl.bottomMargin = Ui.dp(14);
+        rightCol.addView(navCard, ncl);
         // the card takes exactly the height that's left; inside it only Up Next shrinks, never the buttons
-        LinearLayout.LayoutParams mul = new LinearLayout.LayoutParams(-1, 0, 1);
-        mul.topMargin = Ui.dp(14);
-        mul.bottomMargin = Ui.dp(6);
-        rightCol.addView(music, mul);
-        body.addView(rightCol, sized(390, -1));
+        rightCol.addView(buildMusicCard(true), new LinearLayout.LayoutParams(-1, 0, 1));
+        musicWidget = rightCol;
+
+        widgets = new HomeWidgets(this);
+        appWidgets = new AppWidgets(this, new AppWidgets.Added() {
+            @Override public void add(String key, android.appwidget.AppWidgetProviderInfo i) {
+                int[] sz = AppWidgets.size(i, homeGrid.getWidth() / (float) HomeLayout.COLS, homeGrid.getHeight() / (float) HomeLayout.ROWS);
+                if (!addToHome(key, sz)) appWidgets.forget(AppWidgets.id(key));
+            }
+        });
+        homeGrid = new HomeGrid(this, gridHost(body));
+        body.addView(homeGrid, new FrameLayout.LayoutParams(-1, -1));
         showMusic(null, null, null, false);
-        v.addView(pageDots(0), new LinearLayout.LayoutParams(-1, Ui.dp(12)));
-        addDock(v, 0);
+        homeDots = pageDots(false);
+        v.addView(homeDots, new LinearLayout.LayoutParams(-1, Ui.dp(12)));
+        homeDock = addDock(v, 0);
         return v;
     }
 
@@ -1744,7 +1999,10 @@ public class MainActivity extends Activity {
         briSlider.glyph = Glyphs.SUN;
         briSlider.set((NightDim.get(this).brightness() - 15) / 85f);
         briSlider.setListener(new MusicUi.VolumeSlider.Listener() {
-            @Override public void onLevel(float f) { NightDim.get(MainActivity.this).setBrightness(15 + Math.round(f * 85)); }
+            @Override public void onLevel(float f) {
+                NightDim.get(MainActivity.this).setBrightness(15 + Math.round(f * 85));
+                briSlider.set(f);                            // the slider widget follows
+            }
             @Override public void onRelease() {}
         });
         FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(-1, Ui.dp(34), Gravity.CENTER_VERTICAL);
@@ -1758,6 +2016,33 @@ public class MainActivity extends Activity {
     }
 
     private MusicUi.VolumeSlider briSlider;
+
+    /**
+     * A brightness or volume slider for the home screen. It follows the one that was there before (top row, music card),
+     * and that one follows it.
+     */
+    MusicUi.VolumeSlider levelSlider(final boolean brightness) {
+        MusicUi.VolumeSlider s = new MusicUi.VolumeSlider(this);
+        s.glyph = brightness ? Glyphs.SUN : Glyphs.SPEAKER;
+        s.setListener(new MusicUi.VolumeSlider.Listener() {
+            @Override public void onLevel(float f) {
+                if (brightness) {
+                    NightDim.get(MainActivity.this).setBrightness(15 + Math.round(f * 85));
+                    briSlider.set(f);
+                } else {
+                    setVolume(f);
+                    if (volume != null) volume.set(f);
+                }
+            }
+            @Override public void onRelease() {
+                if (!brightness) { lastVolStep = -1; ui.postDelayed(new Runnable() { @Override public void run() { readVolume(); } }, 250); }
+            }
+        });
+        MusicUi.VolumeSlider leader = brightness ? briSlider : homeVol;
+        leader.follower = s;
+        s.set(leader.level());
+        return s;
+    }
 
     // ------------------------------------------------------------ Control Center (swipe down from the top edge)
 
@@ -1935,7 +2220,6 @@ public class MainActivity extends Activity {
         LinearLayout v = new LinearLayout(this);
         v.setOrientation(LinearLayout.VERTICAL);
         v.setPadding(Ui.dp(26), Ui.dp(14), Ui.dp(26), Ui.dp(18));
-        centerGrid = new LinearLayout(this);     // not shown in the panel
         navCard = null;
 
         LinearLayout row1 = new LinearLayout(this);
@@ -2314,7 +2598,7 @@ public class MainActivity extends Activity {
         volPill.addView(volume, vl);
 
         setMusicView(3);                                // always opens on everything together: cover, lyrics and Up Next
-        v.addView(pageDots(1), new LinearLayout.LayoutParams(-1, Ui.dp(12)));
+        v.addView(pageDots(true), new LinearLayout.LayoutParams(-1, Ui.dp(12)));
         addDock(v, 2);
         return v;
     }
@@ -2544,6 +2828,9 @@ public class MainActivity extends Activity {
         return row;
     }
 
+    /** The playing song's lyrics if they have times, else null. */
+    List<Lyrics.Line> sungLines;
+
     /** Asks for the playing song's lyrics (once per song; cached on the unit). */
     private void loadLyrics(String title, String artist) {
         if (lyricsView == null || title == null) return;
@@ -2557,10 +2844,13 @@ public class MainActivity extends Activity {
         lyricsScriptKey = Lyrics.keyFor(this, "");
         final String forTitle = title;
         lyricsView.setMessage("Looking for lyrics\u2026");
+        sungLines = null;
         Lyrics.fetch(this, key, title, artist, nowDur, new Lyrics.Callback() {
             @Override public void onLyrics(String k, List<Lyrics.Line> lines, boolean synced) {
                 if (!k.equals(lyricsKey)) return;                  // the song changed meanwhile
                 lyricsView.setLines(lines, synced);
+                sungLines = synced ? lines : null;
+                if (widgets != null) widgets.refresh(HomeWidgets.LYRICS);
                 if (lines != null && !lines.isEmpty()) lyricsFoundFor = forTitle;
             }
         });
@@ -2909,6 +3199,7 @@ public class MainActivity extends Activity {
             if (getPackageName().equals(r.activityInfo.packageName)) continue;
             allApps.add(new App(String.valueOf(r.loadLabel(pm)), new ComponentName(r.activityInfo.packageName, r.activityInfo.name)));
         }
+        for (String k : Dock.SYSTEM_APPS) allApps.add(new App(Dock.name(k), Dock.systemApp(this, k)));
         final Collator col = Collator.getInstance();
         Collections.sort(allApps, new Comparator<App>() {
             @Override public int compare(App a, App b) { return col.compare(a.label, b.label); }
@@ -2933,35 +3224,50 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    /** The 8 big icons in the middle of the home screen. */
+    /** The icons and widgets of the home screen, as you arranged them; until you do, eight apps and the music card. */
     private void buildCenter() {
         // the app that opens when nothing is playing (and no phone on Bluetooth): YouTube Music, YouTube, Spotify, Apple, Amazon
         App music = find(MUSIC_ORDER);
         musicPkg = music == null ? null : music.cn.getPackageName();
+        if (homeGrid == null) return;                     // the Drive mode panel has no icons
+        String saved = homePrefs().getString(HOME_LAYOUT, null);
+        List<HomeLayout.Item> l = saved == null ? firstLayout() : HomeLayout.read(saved);
+        List<HomeLayout.Item> back = new ArrayList<>();
+        for (HomeLayout.Item i : l) {
+            if (!i.key.startsWith(Dock.APP)) continue;
+            HomeLayout.Item was = HomeLayout.find(homeGrid.items(), i.key);
+            i.gone = appFor(i.key) == null;
+            if (was != null && was.gone && !i.gone) back.add(i);
+        }
+        l.removeAll(back);                                // an app that came back takes its place last: what moved in there stays
+        l.addAll(back);
+        HomeLayout.settle(l);
+        homeGrid.set(l);
+    }
+
+    private List<HomeLayout.Item> firstLayout() {
         App[] want = {
                 find("com.tw.bt"), find("com.spotify.music"), find("com.google.android.apps.maps"), find("com.apple.android.music"),
                 find("com.tw.radio"), find("com.google.android.youtube"), find("com.google.android.apps.youtube.music"), find("com.android.settings"),
         };
         List<App> picks = new ArrayList<>();
         for (App a : want) if (a != null && !picks.contains(a)) picks.add(a);
-        for (App a : allApps) { if (picks.size() >= 8) break; if (!picks.contains(a)) picks.add(a); }
+        for (App a : allApps) { if (picks.size() >= 8) break; if (!picks.contains(a) && Dock.system(a.cn) == null) picks.add(a); }
+        List<HomeLayout.Item> l = new ArrayList<>();
+        for (int i = 0; i < picks.size(); i++) l.add(new HomeLayout.Item(Dock.appKey(picks.get(i).cn), 0, i % 4 * 2, i / 4 * 2, 2, 2));
+        l.add(new HomeLayout.Item(HomeWidgets.MUSIC, 0, 8, 0, 4, 4));
+        return l;
+    }
 
-        centerGrid.removeAllViews();
-        for (int r = 0; r < 2; r++) {
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER);
-            for (int k = 0; k < 4; k++) {
-                int idx = r * 4 + k;
-                if (idx < picks.size()) row.addView(appTile(picks.get(idx), ICON), lp(0, -2, 1));
-                else row.addView(new View(this), lp(0, 1, 1));
-            }
-            LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
-            if (r == 1) rl.topMargin = Ui.dp(28);
-            centerGrid.addView(row, rl);
-        }
+    /** One of the theme's own "apps" was tapped. x: where, for the slider that pops up there. */
+    private void openSystem(String k, float x) {
+        Dock.lastX = x;
+        if (Dock.STANDBY.equals(k)) showGallery();        // all its faces to choose from; the Dock's button starts it at once
+        else dockAction(k);
     }
 
     private void launch(ComponentName cn) {
+        if (Dock.system(cn) != null) { openSystem(Dock.system(cn), root.getWidth() / 2f); return; }
         try {
             Intent i = new Intent(Intent.ACTION_MAIN);
             i.addCategory(Intent.CATEGORY_LAUNCHER);
@@ -3058,6 +3364,7 @@ public class MainActivity extends Activity {
 
     private void setSpeed(String s) {
         if (speedTv != null) speedTv.setText(s);
+        if (widgets != null) widgets.refresh(HomeWidgets.SPEED);
         if (navScreen != null) navScreen.speed(s);
     }
 
@@ -3147,6 +3454,7 @@ public class MainActivity extends Activity {
             anaDate.setText(new SimpleDateFormat("MMM d", EN).format(now));
         }
         if (homeTop != null) homeTop.requestLayout();
+        if (widgets != null) widgets.refresh(HomeWidgets.CLOCK, HomeWidgets.DATE, HomeWidgets.SAVER);
         applyDayNight();
     }
 
@@ -3177,7 +3485,7 @@ public class MainActivity extends Activity {
         if (btTile != null) btTile.retheme();
         if (moon != null) moon.invalidate();
         appearance.refresh();
-        if (animate && centerGrid != null && !allApps.isEmpty()) {     // icons switch to their dark / light versions
+        if (animate && homeGrid != null && !allApps.isEmpty()) {     // icons switch to their dark / light versions
             buildCenter();
             adapter.filter(search.getText().toString());
             library.invalidate();
@@ -3342,6 +3650,7 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int req, int res, final Intent data) {
         super.onActivityResult(req, res, data);
         if (req == ThemeMode.REQUEST_HOME_ROLE) { ThemeMode.onHomeRoleAnswer(this, res); return; }
+        if (appWidgets != null && appWidgets.onResult(req, res, data)) return;
         if (req != PICK_VIDEO || res != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
         Toast.makeText(this, "Copying the video\u2026", Toast.LENGTH_SHORT).show();
@@ -3430,6 +3739,7 @@ public class MainActivity extends Activity {
                             weatherGlyph.invalidate();
                             if (fp != null) placeTv.setText(fp);
                             if (homeTop != null) homeTop.requestLayout();
+                            if (widgets != null) widgets.refresh(HomeWidgets.WEATHER);
                         }
                     });
                 } catch (Exception e) {
@@ -3614,6 +3924,7 @@ public class MainActivity extends Activity {
         if (!force && signature.equals(queueStamp)) return;
         queueStamp = signature;
         fillQueue(queue1, next, 10, 44);
+        if (widgets != null) widgets.refresh(HomeWidgets.QUEUE);
         if (queueScroll1 != null) {
             int h = Ui.dp(56) * Math.max(1, Math.min(3, next.size()));
             if (queueScroll1.getLayoutParams().height != h) { queueScroll1.getLayoutParams().height = h; queueScroll1.requestLayout(); }
@@ -3763,6 +4074,12 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Up Next for the home widget: how many songs there are, after putting them into box. */
+    int showUpNext(LinearLayout box) {
+        fillQueue(box, upcoming, 30, 44);
+        return upcoming.size();
+    }
+
     private static String trackTitle(MediaMetadata m) {
         if (m == null) return null;
         String t = str(m, MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
@@ -3903,6 +4220,7 @@ public class MainActivity extends Activity {
         if (ccSrc == null && btTitle != null) ccSrc = "Bluetooth";
         ccSource = title == null ? null : ccSrc;
         if (cc != null) cc.music();
+        if (widgets != null) widgets.refresh(HomeWidgets.MINI, HomeWidgets.COVER, HomeWidgets.PLAYER, HomeWidgets.LYRICS);
         if (navScreen != null) navScreen.music(title == null ? null : main, sub, shown, playing);
         if (floatPanel != null) floatPanel.update(title == null ? null : main, sub, shown, playing);
         if (title == null) progress.set(0);

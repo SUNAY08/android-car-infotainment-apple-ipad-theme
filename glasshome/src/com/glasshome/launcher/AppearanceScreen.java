@@ -52,6 +52,12 @@ final class AppearanceScreen {
         LinearLayout.LayoutParams chl = MainActivity.sized(146, 42);
         chl.rightMargin = Ui.dp(10);
         head.addView(channel, chl);
+        TextView homeBtn = pill("Edit Home");
+        homeBtn.setContentDescription("Move, resize, add and remove the home screen's icons and widgets");
+        homeBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.editHome(); } });
+        LinearLayout.LayoutParams hbl = MainActivity.sized(110, 42);
+        hbl.rightMargin = Ui.dp(10);
+        head.addView(homeBtn, hbl);
         head.addView(setupBtn, MainActivity.sized(110, 42));
         left.addView(head);
         status = Ui.text(a, 17, Ui.DIM, Ui.REG);

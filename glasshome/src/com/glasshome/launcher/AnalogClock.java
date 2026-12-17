@@ -25,8 +25,14 @@ final class AnalogClock extends View {
     private final Paint bmp = new Paint(Paint.FILTER_BITMAP_FLAG),
             hand = new Paint(Paint.ANTI_ALIAS_FLAG), sec = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    AnalogClock(Context c) {
+    /** Without the second hand it needs drawing only once a minute (the home screen's clock widget). */
+    private final boolean still;
+
+    AnalogClock(Context c) { this(c, false); }
+
+    AnalogClock(Context c, boolean still) {
         super(c);
+        this.still = still;
         hand.setStrokeCap(Paint.Cap.ROUND);
         sec.setStrokeCap(Paint.Cap.ROUND);
         sec.setColor(ORANGE);
@@ -58,6 +64,7 @@ final class AnalogClock extends View {
         hand.setStrokeWidth(r * 0.045f);
         c.drawCircle(cx, cy, r * 0.07f, fill(ink));
 
+        if (still) { c.drawCircle(cx, cy, r * 0.05f, fill(ORANGE)); return; }
         // second hand: thin orange line with a short tail, orange hub and a small pin
         double a = Math.toRadians(secs * 6f);
         float sx = (float) Math.sin(a), sy = (float) -Math.cos(a);

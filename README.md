@@ -65,12 +65,23 @@ The screenshots above come from the web demo. On the car it looks like this (wal
 ![Wallpapers on the car](docs/screens/car-wallpapers.jpg)
 ![Banners on the car](docs/screens/car-banners.jpg)
 
+### Make it your own
+
+Hold a finger anywhere on the home screen and it goes into edit mode, like an iPad:
+
+- **Move, resize or remove** any icon. Apps come in three sizes — drag a corner to resize, the minus to remove (the app stays installed). The rest make room on their own.
+- **Pages.** When a screen fills up a new page is added (up to five). Swipe between them; Now Playing is the page after the last.
+- **Widgets.** Add the theme's own — Now Playing (several sizes), album cover, a one-row music bar, Up Next, live lyrics, a clock, a calendar, weather, speed, and brightness or volume sliders — plus screensaver faces you start with a tap. Where the unit allows it, widgets from other apps can be added too. Use **+ Add → Widgets** while editing.
+- **The Dock is yours.** Drag its icons to reorder, add or remove them. Screen Saver, Dark Mode, Brightness, Volume and the Equalizer sit there as apps you can move anywhere, onto the home screen as well. Only Home stays, so there is always a way back.
+- **Reset** puts the home screen and Dock back the way they started.
+
 ### Also inside
 
 - **Glass Walls**, a wallpaper app with 33 wallpapers drawn in code (no image files), plus your own photos.
 - **Light, Dark or Automatic** theme (sunset to sunrise from your location), and night brightness after sunset.
 - **Your own start video.** The video of your own car plays when the car starts.
 - **Control Center, App Library, Dock, Stand-By clock, equalizer**, Wi-Fi and Bluetooth sheets, and an on-screen keyboard.
+- **Android Auto & Apple CarPlay buttons.** Home-screen and App Library icons that open [Open Headunit](https://github.com/andreknieriem/open-headunit), the free projection app, for Android Auto — or for CarPlay with a USB CarPlay adapter. Install Open Headunit on the unit to use them.
 - **Maps:** a live mini map, turn-by-turn from Google Maps' notifications, and speed from GPS.
 - **Made for slow hardware.** It runs smoothly on a 1 GB, quad-core Cortex-A7 (Mali-T820) unit with Android 8.1. The rain runs on its own GL thread at half resolution, and nothing redraws when nothing changes.
 
@@ -163,6 +174,8 @@ Optional keys for Google map tiles and traffic: `./set-maps-key.sh AIza…`, `./
 | `SetupScreen.java` | The first-run set-up list |
 | `ThemeMode.java`, `HomeApp.java` | Exit Theme / switching back on, and which app is the Home app |
 | `Fit.java` | Scales the theme to the real screen size |
+| `HomeGrid.java`, `HomeLayout.java`, `HomeWidgets.java`, `HomeAdd.java`, `AppWidgets.java` | The editable home screen: moving, resizing and paging icons, the theme’s widgets, and other apps’ widgets |
+| `Projection.java` | The Android Auto / CarPlay buttons (open Open Headunit) |
 | `WallArt.java` | Wallpapers drawn in code (shared with Glass Walls) |
 | `glasswalls/` | The iPad Wallpapers app |
 | `docs/index.html` | The web demo (GitHub Pages) |
@@ -173,9 +186,10 @@ Optional keys for Google map tiles and traffic: `./set-maps-key.sh AIza…`, `./
 - **Font:** [Inter](https://github.com/rsms/inter) by Rasmus Andersson, under the SIL Open Font License 1.1 (`glasshome/assets/fonts/OFL.txt`).
 - **Weather:** [Open-Meteo](https://open-meteo.com). **Maps:** © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, OSRM, Photon and Nominatim.
 - **Album art and song length:** iTunes Search API and Deezer. **Lyrics:** [LRCLIB](https://lrclib.net), with other public sources as fallbacks.
+- **Android Auto / CarPlay:** the buttons open [Open Headunit](https://github.com/andreknieriem/open-headunit) by André Nieriem (install it separately; MIT). CarPlay also needs a USB CarPlay adapter.
 - The songs and lyrics in the web demo are made up for the demo.
 
-This is a free personal project. It is not affiliated with or endorsed by Apple, Google or any car or head-unit maker. "Apple", "iPad", "CarPlay", "iOS" and "macOS" are trademarks of Apple Inc. and are mentioned only to describe the style.
+This is a free personal project. It is not affiliated with or endorsed by Apple, Google or any car or head-unit maker. "Apple", "iPad", "CarPlay", "iOS" and "macOS" are trademarks of Apple Inc.; "Android" and "Android Auto" are trademarks of Google LLC. They are used only to describe the style and to name the services the buttons open.
 
 ## License
 
