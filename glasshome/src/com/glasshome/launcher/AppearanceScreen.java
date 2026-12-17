@@ -20,7 +20,7 @@ final class AppearanceScreen {
     private final MainActivity a;
     private final Option[] options = new Option[3];
     private final TextView status, info, scheduleHead, darkTime, lightTime, autoNote;
-    private final TextView segSun, segCustom, back;
+    private final TextView segSun, segCustom, back, updates;
     private final LinearLayout autoCard;
 
     AppearanceScreen(MainActivity act) {
@@ -88,7 +88,18 @@ final class AppearanceScreen {
         back.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Theme.setMode(Theme.AUTO); refresh(); } });
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-2, -2);
         bl.topMargin = Ui.dp(16);
-        left.addView(back, bl);
+        LinearLayout actions = new LinearLayout(a);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.addView(back);
+        actions.addView(new View(a), MainActivity.lp(0, 1, 1));
+        updates = pill("Updates");
+        updates.setVisibility(View.GONE);
+        updates.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { a.showUpdates(); }
+        });
+        actions.addView(updates, MainActivity.sized(186, 44));
+        bl.width = -1;
+        left.addView(actions, bl);
 
         // ---- dim the screen when it's dark outside (same signal that turns Google Maps black)
         LinearLayout dimRow = new LinearLayout(a);
@@ -223,6 +234,15 @@ final class AppearanceScreen {
     }
 
     private TextView dimToggle, dimLevel, videoState;
+
+    void updates(String version, boolean waiting) {
+        updates.setText((waiting ? "●  " : "") + "Updates · " + version);
+        updates.setVisibility(View.VISIBLE);
+    }
+
+    void updateUnavailable() {
+        status.setText("Park, end calls and enable Usage access in Set Up to check safely.");
+    }
 
     private TextView pill(String label) {
         TextView b = Ui.text(a, 15, Ui.WHITE, Ui.MED);

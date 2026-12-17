@@ -3,6 +3,7 @@
     package="com.glasshome.launcher">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -71,6 +72,11 @@
         </activity-alias>
 
 
+
+        <provider android:name=".UpdateProvider"
+            android:authorities="com.glasshome.launcher.update"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

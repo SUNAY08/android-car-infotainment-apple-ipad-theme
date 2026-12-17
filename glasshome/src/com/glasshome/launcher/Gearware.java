@@ -147,7 +147,7 @@ final class Gearware {
     }
 
     /** The page itself. Drawn in one view, so Light Mode and the weather never touch it; still once the fade-in is over. */
-    private static final class Page extends View {
+    private static final class Page extends FrameLayout {
         private static final int BLUE = 0xFF0A66FF, GREY = 0xFFA9B8CE, INK = 0xFF0A1224;
         private static final float FADE_S = 0.5f;
 
@@ -173,6 +173,7 @@ final class Gearware {
 
         Page(MainActivity act) {
             super(act);
+            setWillNotDraw(false);
             a = act;
             first = pending(act);
             logo = Gearware.logo(act);

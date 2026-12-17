@@ -8,6 +8,8 @@
 # and the test switches (demovol, democall, wx...) do nothing in them. Touches nothing on the car unit.
 set -e
 cd "$(dirname "$0")"
+[ -f glasshome.jks ] || { echo "Missing glasshome.jks. Restore the original signing key before building." >&2; exit 1; }
+python3 update_manifest.py
 R=build-release
 rm -rf "$R"
 mkdir -p "$R" release
@@ -18,8 +20,10 @@ rm -f "$R"/glasshome/assets/welcome-car.png "$R"/glasshome/assets/welcome-intro.
       "$R"/glasshome/assets/wallpaper-default.jpg
 rm -rf "$R/glasswalls/assets/picks"
 echo "release" > "$R/glasshome/assets/release.txt"
+rm -f release/update.json
 GH_SRC="$R/glasshome" GH_APK="release/Apple-iPad-Theme.apk" GH_BUILD="$R/build" bash build.sh
 GW_SRC="$R/glasswalls" GW_APK="release/iPad-Wallpapers.apk" GW_BUILD="$R/build-walls" bash build-walls.sh
+python3 update_manifest.py --publish-file
 cat > release/HOW-TO-INSTALL.txt <<'TXT'
 Apple iPad Theme for Android car head units
 
