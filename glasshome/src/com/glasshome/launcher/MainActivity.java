@@ -555,6 +555,7 @@ public class MainActivity extends Activity {
         lastCallState = state == Tw.TERMINATED ? -1 : state;
         android.util.Log.i("GlassHome", "call state " + state + " " + callNumber + " " + callName);
         if (banner != null) banner.call(state, callName, callNumber);
+        if (updates != null) updates.visibility();
         if (state == Tw.TERMINATED) { callName = null; callNumber = null; return; }
         if (changed && (state == Tw.INCOMING || state == Tw.WAITING || state == Tw.DIALING || state == Tw.ALERTING || state == Tw.ACTIVE))
             keepCallSmall();
@@ -727,6 +728,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         if (!isPanel()) onlyThisOne();
         if (!isPanel()) ThemeMode.onOpened(this, getIntent());   // opening iPad Theme switches it on (see ThemeMode)
+        if (!isPanel()) Stats.init(this);
         NightDim.start(this);
         AudioFx.init(this);                 // bring back the saved equalizer
         RouteHub.restore(this);             // a route picked in "Where to?" survives Glass Home being closed by the unit
@@ -880,7 +882,10 @@ public class MainActivity extends Activity {
         setContentView(root);
         Theme.listener = themeListener;
         root.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
-            @Override public void onGlobalLayout() { Theme.apply(root, false, false); }   // rows that lists add later
+            @Override public void onGlobalLayout() {
+                Theme.apply(root, false, false);   // rows that lists add later
+                if (updates != null) updates.visibility();
+            }
         });
         applyTheme(false);
 
@@ -946,6 +951,7 @@ public class MainActivity extends Activity {
         watchNavVoice();
         openScreenFrom(getIntent());
         showGearwareIfDue(getIntent());
+        if (!isPanel()) updates = new Updates(this, appearance);
         // Coming back from CarPlay (or any app) starts this screen again with no request.
         // That is not a car start. The hello plays only when boot or ignition sends screen=welcome.
     }
@@ -970,6 +976,9 @@ public class MainActivity extends Activity {
         super.onResume();
         Fit.apply(this);
         resumed = true;
+        if (!isPanel()) Stats.resume(this);
+        if (!isPanel()) Ping.resume(this);
+        if (updates != null) updates.schedule();
         ui.removeCallbacks(fitCheck);
         ui.postDelayed(fitCheck, 1500);
         hideBars();
@@ -1010,6 +1019,9 @@ public class MainActivity extends Activity {
         if (keys != null) keys.hide();                     // leaving for an app: the keyboard goes too
         ui.removeCallbacks(netLoop);
         resumed = false;
+        if (!isPanel()) Stats.pause();
+        if (!isPanel()) Ping.pause();
+        if (updates != null) { updates.schedule(); updates.visibility(); }
         listenWidgets();
         stopGps();
         // keep following the song (Bluetooth play / pause, artwork) while the music panel floats over Maps
@@ -1018,6 +1030,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         super.onDestroy();
+        if (updates != null) updates.destroy();
         Gearware.hideFrom(this);
         if (banner != null) banner.destroy();
         wallWorker.shutdownNow();                       // no thread left behind if the launcher is restarted
@@ -1040,12 +1053,14 @@ public class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean f) {
         super.onWindowFocusChanged(f);
         if (f) hideBars();
+        if (updates != null) updates.visibility();
     }
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         if (i != null && i.getBooleanExtra("keep", false)) return;     // Glass Home brought back over Google Maps: same screen
         setIntent(i);
+        if (updates != null && updates.showing()) updates.close();
         if (!isPanel()) ThemeMode.onOpened(this, i);
         // Home button / ignition / any "open Glass Home": the screensaver steps aside (unless a screensaver was asked for)
         String sc = i == null ? null : i.getStringExtra("screen");
@@ -1165,6 +1180,8 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (updates != null && updates.prompting()) { updates.postpone(); return; }
+        if (updates != null && updates.showing()) { updates.close(); return; }
         if (Gearware.showing()) { Gearware.back(this); return; }
         if (setup != null && setup.showing()) { setup.hide(); return; }
         if (cc != null && cc.showing()) { cc.hide(); return; }
@@ -1186,6 +1203,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public boolean onKeyDown(int code, KeyEvent e) {
+        if (code == KeyEvent.KEYCODE_BACK && updates != null && (updates.prompting() || updates.showing())) return super.onKeyDown(code, e);
         // a page on top of everything gets Back first (onBackPressed), not the screen under it
         if (code == KeyEvent.KEYCODE_BACK && (Gearware.showing() || (setup != null && setup.showing()))) return super.onKeyDown(code, e);
         if (code == KeyEvent.KEYCODE_BACK && homeBack()) return true;
@@ -1215,6 +1233,14 @@ public class MainActivity extends Activity {
     }
 
     private void show(View v) {
+        if (!isPanel() && v.getVisibility() != View.VISIBLE) {
+            if (v == musicView) Stats.count("music");
+            else if (v == phone.view) Stats.count("phone");
+            else if (v == navScreen.view) Stats.count("navigation");
+            else if (v == apps) Stats.count("apps");
+            else if (v == appearance.view) Stats.count("appearance");
+            else if (v == gallery.view) Stats.count("screenSaver");
+        }
         if (v != home) stopEditing();
         for (View x : new View[]{home, apps, phone.view, musicView, appearance.view, gallery.view, navScreen.view}) x.setVisibility(x == v ? View.VISIBLE : View.GONE);
         if (rainGL != null) rainGL.busyUi(v == musicView);              // lyrics scrolling: the rain gives way a little
@@ -1234,6 +1260,25 @@ public class MainActivity extends Activity {
     void showAppearance() {
         appearance.refresh();
         show(appearance.view);
+    }
+
+    private Updates updates;
+    void showUpdates() { if (updates != null) updates.open(); }
+    boolean updateHome() { return home.isShown() && !overlayOpen() && !gallery.showing(); }
+
+    /** Use the same GPS threshold and eight-second expiry as the speed widget. */
+    boolean updateSafe() {
+        if (!resumed || !hasWindowFocus() || isFinishing() || isDestroyed() || !ThemeMode.isActive(this)
+                || Gearware.showing() || Welcome.showing() || setup.showing() || editingHome()
+                || lastCallState >= 0 || (banner != null && banner.callShowing())) return false;
+        if (lastLoc != null && SystemClock.elapsedRealtime() - lastFixAt <= 8000
+                && lastLoc.hasSpeed() && lastLoc.getSpeed() * 3.6f >= 3f) return false;
+        try {
+            int mode = audio.getMode();
+            if (mode == android.media.AudioManager.MODE_IN_CALL || mode == android.media.AudioManager.MODE_IN_COMMUNICATION
+                    || mode == android.media.AudioManager.MODE_RINGTONE) return false;
+        } catch (RuntimeException ignored) {}
+        return Safety.clear(this);
     }
 
     private void showApps() {
@@ -1275,7 +1320,7 @@ public class MainActivity extends Activity {
         int a = e.getActionMasked();
         if (a == MotionEvent.ACTION_DOWN) {
             ccY0 = e.getRawY();
-            ccTrack = ccY0 < Ui.dp(36) && !overlayOpen() && !gallery.showing() && (cc == null || !cc.showing())
+            ccTrack = ccY0 < Ui.dp(36) && !overlayOpen() && !updatePrompt() && !gallery.showing() && (cc == null || !cc.showing())
                     && !on(homeClock, e);              // a swipe down on the time switches the clock, not the Control Center
         } else if (ccTrack && a == MotionEvent.ACTION_MOVE && e.getRawY() - ccY0 > Ui.dp(60)) {
             ccTrack = false;
@@ -1289,7 +1334,7 @@ public class MainActivity extends Activity {
         if (a == MotionEvent.ACTION_DOWN) {
             swX = e.getRawX(); swY = e.getRawY(); swT = e.getEventTime(); swTaken = false;
             int dockTop = getWindow().getDecorView().getHeight() - Dock.heightPx() - Ui.dp(8);
-            swTracking = (onHome || onMusic) && swY < dockTop && !overlayOpen()
+            swTracking = (onHome || onMusic) && swY < dockTop && !overlayOpen() && !updatePrompt()
                     && !draggable(getWindow().getDecorView(), (int) swX, (int) swY);
         } else if (swTracking && a == MotionEvent.ACTION_MOVE && !swTaken) {
             float dx = e.getRawX() - swX, dy = e.getRawY() - swY;
@@ -1320,9 +1365,11 @@ public class MainActivity extends Activity {
         return v.getGlobalVisibleRect(r) && r.contains((int) e.getRawX(), (int) e.getRawY());
     }
 
+    private boolean updatePrompt() { return updates != null && updates.prompting(); }
+
     /** A sheet, the keyboard or the hello is on top: its sliders and keys get every drag, the page never swipes. */
     private boolean overlayOpen() {
-        return (cc != null && cc.showing()) || (connect != null && connect.showing()) || (eq != null && eq.showing())
+        return (updates != null && updates.showing()) || (cc != null && cc.showing()) || (connect != null && connect.showing()) || (eq != null && eq.showing())
                 || (keys != null && keys.isUp()) || Welcome.showing() || Gearware.showing()
                 || (setup != null && setup.showing())
                 || editingHome() || (homeAdd != null && homeAdd.showing())
@@ -1643,6 +1690,7 @@ public class MainActivity extends Activity {
                 listenWidgets();
             }
             @Override public void editing(boolean on) {
+                if (on) Stats.count("editHome");
                 swTracking = false;                          // this finger moves an icon now, not the page
                 ccTrack = false;
                 editBar.setVisibility(on ? View.VISIBLE : View.GONE);
@@ -3363,6 +3411,7 @@ public class MainActivity extends Activity {
     FrameLayout rootView() { return root; }
 
     private void setSpeed(String s) {
+        if (updates != null) updates.visibility();
         if (speedTv != null) speedTv.setText(s);
         if (widgets != null) widgets.refresh(HomeWidgets.SPEED);
         if (navScreen != null) navScreen.speed(s);
@@ -3410,6 +3459,9 @@ public class MainActivity extends Activity {
 
     private final BroadcastReceiver tickReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            if (updates != null && (ConnectivityManager.CONNECTIVITY_ACTION.equals(i.getAction())
+                    || Intent.ACTION_TIME_CHANGED.equals(i.getAction()))) updates.schedule();
+            if (updates != null) updates.visibility();
             if (LocationManager.PROVIDERS_CHANGED_ACTION.equals(i.getAction())) {
                 if (GpsGuard.ensureOn(c) && resumed) startGps();
                 return;
@@ -3622,7 +3674,10 @@ public class MainActivity extends Activity {
 
     SetupScreen setup;
     private final Runnable setupCheck = new Runnable() {
-        @Override public void run() { if (resumed && setup != null && !Welcome.showing() && !Gearware.showing()) setup.maybeShow(); }
+        @Override public void run() {
+            if (resumed && setup != null && !Welcome.showing() && !Gearware.showing()
+                    && (updates == null || !updates.showing())) setup.maybeShow();
+        }
     };
 
     private static final int PICK_VIDEO = 4711;
@@ -3649,6 +3704,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, final Intent data) {
         super.onActivityResult(req, res, data);
+        if (updates != null && updates.result(req)) return;
         if (req == ThemeMode.REQUEST_HOME_ROLE) { ThemeMode.onHomeRoleAnswer(this, res); return; }
         if (appWidgets != null && appWidgets.onResult(req, res, data)) return;
         if (req != PICK_VIDEO || res != RESULT_OK || data == null || data.getData() == null) return;

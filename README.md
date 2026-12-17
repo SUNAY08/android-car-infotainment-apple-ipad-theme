@@ -83,6 +83,7 @@ Hold a finger anywhere on the home screen and it goes into edit mode, like an iP
 - **Control Center, App Library, Dock, Stand-By clock, equalizer**, Wi-Fi and Bluetooth sheets, and an on-screen keyboard.
 - **Android Auto & Apple CarPlay buttons.** Home-screen and App Library icons that open [Open Headunit](https://github.com/andreknieriem/open-headunit), the free projection app, for Android Auto — or for CarPlay with a USB CarPlay adapter. Install Open Headunit on the unit to use them.
 - **Maps:** a live mini map, turn-by-turn from Google Maps' notifications, and speed from GPS.
+- **Updates from inside the app.** When a new version is out and the car is parked, the theme shows it. Press Update and confirm, or Later. Every download is checked before Android installs it.
 - **Made for slow hardware.** It runs smoothly on a 1 GB, quad-core Cortex-A7 (Mali-T820) unit with Android 8.1. The rain runs on its own GL thread at half resolution, and nothing redraws when nothing changes.
 
 ## Install on a head unit (no computer needed)
@@ -129,6 +130,10 @@ Exit Theme needs the unit's own launcher to be switched on. If it was switched o
 Theme stays on and says so, rather than leaving the unit with no home screen. Switch the launcher back on in
 Settings → Apps (show system apps), then try again.
 
+## Privacy
+
+No account, no ads. The shared app counts units once a day **without any ID** (app version, Android level, unit model, screen, RAM, country). Switch it off under *Appearance → Updates → Count this unit*. Details: [PRIVACY.md](PRIVACY.md).
+
 ## Build from source
 
 Builds run on **macOS** with plain shell scripts. There's no Gradle and no Android Studio project: `javac`, `d8` and `aapt2` are called directly.
@@ -140,9 +145,10 @@ Builds run on **macOS** with plain shell scripts. There's no Gradle and no Andro
 ./build-release.sh        # → release/ : the APKs to share (personal files left out)
 ```
 
-**Signing.** The scripts make a keystore `glasshome.jks` on the first build. Put its password in a file named `signing.local`, which is never committed:
+**Signing.** Make your own keystore once, and put its password in a file named `signing.local`. Neither is ever committed:
 
 ```bash
+keytool -genkeypair -keystore glasshome.jks -alias glass -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=My build"
 echo 'KS_PASS=your-password' > signing.local
 ```
 
@@ -173,6 +179,8 @@ Optional keys for Google map tiles and traffic: `./set-maps-key.sh AIza…`, `./
 | `Gearware.java` | The first page after installing: the channel's QR code, the features and Install Theme |
 | `SetupScreen.java` | The first-run set-up list |
 | `ThemeMode.java`, `HomeApp.java` | Exit Theme / switching back on, and which app is the Home app |
+| `Updates.java`, `UpdateScreen.java`, `UpdateInfo.java`, `UpdateTransfer.java`, `UpdateApk.java`, `UpdateProvider.java` | Finding, downloading, checking and installing a new version |
+| `Ping.java` | The daily count without an ID ([PRIVACY.md](PRIVACY.md)) |
 | `Fit.java` | Scales the theme to the real screen size |
 | `HomeGrid.java`, `HomeLayout.java`, `HomeWidgets.java`, `HomeAdd.java`, `AppWidgets.java` | The editable home screen: moving, resizing and paging icons, the theme’s widgets, and other apps’ widgets |
 | `Projection.java` | The Android Auto / CarPlay buttons (open Open Headunit) |

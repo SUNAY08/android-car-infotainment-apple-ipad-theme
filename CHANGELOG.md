@@ -8,6 +8,17 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## 1.6
+
+- iPad-style home screen: move, resize and remove icons, with widgets and a Dock you can change.
+- Live weather on the whole screen: rain, snow, fog, lightning, sun and stars.
+- Music with album art and lyrics in time with the song, and a glass Control Center.
+- Call and volume banners that never cover the reverse camera (Topway / TW units).
+- New versions can now be installed from inside the app, under Appearance > Updates.
+
+The full list of features is on the [Releases](https://github.com/SUNAY08/android-car-infotainment-apple-ipad-theme/releases) page.
+Units are counted once a day without any ID; see [Privacy](PRIVACY.md) for what is sent and how to switch it off.
+
 ## v1.5 (17 Dec 2026)
 
 **New**

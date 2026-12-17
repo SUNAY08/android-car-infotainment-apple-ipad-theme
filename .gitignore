@@ -31,3 +31,12 @@ glasswalls/assets/picks/
 # editor / file-system leftovers
 .fuse_hidden*
 *.bak*
+
+# the private counting service and admin panel, kept on the owner's Mac
+/mailbox/
+/panel/
+/panel.sh
+/deploy-mailbox.command
+/backend/
+/HANDOFF*.md
+__pycache__/

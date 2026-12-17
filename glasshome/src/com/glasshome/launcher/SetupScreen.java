@@ -181,6 +181,16 @@ final class SetupScreen {
 
     // ------------------------------------------------------------ one row
 
+    /** Only ask for install access in the update sheet, after a verified download. */
+    View installRow(final Updates updates) {
+        Step step = new Step(Glyphs.HOME, "Install updates", "Allow iPad Theme to install this update in Settings.") {
+            boolean ok() { return false; }
+            void fix() { updates.settings(); }
+        };
+        step.action.setText("Settings");
+        return step.row;
+    }
+
     private abstract class Step {
         final LinearLayout row;
         final TextView action, info;
