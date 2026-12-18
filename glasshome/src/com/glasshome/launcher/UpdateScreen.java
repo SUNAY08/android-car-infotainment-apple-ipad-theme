@@ -3,11 +3,15 @@ package com.glasshome.launcher;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.RectF;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.CompoundButton;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -23,10 +27,10 @@ final class UpdateScreen {
     private final MainActivity a;
     private final Updates updates;
     private final AppearanceScreen appearance;
-    private FrameLayout card;
+    private Prompt card;
     private FrameLayout sheet;
     private View installRow;
-    private TextView title, versionLine, heading, detail, installed, notes, status, check, action, cancel;
+    private TextView installed, notes, status, check, action, cancel;
     private ProgressBar bar;
 
     UpdateScreen(MainActivity activity, Updates owner, AppearanceScreen settings) {
@@ -51,82 +55,154 @@ final class UpdateScreen {
         return t;
     }
 
-    /** The parked reminder: the same full page as Gearware, with the release notes underneath. */
+    /** The parked reminder, drawn like the Gearware page so text never stacks or sits on black. */
     private void makeCard() {
-        card = new FrameLayout(a);
+        card = new Prompt();
         card.setVisibility(View.GONE);
-        card.setClickable(true);
-        View bg = new View(a) {
-            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            @Override protected void onDraw(Canvas c) { Gearware.background(c, getWidth(), getHeight(), paint); }
-        };
-        bg.setWillNotDraw(false);
-        card.addView(bg, new FrameLayout.LayoutParams(-1, -1));
-
-        int screenW = a.getResources().getDisplayMetrics().widthPixels;
-        int pad = Math.min(Ui.dp(48), Math.max(Ui.dp(16), screenW / 16));
-        final LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(pad, Ui.dp(24), pad, Ui.dp(24));
-        Bitmap logo = Gearware.logo(a);
-        if (logo != null) {
-            ImageView image = new ImageView(a);
-            image.setImageBitmap(logo);
-            image.setAdjustViewBounds(true);
-            image.setMaxHeight(Ui.dp(96));
-            image.setContentDescription(Gearware.NAME);
-            int logoW = Math.max(Ui.dp(120), Math.min(Ui.dp(420), screenW - pad * 2));
-            LinearLayout.LayoutParams logoBox = new LinearLayout.LayoutParams(logoW, -2);
-            logoBox.gravity = Gravity.CENTER_HORIZONTAL;
-            logoBox.bottomMargin = Ui.dp(12);
-            box.addView(image, logoBox);
-        }
-        title = label(32);
-        title.setTypeface(Ui.D_BOLD);
-        title.setGravity(Gravity.CENTER_HORIZONTAL);
-        title.setText("Please update");
-        box.addView(title, new LinearLayout.LayoutParams(-1, -2));
-        versionLine = label(18);
-        versionLine.setTextColor(0xFFA9B8CE);
-        versionLine.setGravity(Gravity.CENTER_HORIZONTAL);
-        versionLine.setPadding(0, Ui.dp(6), 0, 0);
-        box.addView(versionLine, new LinearLayout.LayoutParams(-1, -2));
-        heading = label(20);
-        heading.setTypeface(Ui.D_BOLD);
-        heading.setGravity(Gravity.CENTER_HORIZONTAL);
-        heading.setText("What's in this update");
-        heading.setPadding(0, Ui.dp(22), 0, Ui.dp(6));
-        box.addView(heading, new LinearLayout.LayoutParams(-1, -2));
-        detail = label(17);
-        detail.setTextColor(0xFFA9B8CE);
-        detail.setSingleLine(false);
-        detail.setEllipsize(null);
-        detail.setLineSpacing(Ui.dp(4), 1f);
-        box.addView(detail, new LinearLayout.LayoutParams(-1, -2));
-        LinearLayout controls = new LinearLayout(a);
-        controls.setGravity(Gravity.CENTER);
-        controls.setPadding(0, Ui.dp(22), 0, 0);
-        controls.addView(button("Later", false, new View.OnClickListener() {
-            @Override public void onClick(View v) { updates.postpone(); }
-        }), new LinearLayout.LayoutParams(0, Ui.dp(52), 1f));
-        controls.addView(new View(a), MainActivity.sized(12, 1));
-        controls.addView(button("Update", true, new View.OnClickListener() {
-            @Override public void onClick(View v) { updates.update(); }
-        }), new LinearLayout.LayoutParams(0, Ui.dp(52), 1f));
-        box.addView(controls, new LinearLayout.LayoutParams(-1, -2));
-
-        final ScrollView scroll = new ScrollView(a) {
-            @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
-                super.onSizeChanged(w, h, oldW, oldH);
-                box.setMinimumHeight(h);
-            }
-        };
-        scroll.setFillViewport(true);
-        scroll.setVerticalScrollBarEnabled(false);
-        box.setGravity(Gravity.CENTER);
-        scroll.addView(box, new ScrollView.LayoutParams(-1, -2));
-        card.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         a.rootView().addView(card, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /** One canvas. Laid out on 1280 x 720 and scaled, with the same blue as Gearware. */
+    private final class Prompt extends View {
+        private static final int GREY = 0xFFA9B8CE, BLUE = 0xFF0A66FF;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final RectF later = new RectF(), update = new RectF(), notesBox = new RectF(), logoBox = new RectF();
+        private final Bitmap logo = Gearware.logo(a);
+        private final TextPaint notesPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private String version = "", notesText = "";
+        private StaticLayout body;
+        private int bodyWidth;
+        private float bodySize, scroll, maxScroll, downY, downScroll;
+        private boolean dragging;
+        private int pressed;
+
+        Prompt() {
+            super(a);
+            setWillNotDraw(false);
+            setClickable(true);
+            setBackgroundColor(0xFF0E2248);
+        }
+
+        void offer(String ver, String notes) {
+            version = ver == null ? "" : ver;
+            notesText = notes == null ? "" : notes;
+            body = null;
+            scroll = 0;
+            setContentDescription("Please update. iPad Theme " + version
+                    + (notesText.length() == 0 ? "" : ". What's in this update. " + notesText));
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            if (w < 2 || h < 2) return;
+            Gearware.background(c, w, h, paint);
+            float u = Math.min(w / Fit.BASE_W, h / Fit.BASE_H);
+            float left = (w - Fit.BASE_W * u) / 2f, top = (h - Fit.BASE_H * u) / 2f;
+            float col = 880 * u, x = left + (Fit.BASE_W * u - col) / 2f;
+            float y = top + 32 * u;
+            paint.setShader(null);
+            paint.setAlpha(255);
+            if (logo != null) {
+                float lw = 460 * u, lh = lw * logo.getHeight() / Math.max(1, logo.getWidth());
+                if (lh > 118 * u) { lh = 118 * u; lw = lh * logo.getWidth() / Math.max(1, logo.getHeight()); }
+                logoBox.set(x + (col - lw) / 2f, y, x + (col + lw) / 2f, y + lh);
+                c.drawBitmap(logo, null, logoBox, paint);
+                y = logoBox.bottom + 18 * u;
+            }
+            y = line(c, "Please update", x, y, col, 36 * u, Ui.D_BOLD, 0xFFFFFFFF) + 8 * u;
+            y = line(c, "iPad Theme " + version + " is ready", x, y, col, 20 * u, Ui.REG, GREY) + 20 * u;
+            float btnH = 64 * u, btnTop = top + Fit.BASE_H * u - 32 * u - btnH;
+            if (notesText.length() > 0) {
+                y = line(c, "What's in this update", x, y, col, 24 * u, Ui.D_BOLD, 0xFFFFFFFF) + 12 * u;
+                float notesH = btnTop - 20 * u - y;
+                if (notesH > 8) notes(c, x, y, col, notesH, 20 * u);
+            }
+            float btnW = 250 * u, gap = 18 * u, pair = btnW * 2 + gap, bx = x + (col - pair) / 2f;
+            later.set(bx, btnTop, bx + btnW, btnTop + btnH);
+            update.set(bx + btnW + gap, btnTop, bx + pair, btnTop + btnH);
+            pill(c, later, "Later", false, pressed == 1, u);
+            pill(c, update, "Update", true, pressed == 2, u);
+        }
+
+        private void notes(Canvas c, float x, float y, float width, float height, float size) {
+            int pixels = Math.max(1, Math.round(width));
+            if (body == null || bodyWidth != pixels || Math.abs(bodySize - size) > 0.5f) {
+                notesPaint.setTypeface(Ui.REG);
+                notesPaint.setTextSize(size);
+                notesPaint.setColor(GREY);
+                body = new StaticLayout(notesText, notesPaint, pixels, Layout.Alignment.ALIGN_NORMAL, 1.15f, size * 0.2f, false);
+                bodyWidth = pixels;
+                bodySize = size;
+                maxScroll = Math.max(0, body.getHeight() - height);
+                if (scroll > maxScroll) scroll = maxScroll;
+            }
+            notesBox.set(x, y, x + width, y + height);
+            c.save();
+            c.clipRect(notesBox);
+            c.translate(x, y - scroll);
+            body.draw(c);
+            c.restore();
+        }
+
+        private float line(Canvas c, String s, float x, float y, float w, float size, android.graphics.Typeface face, int color) {
+            paint.setTypeface(face);
+            paint.setTextSize(size);
+            paint.setColor(color);
+            paint.setTextAlign(Paint.Align.CENTER);
+            Paint.FontMetrics fm = paint.getFontMetrics();
+            float baseline = y - fm.ascent;
+            c.drawText(s, x + w / 2f, baseline, paint);
+            return baseline + fm.descent;
+        }
+
+        private void pill(Canvas c, RectF box, String label, boolean main, boolean down, float u) {
+            paint.setColor(main ? (down ? 0xFF084FC4 : BLUE) : (down ? 0x4DFFFFFF : 0x2EFFFFFF));
+            c.drawRoundRect(box, box.height() / 2f, box.height() / 2f, paint);
+            paint.setTypeface(Ui.MED);
+            paint.setTextSize(22 * u);
+            paint.setColor(0xFFFFFFFF);
+            paint.setTextAlign(Paint.Align.CENTER);
+            Paint.FontMetrics fm = paint.getFontMetrics();
+            c.drawText(label, box.centerX(), box.centerY() - (fm.ascent + fm.descent) / 2f, paint);
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            float x = e.getX(), y = e.getY();
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    pressed = later.contains(x, y) ? 1 : update.contains(x, y) ? 2 : 0;
+                    dragging = pressed == 0 && notesBox.contains(x, y) && maxScroll > 0;
+                    downY = y;
+                    downScroll = scroll;
+                    invalidate();
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (dragging) {
+                        scroll = Math.max(0f, Math.min(maxScroll, downScroll + (downY - y)));
+                        invalidate();
+                    } else if (pressed == 1 && !later.contains(x, y) || pressed == 2 && !update.contains(x, y)) {
+                        pressed = 0;
+                        invalidate();
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                    int was = pressed;
+                    pressed = 0;
+                    dragging = false;
+                    if (was == 1 && later.contains(x, y)) updates.postpone();
+                    else if (was == 2 && update.contains(x, y)) updates.update();
+                    invalidate();
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                    pressed = 0;
+                    dragging = false;
+                    invalidate();
+                    break;
+                default: break;
+            }
+            return true;
+        }
     }
 
     boolean prompting() { return card != null && card.getVisibility() == View.VISIBLE; }
@@ -165,8 +241,12 @@ final class UpdateScreen {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setClickable(true);
         box.setBackground(new Ui.Glass(Ui.dp(28), 0xFA1C1C1E));
-        box.setPadding(Ui.dp(28), Ui.dp(22), Ui.dp(28), Ui.dp(22));
-        sheet.addView(box, new FrameLayout.LayoutParams(Ui.dp(760), Ui.dp(546), Gravity.CENTER));
+        box.setPadding(Ui.dp(24), Ui.dp(18), Ui.dp(24), Ui.dp(18));
+        int screenW = a.getResources().getDisplayMetrics().widthPixels;
+        int screenH = a.getResources().getDisplayMetrics().heightPixels;
+        int boxW = Math.min(Ui.dp(760), Math.max(Ui.dp(320), screenW - Ui.dp(36)));
+        int boxH = Math.min(Ui.dp(560), Math.max(Ui.dp(280), screenH - Ui.dp(28)));
+        sheet.addView(box, new FrameLayout.LayoutParams(boxW, boxH, Gravity.CENTER));
         LinearLayout head = new LinearLayout(a);
         TextView name = label(28);
         name.setText("Updates");
@@ -179,7 +259,9 @@ final class UpdateScreen {
         automatic.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(CompoundButton b, boolean on) { updates.toggle(on); }
         });
-        head.addView(automatic, MainActivity.sized(268, 48));
+        automatic.setSingleLine(true);
+        automatic.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        head.addView(automatic, new LinearLayout.LayoutParams(0, Ui.dp(48), 1.2f));
         box.addView(head);
         installed = label(17);
         box.addView(installed);
@@ -187,16 +269,24 @@ final class UpdateScreen {
         counted.setText("Count this unit (daily, no ID or personal details)  ");
         counted.setTextColor(Ui.WHITE);
         counted.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(17));
+        counted.setSingleLine(true);
+        counted.setEllipsize(android.text.TextUtils.TruncateAt.END);
         counted.setChecked(Ping.enabled(a));
         counted.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(CompoundButton b, boolean on) { Ping.setEnabled(a, on); }
         });
-        box.addView(counted, MainActivity.sized(704, 44));
+        box.addView(counted, new LinearLayout.LayoutParams(-1, Ui.dp(44)));
         ScrollView scroll = new ScrollView(a);
-        notes = label(19);
+        scroll.setFillViewport(true);
+        scroll.setVerticalFadingEdgeEnabled(false);
+        scroll.setBackgroundColor(0x00000000);
+        notes = label(18);
+        notes.setTextColor(Ui.WHITE);
         notes.setSingleLine(false);
         notes.setEllipsize(null);
-        scroll.addView(notes);
+        notes.setBackgroundColor(0x00000000);
+        notes.setLineSpacing(Ui.dp(3), 1f);
+        scroll.addView(notes, new ScrollView.LayoutParams(-1, -2));
         box.addView(scroll, MainActivity.lp(-1, 0, 1));
         installRow = a.setup.installRow(updates);
         box.addView(installRow);
@@ -205,22 +295,22 @@ final class UpdateScreen {
         box.addView(status);
         bar = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(100);
-        box.addView(bar, MainActivity.sized(704, 26));
+        box.addView(bar, new LinearLayout.LayoutParams(-1, Ui.dp(26)));
         LinearLayout controls = new LinearLayout(a);
         check = button("Check for updates", false, new View.OnClickListener() {
             @Override public void onClick(View v) { updates.check(true); }
         });
-        controls.addView(check, MainActivity.sized(232, 48));
-        controls.addView(new View(a), MainActivity.lp(0, 1, 1));
+        controls.addView(check, new LinearLayout.LayoutParams(0, Ui.dp(48), 1.5f));
+        controls.addView(new View(a), MainActivity.sized(8, 1));
         cancel = button("Close", false, new View.OnClickListener() {
             @Override public void onClick(View v) { updates.close(); }
         });
-        controls.addView(cancel, MainActivity.sized(124, 48));
-        controls.addView(new View(a), MainActivity.sized(12, 1));
+        controls.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(48), 0.8f));
+        controls.addView(new View(a), MainActivity.sized(8, 1));
         action = button("Update Now", true, new View.OnClickListener() {
             @Override public void onClick(View v) { updates.update(); }
         });
-        controls.addView(action, MainActivity.sized(154, 48));
+        controls.addView(action, new LinearLayout.LayoutParams(0, Ui.dp(48), 1.1f));
         box.addView(controls);
         a.rootView().addView(sheet, new FrameLayout.LayoutParams(-1, -1));
     }
@@ -245,13 +335,7 @@ final class UpdateScreen {
         a.updateBadge(info != null);
         if (info != null) {
             if (card == null) makeCard();
-            boolean listed = info.notes.length() > 0;
-            versionLine.setText("iPad Theme " + info.version + " is ready");
-            heading.setVisibility(listed ? View.VISIBLE : View.GONE);
-            detail.setVisibility(listed ? View.VISIBLE : View.GONE);
-            detail.setText(info.notes);
-            card.setContentDescription("Please update. iPad Theme " + info.version
-                    + (listed ? ". What's in this update. " + info.notes : ""));
+            card.offer(info.version, info.notes);
         }
         if (!showing()) return;
         String date = updates.checked == 0 ? "Never" :
