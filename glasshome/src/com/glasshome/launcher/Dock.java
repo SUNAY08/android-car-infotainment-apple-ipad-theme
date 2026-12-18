@@ -46,6 +46,8 @@ final class Dock extends FrameLayout {
     /** Screen x (centre) of the item last tapped, so a pop-up can open right above it. */
     static float lastX;
     /** The line between two parts of the dock: it has a place in the order like the icons. */
+    /** The Updates app: always on the home screen, never on the Dock, cannot be removed. */
+    static final String UPDATES = "updates";
     private static final String LINE = "-";
     private static final String PREF = "dock", KEY = "order", DEFAULT_PINNED = NAV + "," + MUSIC + "," + PHONE;
     /** Until version 1.4 only the apps on the left were yours and saved. */
@@ -113,7 +115,7 @@ final class Dock extends FrameLayout {
     /** The theme's own things that can be on the dock and, except Home, be taken off it. */
     static final String[] SYSTEM = {NAV, MUSIC, PHONE, AA, CARPLAY, APPS, STANDBY, DARK, BRIGHT, VOLUME, EQ};
     /** Those that are also "apps": in the App Library, and on the home screen if you want them there. */
-    static final String[] SYSTEM_APPS = {AA, CARPLAY, STANDBY, DARK, BRIGHT, VOLUME, EQ};
+    static final String[] SYSTEM_APPS = {AA, CARPLAY, STANDBY, DARK, BRIGHT, VOLUME, EQ, UPDATES};
 
     /** The "app" of one of the theme's own things. Not a real activity: MainActivity opens it itself. */
     static ComponentName systemApp(Context c, String key) { return new ComponentName(c.getPackageName(), key); }
@@ -124,7 +126,7 @@ final class Dock extends FrameLayout {
         return null;
     }
 
-    static boolean isSystem(String key) { return Arrays.asList(SYSTEM).contains(key); }
+    static boolean isSystem(String key) { return Arrays.asList(SYSTEM).contains(key) || UPDATES.equals(key); }
 
     private static List<String> order(Context c) {
         android.content.SharedPreferences p = c.getSharedPreferences(PREF, 0);
@@ -260,6 +262,7 @@ final class Dock extends FrameLayout {
             case VOLUME: return "Volume";
             case EQ: return AudioFx.on ? "Equalizer: " + AudioFx.presetName() : "Equalizer: Off";
             case APPS: return "Apps";
+            case UPDATES: return "Updates";
         }
         return k;
     }
@@ -282,6 +285,7 @@ final class Dock extends FrameLayout {
             case AA: return aaTile(s);
             case CARPLAY: return cpTile(s);
             case STANDBY: return standbyTile(s);
+            case UPDATES: return Icons.updatesTile(s);
         }
         return null;
     }

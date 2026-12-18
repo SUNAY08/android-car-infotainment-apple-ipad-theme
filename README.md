@@ -83,7 +83,7 @@ Hold a finger anywhere on the home screen and it goes into edit mode, like an iP
 - **Control Center, App Library, Dock, Stand-By clock, equalizer**, Wi-Fi and Bluetooth sheets, and an on-screen keyboard.
 - **Android Auto & Apple CarPlay buttons.** Home-screen and App Library icons that open [Open Headunit](https://github.com/andreknieriem/open-headunit), the free projection app, for Android Auto — or for CarPlay with a USB CarPlay adapter. Install Open Headunit on the unit to use them.
 - **Maps:** a live mini map, turn-by-turn from Google Maps' notifications, and speed from GPS.
-- **Updates from inside the app.** When a new version is out and the car is parked, the theme shows it. Press Update and confirm, or Later. Every download is checked before Android installs it.
+- **Updates from inside the app.** The **Updates** app sits on the home screen for good and gets a red 1 when a new version is out. Tap it for what's new, the full feature list and **Update Now**. When the unit goes online and the car is parked, the theme offers the new version by itself. Every download is checked before Android installs it. Control Center shows the version you are running.
 - **Made for slow hardware.** It runs smoothly on a 1 GB, quad-core Cortex-A7 (Mali-T820) unit with Android 8.1. The rain runs on its own GL thread at half resolution, and nothing redraws when nothing changes.
 
 ## Install on a head unit (no computer needed)

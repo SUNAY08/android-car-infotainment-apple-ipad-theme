@@ -117,6 +117,14 @@ final class ControlCenter {
         FrameLayout.LayoutParams gl = new FrameLayout.LayoutParams(6 * Ui.dp(U) + 5 * Ui.dp(GAP), 4 * Ui.dp(U) + 3 * Ui.dp(GAP),
                 Gravity.CENTER);
         veil.addView(grid, gl);
+        TextView about = Ui.text(ctx, 15, 0xB3FFFFFF, Ui.MED);   // which version is running; tap for Updates
+        about.setText("iPad Theme " + version() + "  ·  Updates");
+        about.setGravity(Gravity.CENTER);
+        about.setPadding(Ui.dp(18), Ui.dp(8), Ui.dp(18), Ui.dp(8));
+        about.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { hide(); host.settings(); } });
+        FrameLayout.LayoutParams al = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        al.bottomMargin = Ui.dp(10);
+        veil.addView(about, al);
         parent.addView(veil, new FrameLayout.LayoutParams(-1, -1));
 
         refresh();
@@ -127,6 +135,11 @@ final class ControlCenter {
         grid.setScaleX(0.94f);
         grid.setScaleY(0.94f);
         grid.animate().translationY(0).scaleX(1f).scaleY(1f).setDuration(340).setInterpolator(new OvershootInterpolator(1.1f)).start();
+    }
+
+    private String version() {
+        try { return ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName; }
+        catch (Exception e) { return ""; }
     }
 
     void hide() {

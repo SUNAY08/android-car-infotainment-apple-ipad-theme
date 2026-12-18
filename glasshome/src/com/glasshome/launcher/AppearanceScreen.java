@@ -92,8 +92,9 @@ final class AppearanceScreen {
         actions.setGravity(Gravity.CENTER_VERTICAL);
         actions.addView(back);
         actions.addView(new View(a), MainActivity.lp(0, 1, 1));
-        updates = pill("Updates");
-        updates.setVisibility(View.GONE);
+        String installed = "";
+        try { installed = a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName; } catch (Exception ignored) {}
+        updates = pill("Updates · " + installed);   // always visible: the running version, and the Updates page in the shared app
         updates.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { a.showUpdates(); }
         });

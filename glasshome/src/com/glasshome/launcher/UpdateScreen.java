@@ -217,7 +217,7 @@ final class UpdateScreen {
         });
         controls.addView(cancel, MainActivity.sized(124, 48));
         controls.addView(new View(a), MainActivity.sized(12, 1));
-        action = button("Update", true, new View.OnClickListener() {
+        action = button("Update Now", true, new View.OnClickListener() {
             @Override public void onClick(View v) { updates.update(); }
         });
         controls.addView(action, MainActivity.sized(154, 48));
@@ -225,9 +225,24 @@ final class UpdateScreen {
         a.rootView().addView(sheet, new FrameLayout.LayoutParams(-1, -1));
     }
 
+    /** What the theme can do, shown under the update in the Updates app. */
+    private static final String FEATURES = "What's inside iPad Theme\n"
+            + "\u2713  iPad-style home screen: move, resize and remove icons, up to five pages\n"
+            + "\u2713  Widgets: music, lyrics, clock, calendar, weather, speed, brightness and volume\n"
+            + "\u2713  A Dock you can change, and an App Library with every app\n"
+            + "\u2713  Now Playing with album art and lyrics in time with the song\n"
+            + "\u2713  Live weather on the whole screen: rain, snow, fog, lightning, stars\n"
+            + "\u2713  Control Center: Wi-Fi, Bluetooth, brightness, volume, Dark Mode, equalizer\n"
+            + "\u2713  Call and volume banners that keep the reverse camera visible (TW / Topway)\n"
+            + "\u2713  Mini map, place search and turn-by-turn from Google Maps\n"
+            + "\u2713  Android Auto and CarPlay buttons (with the Open Headunit app)\n"
+            + "\u2713  Light, Dark or Automatic, night dimming, StandBy clocks, your own start video\n"
+            + "\u2713  Updates from inside the app";
+
     void render() {
         UpdateInfo info = updates.offer;
         appearance.updates(updates.version, info != null);
+        a.updateBadge(info != null);
         if (info != null) {
             if (card == null) makeCard();
             boolean listed = info.notes.length() > 0;
@@ -242,8 +257,8 @@ final class UpdateScreen {
         String date = updates.checked == 0 ? "Never" :
                 new SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US).format(new Date(updates.checked));
         installed.setText("Installed: " + updates.version + "     ·     Last check: " + date);
-        notes.setText(info == null ? "" : String.format(Locale.US, "iPad Theme %s   ·   %.1f MB\n\n%s",
-                info.version, info.bytes / 1048576.0, info.notes));
+        notes.setText((info == null ? "You have the newest version.\n\n" : String.format(Locale.US, "New: iPad Theme %s   ·   %.1f MB\n\nWhat's new\n%s\n\n",
+                info.version, info.bytes / 1048576.0, info.notes)) + FEATURES);
         boolean busy = updates.progress >= 0;
         check.setEnabled(!busy && !updates.checking);
         check.setAlpha(check.isEnabled() ? 1f : 0.5f);

@@ -33,7 +33,7 @@ final class Updates {
     private int installed;
     private long next, later;
     private int dismissed;
-    private boolean started, waiting, returned;
+    private boolean started, waiting, returned, online;
     private volatile boolean destroyed;
     private UpdateTransfer job;
     private Uri ready;
@@ -76,6 +76,7 @@ final class Updates {
                         if (destroyed) return;
                         started = true;
                         schedule();
+                        network();
                         refresh();
                     } });
                 } catch (Exception e) { Log.w("GlassHome", "Updates unavailable"); }
@@ -96,6 +97,31 @@ final class Updates {
         long delay = next - System.currentTimeMillis();
         if (delay > DAY + JITTER) delay = 0; // clock corrected backwards
         ui.postDelayed(due, Math.max(60000L, delay));
+    }
+
+    boolean ready() { return started; }
+
+    /**
+     * The unit has just gone online (car started, Wi-Fi joined, or joined again after a drop).
+     * A waiting update asks again even if "Later" was pressed before, and a quick check runs
+     * if the last one was more than 30 minutes ago. The page itself still waits until the car is parked.
+     */
+    void network() {
+        if (!started || destroyed) return;
+        ConnectivityManager cm = (ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE);
+        NetworkInfo net = cm == null ? null : cm.getActiveNetworkInfo();
+        boolean now = net != null && net.isConnected();
+        if (now == online) return;
+        online = now;
+        if (!now) return;
+        if (offer != null && dismissed != 0) {
+            dismissed = 0;
+            later = 0;
+            prefs.edit().putInt("dismissed", 0).putLong("later", 0).apply();
+        }
+        if (automatic && System.currentTimeMillis() - checked > 30 * 60_000L) next = System.currentTimeMillis();
+        schedule();
+        refresh();
     }
 
     void toggle(boolean on) {
