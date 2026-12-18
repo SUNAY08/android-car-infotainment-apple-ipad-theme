@@ -1263,7 +1263,18 @@ public class MainActivity extends Activity {
     }
 
     private Updates updates;
-    void showUpdates() { if (updates != null) updates.open(); }
+    private boolean updateWaiting;
+    private View updateBadgeView;
+
+    /** The red "1" on the Updates app. */
+    void updateBadge(boolean waiting) {
+        updateWaiting = waiting;
+        if (updateBadgeView != null) updateBadgeView.setVisibility(waiting ? View.VISIBLE : View.GONE);
+    }
+    void showUpdates() {
+        if (updates != null && updates.ready()) updates.open();
+        else android.widget.Toast.makeText(this, "Updates come in the shared version from GitHub.", android.widget.Toast.LENGTH_LONG).show();
+    }
     boolean updateHome() { return home.isShown() && !overlayOpen() && !gallery.showing(); }
 
     /** Use the same GPS threshold and eight-second expiry as the speed widget. */
@@ -1509,6 +1520,7 @@ public class MainActivity extends Activity {
             case Dock.EQ: eqSheet().show(); break;
             case Dock.AA: Projection.open(this, true); break;
             case Dock.CARPLAY: Projection.open(this, false); break;
+            case Dock.UPDATES: showUpdates(); break;
             default:
                 if (k.startsWith(Dock.APP)) {
                     ComponentName cn = ComponentName.unflattenFromString(k.substring(Dock.APP.length()));
@@ -1600,10 +1612,10 @@ public class MainActivity extends Activity {
     void appMenu(View anchor, final ComponentName cn) {
         PopupMenu m = new PopupMenu(this, anchor);
         final boolean on = Dock.has(this, Dock.appKey(cn));
-        m.getMenu().add(0, 1, 1, on ? "Remove from Dock" : "Add to Dock");
+        if (!Dock.UPDATES.equals(Dock.appKey(cn))) m.getMenu().add(0, 1, 1, on ? "Remove from Dock" : "Add to Dock");
         final String key = Dock.appKey(cn);
         final boolean atHome = homeGrid != null && homeGrid.has(key);
-        if (homeGrid != null) m.getMenu().add(0, 3, 0, atHome ? "Remove from Home Screen" : "Add to Home Screen");
+        if (homeGrid != null && !(atHome && Dock.UPDATES.equals(key))) m.getMenu().add(0, 3, 0, atHome ? "Remove from Home Screen" : "Add to Home Screen");
         if (Dock.system(cn) == null) m.getMenu().add(0, 2, 2, "App info");
         m.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             @Override public boolean onMenuItemClick(android.view.MenuItem mi) {
@@ -1633,7 +1645,27 @@ public class MainActivity extends Activity {
         iv.setIcon(Icons.get(this, a.cn, icon));
         iv.setTag("wx");                                // rain splashes / snow settles on it
         t.setClipChildren(false);                       // the shadow falls a little below the icon
-        t.addView(iv, new LinearLayout.LayoutParams(icon, icon));
+        if (Dock.UPDATES.equals(Dock.system(a.cn))) {   // the Updates app: a red "1" on its corner while an update waits
+            FrameLayout box = new FrameLayout(this);
+            box.setClipChildren(false);
+            box.addView(iv, new FrameLayout.LayoutParams(icon, icon));
+            TextView badge = Ui.text(this, Math.max(13, w == 1 ? 13 : 19), WHITE, Ui.SEMI);
+            badge.setText("1");
+            badge.setGravity(Gravity.CENTER);
+            android.graphics.drawable.GradientDrawable red = new android.graphics.drawable.GradientDrawable();
+            red.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            red.setColor(0xFFFF3B30);
+            badge.setBackground(red);
+            badge.setElevation(Ui.dp(3));
+            int d = Math.max(Ui.dp(22), icon / 4);
+            FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(d, d, Gravity.TOP | Gravity.END);
+            bl.topMargin = -d / 3;
+            bl.rightMargin = -d / 3;
+            box.addView(badge, bl);
+            badge.setVisibility(updateWaiting ? View.VISIBLE : View.GONE);
+            updateBadgeView = badge;
+            t.addView(box, new LinearLayout.LayoutParams(icon, icon));
+        } else t.addView(iv, new LinearLayout.LayoutParams(icon, icon));
         final boolean isPhone = "com.tw.bt".equals(a.cn.getPackageName());
         TextView l = Ui.text(this, text, WHITE, Ui.MED);
         l.setGravity(Gravity.CENTER);
@@ -3290,6 +3322,10 @@ public class MainActivity extends Activity {
         l.removeAll(back);                                // an app that came back takes its place last: what moved in there stays
         l.addAll(back);
         HomeLayout.settle(l);
+        if (HomeLayout.find(l, Dock.UPDATES) == null && !HomeLayout.add(l, new HomeLayout.Item(Dock.UPDATES, 0, 0, 0, 2, 2), 0)) {
+            HomeLayout.Item last = l.get(l.size() - 1);   // every page full: the Updates app takes the last thing's place
+            l.set(l.size() - 1, new HomeLayout.Item(Dock.UPDATES, last.page, last.x, last.y, 2, 2));
+        }
         homeGrid.set(l);
     }
 
@@ -3459,6 +3495,7 @@ public class MainActivity extends Activity {
 
     private final BroadcastReceiver tickReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            if (updates != null && ConnectivityManager.CONNECTIVITY_ACTION.equals(i.getAction())) updates.network();
             if (updates != null && (ConnectivityManager.CONNECTIVITY_ACTION.equals(i.getAction())
                     || Intent.ACTION_TIME_CHANGED.equals(i.getAction()))) updates.schedule();
             if (updates != null) updates.visibility();

@@ -481,6 +481,48 @@ final class Icons {
     }
 
     /** iPhone Settings: silver tile, dark toothed gear, lighter inner ring with three spokes and a small hub gear. */
+    /**
+     * The Updates app: an iOS-style blue tile with depth (light from the top, a glossy upper half, a darker rim at
+     * the bottom) and a raised white "download" arrow in a ring, with its own soft shadow.
+     */
+    static Bitmap updatesTile(int s) {
+        Bitmap b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Path shape = squircle(0, 0, s);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setShader(new LinearGradient(0, 0, 0, s, new int[]{0xFF7FD8FF, 0xFF1E8BFF, 0xFF0A4FD6}, new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        c.drawPath(shape, p);
+        c.save();
+        c.clipPath(shape);
+        p.setShader(new android.graphics.RadialGradient(s * 0.5f, s * 0.05f, s * 0.75f, 0x55FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, s, s, p);                                         // gloss, strongest at the top
+        p.setShader(new LinearGradient(0, s * 0.8f, 0, s, 0x00000000, 0x33001850, Shader.TileMode.CLAMP));
+        c.drawRect(0, s * 0.8f, s, s, p);                                  // the rim turns away from the light
+        c.restore();
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1f, s * 0.012f));
+        p.setColor(0x40FFFFFF);
+        c.drawPath(shape, p);                                              // a thin bright edge
+        float cx = s * 0.5f, cy = s * 0.49f, r = s * 0.29f, w = s * 0.072f;
+        for (int pass = 0; pass < 2; pass++) {                             // first the shadow, then the white glyph
+            float dy = pass == 0 ? s * 0.025f : 0;
+            p.setColor(pass == 0 ? 0x40002A80 : 0xFFFFFFFF);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            p.setStrokeWidth(w);
+            c.drawCircle(cx, cy + dy, r, p);
+            c.drawLine(cx, cy - r * 0.52f + dy, cx, cy + r * 0.42f + dy, p);
+            Path head = new Path();
+            head.moveTo(cx - r * 0.42f, cy + r * 0.02f + dy);
+            head.lineTo(cx, cy + r * 0.46f + dy);
+            head.lineTo(cx + r * 0.42f, cy + r * 0.02f + dy);
+            c.drawPath(head, p);
+        }
+        return b;
+    }
+
     static Bitmap settingsTile(int size) { return settingsTile(size, false); }
 
     /** iOS dark Settings: black tile, light grey gear (the light one swaps the two). */

@@ -8,6 +8,14 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## 1.7
+
+- New Updates app on the home screen. A red 1 appears on it when a new version is ready.
+- Tap Updates to see what's new, everything the theme can do, and an Update Now button.
+- When the unit goes online and the car is parked, a new version is offered again, even after Later.
+- Control Center shows which version is running. Tap it to open Updates.
+- Settings always shows Updates with the installed version.
+
 ## 1.6
 
 - iPad-style home screen: move, resize and remove icons, with widgets and a Dock you can change.

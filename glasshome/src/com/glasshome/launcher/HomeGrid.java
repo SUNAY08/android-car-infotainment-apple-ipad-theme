@@ -97,6 +97,7 @@ final class HomeGrid extends ViewGroup {
     }
 
     void remove(String key) {
+        if (Dock.UPDATES.equals(key)) return;                     // the Updates app always stays
         HomeLayout.Item i = HomeLayout.find(items, key);
         if (i == null) return;
         items.remove(i);
@@ -520,7 +521,7 @@ final class HomeGrid extends ViewGroup {
             super.dispatchDraw(c);
             if (!editing) return;
             RectF f = face();
-            minus(c, f.left + Ui.dp(4), f.top + Ui.dp(4));
+            if (!Dock.UPDATES.equals(key)) minus(c, f.left + Ui.dp(4), f.top + Ui.dp(4));
             // a thick arc round the bottom right corner: pull it to resize
             if (host.sizes(key).length < 2) return;
             float q = Ui.dp(20);
