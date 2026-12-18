@@ -8,6 +8,11 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## 1.7.1
+
+- The Updates app now takes the Settings icon's place, so the home screen keeps its eight icons on one page.
+- On 1.7, Updates moves off its own page into that place by itself. Settings stays in the App Library.
+
 ## 1.7
 
 - New Updates app on the home screen. A red 1 appears on it when a new version is ready.

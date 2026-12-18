@@ -3322,11 +3322,47 @@ public class MainActivity extends Activity {
         l.removeAll(back);                                // an app that came back takes its place last: what moved in there stays
         l.addAll(back);
         HomeLayout.settle(l);
-        if (HomeLayout.find(l, Dock.UPDATES) == null && !HomeLayout.add(l, new HomeLayout.Item(Dock.UPDATES, 0, 0, 0, 2, 2), 0)) {
+        if (placeUpdates(l, saved != null)) homePrefs().edit().putString(HOME_LAYOUT, HomeLayout.write(l)).apply();
+        homeGrid.set(l);
+    }
+
+    private static final String[] UPDATES_SLOT = {"com.android.settings", "com.tw.settings", "com.tw.radio"};
+
+    /** The Updates app takes the Settings icon's place (or Radio's), so the home screen keeps its eight icons.
+     *  True when the layout changed and should be saved. */
+    private boolean placeUpdates(List<HomeLayout.Item> l, boolean saved) {
+        HomeLayout.Item up = HomeLayout.find(l, Dock.UPDATES);
+        if (up != null) {
+            // 1.7 first put it on a page of its own: once, move it into the Settings place instead
+            if (!saved || homePrefs().getBoolean("updates_slot", false)) return false;
+            homePrefs().edit().putBoolean("updates_slot", true).apply();
+            boolean alone = true;
+            for (HomeLayout.Item i : l) if (i != up && !i.gone && i.page == up.page) alone = false;
+            HomeLayout.Item slot = alone && up.page > 0 ? slotFor(l) : null;
+            if (slot == null) return false;
+            l.remove(up);
+            l.set(l.indexOf(slot), new HomeLayout.Item(Dock.UPDATES, slot.page, slot.x, slot.y, 2, 2));
+            return true;
+        }
+        homePrefs().edit().putBoolean("updates_slot", true).apply();
+        HomeLayout.Item slot = slotFor(l);
+        if (slot != null) l.set(l.indexOf(slot), new HomeLayout.Item(Dock.UPDATES, slot.page, slot.x, slot.y, 2, 2));
+        else if (!HomeLayout.add(l, new HomeLayout.Item(Dock.UPDATES, 0, 0, 0, 2, 2), 0)) {
             HomeLayout.Item last = l.get(l.size() - 1);   // every page full: the Updates app takes the last thing's place
             l.set(l.size() - 1, new HomeLayout.Item(Dock.UPDATES, last.page, last.x, last.y, 2, 2));
         }
-        homeGrid.set(l);
+        return saved;
+    }
+
+    /** The Settings icon (or else Radio) on the home screen, 2x2, if there is one. */
+    private HomeLayout.Item slotFor(List<HomeLayout.Item> l) {
+        for (String pkg : UPDATES_SLOT)
+            for (HomeLayout.Item i : l) {
+                if (i.gone || !i.key.startsWith(Dock.APP) || i.w != 2 || i.h != 2) continue;
+                App a = appFor(i.key);
+                if (a != null && a.cn.getPackageName().equals(pkg)) return i;
+            }
+        return null;
     }
 
     private List<HomeLayout.Item> firstLayout() {
