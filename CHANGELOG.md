@@ -12,6 +12,8 @@ Each version installs over the one before; nothing needs to be set up again.
 
 - Updates check through Cloudflare first, so units that cannot open GitHub still see new versions in the car.
 - If Check fails, the sheet says so clearly instead of claiming you already have the newest version.
+- Screen Saver: swiping faces no longer opens the unit home or Always picker; Exit Theme stays in Control Center.
+- Volume card sits a little lower and fully covers the unit's own volume box, so Android UI no longer peeks through.
 
 ## 1.8.1
 
