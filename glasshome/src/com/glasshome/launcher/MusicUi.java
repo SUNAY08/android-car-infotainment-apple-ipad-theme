@@ -15,6 +15,34 @@ import java.util.Locale;
 
 /** Pieces for the Now Playing screen: generated cover art, title cleanup, play button, equalizer bars. */
 final class MusicUi {
+    /** A round "refresh" arrow (a circle with a gap and an arrow head); turns once when tapped. */
+    static final class RefreshIcon extends android.view.View {
+        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF r = new android.graphics.RectF();
+        private final android.graphics.Path head = new android.graphics.Path();
+        RefreshIcon(android.content.Context c) {
+            super(c);
+            p.setStyle(android.graphics.Paint.Style.STROKE);
+            p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            p.setColor(0xFFFFFFFF);
+        }
+        void spin() { animate().cancel(); setRotation(0); animate().rotation(360).setDuration(650).start(); }
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            float s = Math.min(getWidth(), getHeight()), cx = getWidth() / 2f, cy = getHeight() / 2f, rad = s * 0.22f;
+            p.setStrokeWidth(Math.max(2f, s * 0.065f));
+            r.set(cx - rad, cy - rad, cx + rad, cy + rad);
+            c.drawArc(r, -60, 290, false, p);
+            double a = Math.toRadians(-60);
+            float ex = cx + (float) (rad * Math.cos(a)), ey = cy + (float) (rad * Math.sin(a)), hl = s * 0.11f;
+            head.reset();
+            head.moveTo(ex - hl, ey - hl * 0.15f);
+            head.lineTo(ex, ey);
+            head.lineTo(ex - hl * 0.15f, ey + hl);
+            c.drawPath(head, p);
+        }
+    }
+
     private MusicUi() {}
 
     private static final int[][] PALETTE = {

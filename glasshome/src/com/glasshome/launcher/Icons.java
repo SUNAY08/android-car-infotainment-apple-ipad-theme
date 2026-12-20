@@ -504,10 +504,11 @@ final class Icons {
         p.setStrokeWidth(Math.max(1f, s * 0.012f));
         p.setColor(0x40FFFFFF);
         c.drawPath(shape, p);                                              // a thin bright edge
-        float cx = s * 0.5f, cy = s * 0.49f, r = s * 0.29f, w = s * 0.072f;
-        for (int pass = 0; pass < 2; pass++) {                             // first the shadow, then the white glyph
-            float dy = pass == 0 ? s * 0.025f : 0;
-            p.setColor(pass == 0 ? 0x40002A80 : 0xFFFFFFFF);
+        // one white glyph, no offset copy under it: that faint second arrow read as the arrow jumping up and down
+        float cx = Math.round(s * 0.5f), cy = Math.round(s * 0.49f), r = Math.round(s * 0.29f), w = Math.max(2f, Math.round(s * 0.072f));
+        for (int pass = 1; pass < 2; pass++) {
+            float dy = 0;
+            p.setColor(0xFFFFFFFF);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeCap(Paint.Cap.ROUND);
             p.setStrokeJoin(Paint.Join.ROUND);

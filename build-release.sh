@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds the copies of the iPad Theme and iPad Wallpapers apps you can give to other people, into release/.
 # Uses build.sh and build-walls.sh on a cleaned copy. Left out of these copies:
-#   - your car photo, your logo and your start video (glasshome/assets/welcome-*)
+#   - your car photo and your logo (glasshome/assets/welcome-car.png, welcome-logo.png); the Honda City
+#     start video (welcome-intro.mp4) stays in: it plays for everyone who picks Honda City
 #   - your Google Maps / traffic keys (assets/maps-key.txt, traffic-key.txt)
 #   - the Apple wallpapers you added (glasswalls/assets/picks, glasshome/assets/wallpaper-default.jpg);
 #     the theme then starts with the Classic wallpaper, which is drawn in code
@@ -15,7 +16,7 @@ rm -rf "$R"
 mkdir -p "$R" release
 cp -R glasshome "$R/glasshome"
 cp -R glasswalls "$R/glasswalls"
-rm -f "$R"/glasshome/assets/welcome-car.png "$R"/glasshome/assets/welcome-intro.mp4 "$R"/glasshome/assets/welcome-logo.png \
+rm -f "$R"/glasshome/assets/welcome-car.png "$R"/glasshome/assets/welcome-logo.png \
       "$R"/glasshome/assets/maps-key.txt "$R"/glasshome/assets/traffic-key.txt \
       "$R"/glasshome/assets/wallpaper-default.jpg
 rm -rf "$R/glasswalls/assets/picks"

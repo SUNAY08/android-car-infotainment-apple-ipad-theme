@@ -205,6 +205,10 @@ final class UpdateScreen {
         }
     }
 
+    private static final long SETTLE_MS = 2500;
+    private long wantSince = -1;
+    private final Runnable recheck = new Runnable() { @Override public void run() { visibility(); } };
+
     boolean prompting() { return card != null && card.getVisibility() == View.VISIBLE; }
 
     boolean showing() { return sheet != null; }
@@ -212,7 +216,14 @@ final class UpdateScreen {
     void visibility() {
         if (card != null) {
             boolean visible = !showing() && updates.remind() && a.updateHome() && a.updateSafe();
-            card.setVisibility(visible ? View.VISIBLE : View.GONE);
+            boolean now = card.getVisibility() == View.VISIBLE;
+            long t = android.os.SystemClock.elapsedRealtime();
+            if (!visible) { wantSince = -1; if (now) card.setVisibility(View.GONE); }
+            else if (!now) {
+                // comes up only after it has been fine to show for a moment, so a passing state can't flash it in
+                if (wantSince < 0) { wantSince = t; card.postDelayed(recheck, SETTLE_MS + 100); }
+                else if (t - wantSince >= SETTLE_MS) { wantSince = -1; card.setVisibility(View.VISIBLE); }
+            }
         }
         if (sheet != null) {
             if (!a.uiResumed() || !a.hasWindowFocus()) sheet.setVisibility(View.INVISIBLE);

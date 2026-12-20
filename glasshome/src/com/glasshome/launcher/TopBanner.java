@@ -36,14 +36,15 @@ final class TopBanner {
 
     /**
      * Sizes measured on the car: the Bluetooth app's call bar is 800 x 90 at x 240..1040, the unit's volume box
-     * (com.tw.service) is 721 x 158 at x 279..1000. The banner is a bit bigger than whichever it covers.
+     * (com.tw.service) is 721 x 158 at x 279..1000. The banner is only just bigger than whichever it covers
+     * (a few pixels each side), so it hides the unit's own and takes no more of the screen than that did.
      */
-    static final int W = 832, H_CALL = 112;
+    static final int W = 808, H_CALL = 100;
     /**
      * Volume: a macOS Tahoe glass card, round on every corner. To hide the unit's square box under it the card
-     * reaches 14 px above the screen (its top corners tuck away) and 15 px past the box on each side.
+     * reaches 14 px above the screen (its top corners tuck away) and 6 px past the box on each side and below.
      */
-    static final int W_VOL = 752, H_VOL = 190, VOL_LIFT = 14;
+    static final int W_VOL = 733, H_VOL = 178, VOL_LIFT = 14;
     private static final int R = 20;
     private int sheetH = H_CALL - 6;
 

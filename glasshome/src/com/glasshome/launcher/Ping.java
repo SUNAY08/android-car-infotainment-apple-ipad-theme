@@ -162,7 +162,8 @@ final class Ping {
                 .put("screen", screen.widthPixels + "x" + screen.heightPixels)
                 .put("ramGb", (int) Math.min(256, Math.round(memory.totalMem / 1073741824.0)))
                 .put("home", HomeApp.isOurs(app)).put("opens", opens)
-                .put("first", first).put("week", week).put("month", month);
+                .put("first", first).put("week", week).put("month", month)
+                .put("car", CarPick.countValue(app));            // the brand picked in "Which car do you drive?"
     }
 
     static String model(String name) {

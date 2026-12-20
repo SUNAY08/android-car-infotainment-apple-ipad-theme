@@ -71,6 +71,17 @@ final class Lyrics {
     static String keyFor(Context c, String songKey) { return songKey + "#" + script(c); }
 
     /** Callers pass a key from keyFor(): each choice of letters is fetched / cached on its own. */
+    /** Refresh: forget this song's lyrics (memory and the saved file, also a saved "none found") so they are looked up again. */
+    static void forget(Context c, String key) {
+        if (key == null) return;
+        MEM.remove(key);
+        try {
+            File f = new File(new File(c.getCacheDir(), "lyrics"), Integer.toHexString(key.hashCode()) + "_" + key.length() + "_v5.lrc");
+            f.delete();
+            new File(f.getPath() + ".none").delete();
+        } catch (Throwable ignored) {}
+    }
+
     static void fetch(Context c, final String key, final String title, final String artist, final long durMs, final Callback cb) {
         fetch(c, key, title, artist, durMs, cb, 0);
     }

@@ -210,7 +210,7 @@ final class AppearanceScreen {
         autoCard.addView(new View(a), new LinearLayout.LayoutParams(-1, 0, 1));
         TextView vh = Ui.text(a, 14, Ui.DIM, Ui.MED);
         vh.setLetterSpacing(0.06f);
-        vh.setText("START VIDEO");
+        vh.setText("START SCREEN");
         autoCard.addView(vh);
         LinearLayout vr = new LinearLayout(a);
         vr.setGravity(Gravity.CENTER_VERTICAL);
@@ -218,14 +218,11 @@ final class AppearanceScreen {
         videoState.setSingleLine(true);
         videoState.setEllipsize(android.text.TextUtils.TruncateAt.END);
         vr.addView(videoState, MainActivity.lp(0, -2, 1));
-        TextView choose = pill("Choose\u2026");
-        choose.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.chooseStartVideo(); } });
-        vr.addView(choose, MainActivity.sized(104, 40));
-        TextView builtin = pill("Built-in");
-        builtin.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.resetStartVideo(); } });
-        LinearLayout.LayoutParams bil = MainActivity.sized(96, 40);
-        bil.leftMargin = Ui.dp(8);
-        vr.addView(builtin, bil);
+        TextView change = pill("Change\u2026");                // the Start Screen page: car, own video, preview
+        change.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+            CarPick.show(a, new Runnable() { @Override public void run() { refresh(); } }, true);
+        } });
+        vr.addView(change, MainActivity.sized(112, 40));
         LinearLayout.LayoutParams vrl = new LinearLayout.LayoutParams(-1, -2);
         vrl.topMargin = Ui.dp(8);
         autoCard.addView(vr, vrl);
@@ -388,7 +385,7 @@ final class AppearanceScreen {
     void refresh() {
         if (videoState != null) {
             java.io.File v = Welcome.userVideo();
-            videoState.setText(v == null ? "Built-in" : v.getName().replaceAll("\\.[^.]+$", ""));
+            videoState.setText(CarPick.now(a));
         }
         if (dimToggle != null) {
             NightDim n = NightDim.get(a);
