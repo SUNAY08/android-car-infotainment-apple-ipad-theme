@@ -417,10 +417,12 @@ final class UpdateScreen {
             installed.setText(meta);
         }
 
-        String body = (info == null
-                ? "You have the newest version.\n\n"
+        String lead = updates.checking ? "Checking for a newer version…\n\n"
+                : updates.checkFailed ? "Could not reach the update server. Stay on Wi-Fi and try Check again.\n\n"
+                : info == null ? "You have the newest version.\n\n"
                 : String.format(Locale.US, "New: iPad Theme %s   ·   %.1f MB\n\nWhat's new\n%s\n\n",
-                info.version, info.bytes / 1048576.0, info.notes)) + FEATURES;
+                info.version, info.bytes / 1048576.0, info.notes);
+        String body = lead + FEATURES;
         if (!body.equals(paintedBody)) {
             paintedBody = body;
             notes.setText(body);

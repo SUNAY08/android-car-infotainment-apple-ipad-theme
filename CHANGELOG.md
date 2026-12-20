@@ -8,6 +8,11 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## 1.8.2
+
+- Updates check through Cloudflare first, so units that cannot open GitHub still see new versions in the car.
+- If Check fails, the sheet says so clearly instead of claiming you already have the newest version.
+
 ## 1.8.1
 
 - Volume card matches the unit's own box size, so less of the screen is covered when you change volume.
