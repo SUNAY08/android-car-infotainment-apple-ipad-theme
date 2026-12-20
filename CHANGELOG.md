@@ -11,6 +11,7 @@ Each version installs over the one before; nothing needs to be set up again.
 ## 1.8.1
 
 - Volume card matches the unit's own box size, so less of the screen is covered when you change volume.
+- Updates sheet no longer glitters when you tap Check; clearer layout for status, progress and buttons.
 
 ## 1.8
 

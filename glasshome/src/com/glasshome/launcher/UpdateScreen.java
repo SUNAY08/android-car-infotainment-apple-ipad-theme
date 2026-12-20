@@ -206,8 +206,11 @@ final class UpdateScreen {
     }
 
     private static final long SETTLE_MS = 2500;
-    private long wantSince = -1;
+    private long wantSince = -1, unsafeSince = -1;
     private final Runnable recheck = new Runnable() { @Override public void run() { visibility(); } };
+    /** Last painted values: rewriting the same text / toggling GONE makes the sheet glitter. */
+    private String paintedMeta = "", paintedBody = "", paintedStatus = "", paintedCancel = "";
+    private boolean paintedBusy, paintedChecking, paintedOffer, paintedPerm, paintedBadge;
 
     boolean prompting() { return card != null && card.getVisibility() == View.VISIBLE; }
 
@@ -226,15 +229,38 @@ final class UpdateScreen {
             }
         }
         if (sheet != null) {
-            if (!a.uiResumed() || !a.hasWindowFocus()) sheet.setVisibility(View.INVISIBLE);
-            else if (!a.updateSafe()) updates.close();
-            else sheet.setVisibility(View.VISIBLE);
+            long t = android.os.SystemClock.elapsedRealtime();
+            if (!a.uiResumed() || !a.hasWindowFocus()) {
+                unsafeSince = -1;
+                if (sheet.getVisibility() != View.INVISIBLE) sheet.setVisibility(View.INVISIBLE);
+            } else if (!a.updateSafe()) {
+                // Wait a moment before closing: GPS wobble must not blink the sheet while Checking…
+                if (unsafeSince < 0) {
+                    unsafeSince = t;
+                    sheet.postDelayed(recheck, SETTLE_MS + 100);
+                } else if (t - unsafeSince >= SETTLE_MS) {
+                    unsafeSince = -1;
+                    updates.close();
+                }
+            } else {
+                unsafeSince = -1;
+                if (sheet.getVisibility() != View.VISIBLE) sheet.setVisibility(View.VISIBLE);
+            }
         }
     }
 
     void close() {
         if (sheet != null) a.rootView().removeView(sheet);
         sheet = null;
+        unsafeSince = -1;
+        paintedMeta = paintedBody = paintedStatus = paintedCancel = "";
+        paintedBusy = paintedChecking = paintedOffer = paintedPerm = paintedBadge = false;
+    }
+
+    private View hairline() {
+        View line = new View(a);
+        line.setBackgroundColor(0x33FFFFFF);
+        return line;
     }
 
     void open() {
@@ -243,6 +269,8 @@ final class UpdateScreen {
             appearance.updateUnavailable();
             return;
         }
+        paintedMeta = paintedBody = paintedStatus = paintedCancel = "";
+        paintedBusy = paintedChecking = paintedOffer = paintedPerm = paintedBadge = false;
         sheet = new FrameLayout(a);
         sheet.setBackgroundColor(0x99000000);
         sheet.setOnClickListener(new View.OnClickListener() {
@@ -252,76 +280,103 @@ final class UpdateScreen {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setClickable(true);
         box.setBackground(new Ui.Glass(Ui.dp(28), 0xFA1C1C1E));
-        box.setPadding(Ui.dp(24), Ui.dp(18), Ui.dp(24), Ui.dp(18));
+        box.setPadding(Ui.dp(24), Ui.dp(16), Ui.dp(24), Ui.dp(16));
         int screenW = a.getResources().getDisplayMetrics().widthPixels;
         int screenH = a.getResources().getDisplayMetrics().heightPixels;
         int boxW = Math.min(Ui.dp(760), Math.max(Ui.dp(320), screenW - Ui.dp(36)));
         int boxH = Math.min(Ui.dp(560), Math.max(Ui.dp(280), screenH - Ui.dp(28)));
         sheet.addView(box, new FrameLayout.LayoutParams(boxW, boxH, Gravity.CENTER));
+
         LinearLayout head = new LinearLayout(a);
-        TextView name = label(28);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = label(26);
         name.setText("Updates");
+        name.setPadding(0, 0, 0, 0);
         head.addView(name, MainActivity.lp(0, -2, 1));
         Switch automatic = new Switch(a);
-        automatic.setText("Automatic checks  ");
-        automatic.setTextColor(Ui.WHITE);
-        automatic.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(17));
+        automatic.setText("Automatic");
+        automatic.setTextColor(0xFFC7C7CC);
+        automatic.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(15));
         automatic.setChecked(updates.automatic);
         automatic.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(CompoundButton b, boolean on) { updates.toggle(on); }
         });
         automatic.setSingleLine(true);
-        automatic.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        head.addView(automatic, new LinearLayout.LayoutParams(0, Ui.dp(48), 1.2f));
+        automatic.setPadding(Ui.dp(8), 0, 0, 0);
+        head.addView(automatic, new LinearLayout.LayoutParams(-2, Ui.dp(40)));
         box.addView(head);
-        installed = label(17);
+
+        installed = label(15);
+        installed.setTextColor(0xFFAEAEB2);
+        installed.setPadding(0, Ui.dp(2), 0, Ui.dp(8));
         box.addView(installed);
+
+        box.addView(hairline(), new LinearLayout.LayoutParams(-1, Ui.dp(1)));
+
         Switch counted = new Switch(a);
-        counted.setText("Count this unit (daily, no ID or personal details)  ");
+        counted.setText("Count this unit (daily, no ID)");
         counted.setTextColor(Ui.WHITE);
-        counted.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(17));
+        counted.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(15));
         counted.setSingleLine(true);
         counted.setEllipsize(android.text.TextUtils.TruncateAt.END);
         counted.setChecked(Ping.enabled(a));
         counted.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(CompoundButton b, boolean on) { Ping.setEnabled(a, on); }
         });
-        box.addView(counted, new LinearLayout.LayoutParams(-1, Ui.dp(44)));
+        box.addView(counted, new LinearLayout.LayoutParams(-1, Ui.dp(42)));
+
+        box.addView(hairline(), new LinearLayout.LayoutParams(-1, Ui.dp(1)));
+
         ScrollView scroll = new ScrollView(a);
         scroll.setFillViewport(true);
         scroll.setVerticalFadingEdgeEnabled(false);
-        scroll.setBackgroundColor(0x00000000);
-        notes = label(18);
+        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        notes = label(16);
         notes.setTextColor(Ui.WHITE);
         notes.setSingleLine(false);
         notes.setEllipsize(null);
-        notes.setBackgroundColor(0x00000000);
-        notes.setLineSpacing(Ui.dp(3), 1f);
+        notes.setLineSpacing(Ui.dp(2), 1.05f);
+        notes.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
         scroll.addView(notes, new ScrollView.LayoutParams(-1, -2));
         box.addView(scroll, MainActivity.lp(-1, 0, 1));
+
         installRow = a.setup.installRow(updates);
+        installRow.setVisibility(View.INVISIBLE);
         box.addView(installRow);
-        status = label(17);
-        status.setSingleLine(false);
+
+        status = label(15);
+        status.setTextColor(0xFFAEAEB2);
+        status.setSingleLine(true);
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        status.setMinHeight(Ui.dp(22));
+        status.setPadding(0, Ui.dp(4), 0, Ui.dp(2));
         box.addView(status);
+
         bar = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(100);
-        box.addView(bar, new LinearLayout.LayoutParams(-1, Ui.dp(26)));
+        bar.setVisibility(View.INVISIBLE);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(-1, Ui.dp(8));
+        barLp.bottomMargin = Ui.dp(8);
+        box.addView(bar, barLp);
+
         LinearLayout controls = new LinearLayout(a);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
         check = button("Check for updates", false, new View.OnClickListener() {
             @Override public void onClick(View v) { updates.check(true); }
         });
-        controls.addView(check, new LinearLayout.LayoutParams(0, Ui.dp(48), 1.5f));
+        controls.addView(check, new LinearLayout.LayoutParams(0, Ui.dp(46), 1.4f));
         controls.addView(new View(a), MainActivity.sized(8, 1));
         cancel = button("Close", false, new View.OnClickListener() {
             @Override public void onClick(View v) { updates.close(); }
         });
-        controls.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(48), 0.8f));
+        controls.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(46), 0.8f));
         controls.addView(new View(a), MainActivity.sized(8, 1));
         action = button("Update Now", true, new View.OnClickListener() {
             @Override public void onClick(View v) { updates.update(); }
         });
-        controls.addView(action, new LinearLayout.LayoutParams(0, Ui.dp(48), 1.1f));
+        // Keep the slot: GONE reflows the row and makes the sheet glitter.
+        action.setVisibility(View.INVISIBLE);
+        controls.addView(action, new LinearLayout.LayoutParams(0, Ui.dp(46), 1.1f));
         box.addView(controls);
         a.rootView().addView(sheet, new FrameLayout.LayoutParams(-1, -1));
     }
@@ -342,32 +397,79 @@ final class UpdateScreen {
 
     void render() {
         UpdateInfo info = updates.offer;
-        appearance.updates(updates.version, info != null);
-        a.updateBadge(info != null);
+        boolean waiting = info != null;
+        if (waiting != paintedBadge || !showing()) {
+            paintedBadge = waiting;
+            appearance.updates(updates.version, waiting);
+            a.updateBadge(waiting);
+        }
         if (info != null) {
             if (card == null) makeCard();
             card.offer(info.version, info.notes);
         }
         if (!showing()) return;
+
         String date = updates.checked == 0 ? "Never" :
                 new SimpleDateFormat("d MMM yyyy, HH:mm", Locale.US).format(new Date(updates.checked));
-        installed.setText("Installed: " + updates.version + "     ·     Last check: " + date);
-        notes.setText((info == null ? "You have the newest version.\n\n" : String.format(Locale.US, "New: iPad Theme %s   ·   %.1f MB\n\nWhat's new\n%s\n\n",
-                info.version, info.bytes / 1048576.0, info.notes)) + FEATURES);
+        String meta = "Installed " + updates.version + "  ·  Last check " + date;
+        if (!meta.equals(paintedMeta)) {
+            paintedMeta = meta;
+            installed.setText(meta);
+        }
+
+        String body = (info == null
+                ? "You have the newest version.\n\n"
+                : String.format(Locale.US, "New: iPad Theme %s   ·   %.1f MB\n\nWhat's new\n%s\n\n",
+                info.version, info.bytes / 1048576.0, info.notes)) + FEATURES;
+        if (!body.equals(paintedBody)) {
+            paintedBody = body;
+            notes.setText(body);
+        }
+
         boolean busy = updates.progress >= 0;
-        check.setEnabled(!busy && !updates.checking);
-        check.setAlpha(check.isEnabled() ? 1f : 0.5f);
-        installRow.setVisibility(updates.needsPermission ? View.VISIBLE : View.GONE);
-        action.setVisibility(info != null && !busy && !updates.checking && !updates.needsPermission ? View.VISIBLE : View.GONE);
-        cancel.setText(busy ? "Cancel" : "Close");
-        bar.setVisibility(busy ? View.VISIBLE : View.INVISIBLE);
+        boolean checking = updates.checking;
+        boolean offer = info != null;
+        boolean perm = updates.needsPermission;
+        if (busy != paintedBusy || checking != paintedChecking) {
+            paintedBusy = busy;
+            paintedChecking = checking;
+            check.setEnabled(!busy && !checking);
+            check.setAlpha(check.isEnabled() ? 1f : 0.45f);
+            check.setText(checking ? "Checking…" : "Check for updates");
+        }
+        if (perm != paintedPerm) {
+            paintedPerm = perm;
+            installRow.setVisibility(perm ? View.VISIBLE : View.INVISIBLE);
+        }
+        boolean showAction = offer && !busy && !checking && !perm;
+        if (showAction != paintedOffer) {
+            paintedOffer = showAction;
+            action.setVisibility(showAction ? View.VISIBLE : View.INVISIBLE);
+        }
+        String cancelLabel = busy ? "Cancel" : "Close";
+        if (!cancelLabel.equals(paintedCancel)) {
+            paintedCancel = cancelLabel;
+            cancel.setText(cancelLabel);
+        }
+        int barVis = busy ? View.VISIBLE : View.INVISIBLE;
+        if (bar.getVisibility() != barVis) bar.setVisibility(barVis);
         if (busy) progress(updates.progress);
-        else status.setText(updates.message);
+        else {
+            String msg = updates.message == null ? "" : updates.message;
+            if (!msg.equals(paintedStatus)) {
+                paintedStatus = msg;
+                status.setText(msg);
+            }
+        }
     }
 
     void progress(int percent) {
         if (!showing()) return;
         bar.setProgress(percent);
-        status.setText(percent == 100 ? "Verifying APK…" : "Downloading… " + percent + "%");
+        String msg = percent == 100 ? "Verifying APK…" : "Downloading… " + percent + "%";
+        if (!msg.equals(paintedStatus)) {
+            paintedStatus = msg;
+            status.setText(msg);
+        }
     }
 }
