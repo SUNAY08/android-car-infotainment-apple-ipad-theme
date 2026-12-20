@@ -27,24 +27,24 @@ import android.widget.TextView;
  * The iPhone-style banner at the top of the screen, for calls and for the volume.
  *
  * The unit's own Bluetooth app shows its volume box and its call bar in the same place (800 x 90 at the top
- * middle). This banner is a little bigger and sits above it, so the unit's box is never seen. It drops in from
- * the top like the Dynamic Island growing: black, flat against the top edge, round at the bottom.
- * It never covers the screen: a call stays a banner, also over the reverse camera.
+ * middle). This banner matches that size and sits above it, so the unit's box is never seen and no extra
+ * screen is taken. It drops in from the top like the Dynamic Island growing: black, flat against the top
+ * edge, round at the bottom. A call stays a banner, also over the reverse camera.
  */
 final class TopBanner {
     interface Actions { void answer(); void hangUp(); void openPhone(); void volume(float f); void volumeDone(); }
 
     /**
      * Sizes measured on the car: the Bluetooth app's call bar is 800 x 90 at x 240..1040, the unit's volume box
-     * (com.tw.service) is 721 x 158 at x 279..1000. The banner is only just bigger than whichever it covers
-     * (a few pixels each side), so it hides the unit's own and takes no more of the screen than that did.
+     * (com.tw.service) is 721 x 158 at x 279..1000. The banner matches that footprint so it hides the unit's own
+     * without taking extra screen.
      */
     static final int W = 808, H_CALL = 100;
     /**
-     * Volume: a macOS Tahoe glass card, round on every corner. To hide the unit's square box under it the card
-     * reaches 14 px above the screen (its top corners tuck away) and 6 px past the box on each side and below.
+     * Volume: a macOS Tahoe glass card the same size as the unit's box (721 x 158 on screen). A few pixels sit
+     * above the top edge so the rounded corners tuck away; nothing hangs wider or lower than the Android box.
      */
-    static final int W_VOL = 733, H_VOL = 178, VOL_LIFT = 14;
+    static final int W_VOL = 721, H_VOL = 166, VOL_LIFT = 8;
     private static final int R = 20;
     private int sheetH = H_CALL - 6;
 
@@ -135,9 +135,9 @@ final class TopBanner {
         volRow = new LinearLayout(c);
         volRow.setOrientation(LinearLayout.HORIZONTAL);
         volRow.setGravity(Gravity.CENTER_VERTICAL);
-        volRow.setPadding(50, VOL_LIFT, 56, 6);
+        volRow.setPadding(36, VOL_LIFT, 40, 4);
         volIcon = new Speaker(c);
-        volRow.addView(volIcon, new LinearLayout.LayoutParams(84, 84));
+        volRow.addView(volIcon, new LinearLayout.LayoutParams(56, 56));
         volBar = new VolBar(c);
         volBar.setOnTouchListener(new View.OnTouchListener() {
             @Override public boolean onTouch(View v, android.view.MotionEvent e) {
@@ -158,8 +158,8 @@ final class TopBanner {
                 return true;
             }
         });
-        LinearLayout.LayoutParams vb = new LinearLayout.LayoutParams(0, 90, 1f);
-        vb.leftMargin = 30;
+        LinearLayout.LayoutParams vb = new LinearLayout.LayoutParams(0, 48, 1f);
+        vb.leftMargin = 18;
         volRow.addView(volBar, vb);
         body.addView(volRow, new FrameLayout.LayoutParams(W_VOL, H_VOL - 6));
     }
@@ -434,7 +434,7 @@ final class TopBanner {
      * thin rim that is bright above and fades below. Opaque, so the unit's own box never shows through.
      */
     private static final class Glass extends View {
-        private static final float GR = 40;
+        private static final float GR = 28;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG),
                 rim = new Paint(Paint.ANTI_ALIAS_FLAG), shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF card = new RectF();

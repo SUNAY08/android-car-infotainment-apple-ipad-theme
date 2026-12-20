@@ -8,6 +8,10 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## 1.8.1
+
+- Volume card matches the unit's own box size, so less of the screen is covered when you change volume.
+
 ## 1.8
 
 - Pick your car once: its brand's badge shines on the start screen. Honda City plays its own start video.
