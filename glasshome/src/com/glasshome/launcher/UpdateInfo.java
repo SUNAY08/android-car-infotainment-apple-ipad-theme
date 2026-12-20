@@ -21,6 +21,19 @@ final class UpdateInfo {
         return url != null && url.matches("http://(10\\.0\\.2\\.2|127\\.0\\.0\\.1):[0-9]{1,5}/update\\.json");
     }
 
+    /**
+     * Where the APK is allowed to come from. GitHub releases keep their fixed download root; a Cloudflare
+     * (or local) update.json may only point at a file next to itself, so a bad file cannot send the unit elsewhere.
+     */
+    static String apkBase(String source) throws IOException {
+        if (source == null) throw new IOException("Invalid update file");
+        if (local(source)) return source.substring(0, source.lastIndexOf('/') + 1);
+        if (source.startsWith(RELEASES + "/")) return RELEASES + "/download/";
+        if (source.startsWith("https://") && source.endsWith("/update.json"))
+            return source.substring(0, source.lastIndexOf('/') + 1);
+        throw new IOException("Invalid update file");
+    }
+
     boolean newer(int installed, int sdk) { return code > installed && minSdk <= sdk; }
 
     UpdateInfo(String json, String source) throws IOException {
@@ -63,7 +76,7 @@ final class UpdateInfo {
         }
         require(fields.size() == 9 && schema == 1 && vc > 0 && sdk > 0 && size > 0 && size <= 512 * 1024 * 1024);
         require(name.matches("[0-9]+(\\.[0-9]+){1,2}") && hash.matches("[0-9a-fA-F]{64}"));
-        String base = local(source) ? source.substring(0, source.lastIndexOf('/') + 1) : RELEASES + "/download/";
+        String base = apkBase(source);
         require(url.startsWith(base) && url.substring(base.length()).matches("[a-zA-Z0-9._/-]+\\.apk")
                 && !url.contains("..") && URI.create(url).normalize().toString().equals(url));
         code = vc;

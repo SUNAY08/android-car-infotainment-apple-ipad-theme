@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.provider.Settings;
 import android.util.Log;
 
+import java.io.IOException;
 import java.util.Random;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -39,11 +40,13 @@ final class Updates {
     private Uri ready;
 
     String version, message = "";
-    boolean automatic, checking;
+    boolean automatic, checking, checkFailed;
     long checked;
     UpdateInfo offer;
     int progress = -1;
     boolean needsPermission;
+    /** GitHub fallback when the Cloudflare mirror is packaged but unreachable. */
+    private String fallback;
 
     Updates(MainActivity activity, AppearanceScreen appearance) {
         a = activity;
@@ -53,9 +56,17 @@ final class Updates {
         WORK.execute(new Runnable() {
             @Override public void run() {
                 try {
-                    source = release ? UpdateInfo.LATEST :
-                            Settings.Global.getString(a.getContentResolver(), "glasshome_update_url");
-                    if (!release && !UpdateInfo.local(source) && (source == null || !source.startsWith("https://"))) return;
+                    if (release) {
+                        // Prefer the Cloudflare mailbox mirror (same origin as counting): many units cannot open GitHub.
+                        String origin = Stats.readOrigin(a.getAssets());
+                        if (origin != null) {
+                            source = origin + "/v1/update.json";
+                            fallback = UpdateInfo.LATEST;
+                        } else source = UpdateInfo.LATEST;
+                    } else {
+                        source = Settings.Global.getString(a.getContentResolver(), "glasshome_update_url");
+                        if (!UpdateInfo.local(source) && (source == null || !source.startsWith("https://"))) return;
+                    }
                     PackageInfo p = a.getPackageManager().getPackageInfo(a.getPackageName(), 0);
                     installed = p.versionCode;
                     version = p.versionName;
@@ -69,7 +80,8 @@ final class Updates {
                     later = prefs.getLong("later", 0);
                     UpdateApk.clean(a, installed);
                     try {
-                        UpdateInfo cached = new UpdateInfo(prefs.getString("offer", ""), source);
+                        String offerSource = prefs.getString("offerSource", source);
+                        UpdateInfo cached = new UpdateInfo(prefs.getString("offer", ""), offerSource);
                         if (cached.newer(installed, Build.VERSION.SDK_INT)) offer = cached;
                     } catch (Exception ignored) {}
                     ui.post(new Runnable() { @Override public void run() {
@@ -151,10 +163,23 @@ final class Updates {
                         attempt = System.currentTimeMillis();
                         following = attempt + DAY + new Random().nextInt((int) JITTER + 1);
                         prefs.edit().putLong("checked", attempt).putLong("next", following).commit();
-                        String body = task.fetch(source, UpdateInfo.local(source));
-                        UpdateInfo info = new UpdateInfo(body, source);
+                        String body = null, used = source;
+                        Exception lastFail = null;
+                        String[] urls = fallback == null ? new String[]{source} : new String[]{source, fallback};
+                        for (int i = 0; i < urls.length; i++) {
+                            try {
+                                body = task.fetch(urls[i], UpdateInfo.local(urls[i]));
+                                new UpdateInfo(body, urls[i]);
+                                used = urls[i];
+                                lastFail = null;
+                                break;
+                            } catch (Exception e) { lastFail = e; }
+                        }
+                        if (body == null) throw lastFail != null ? lastFail : new IOException("Could not check for updates.");
+                        UpdateInfo info = new UpdateInfo(body, used);
                         if (info.newer(installed, Build.VERSION.SDK_INT)) result = info;
-                        prefs.edit().putString("offer", result == null ? "" : body).apply();
+                        prefs.edit().putString("offer", result == null ? "" : body)
+                                .putString("offerSource", used).apply();
                     }
                 } catch (Exception e) { error = failure(e, "Could not check for updates."); }
                 final UpdateInfo found = result;
@@ -165,6 +190,7 @@ final class Updates {
                     job = null;
                     checking = false;
                     if (last != 0) { checked = last; next = after; schedule(); }
+                    checkFailed = problem != null;
                     if (problem == null) offer = found;
                     if (manual) message = problem != null ? problem : found == null ? "Up to date." : "";
                     refresh();
