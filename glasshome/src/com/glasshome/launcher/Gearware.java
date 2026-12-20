@@ -116,7 +116,11 @@ final class Gearware {
         boolean first = pending(a);
         prefs(a).edit().putLong(KEY_SEEN_INSTALL, installedAt(a)).apply();
         hide();
-        if (first) a.afterGearware(install);
+        if (!first) return;
+        final boolean ask = install;
+        // which car: once, right after the theme is put on (its badge / video is the car-start screen)
+        if (!CarPick.asked(a)) CarPick.show(a, new Runnable() { @Override public void run() { a.afterGearware(ask); } });
+        else a.afterGearware(install);
     }
 
     private static SharedPreferences prefs(Context c) {

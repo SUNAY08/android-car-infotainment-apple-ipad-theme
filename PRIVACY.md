@@ -11,6 +11,7 @@ Once a day, while the theme is open and online, the unit sends:
 - app version, Android level, unit model, screen size and RAM in whole GB
 - whether iPad Theme is the Home app, and how many times it was opened since the last count
 - whether this is its first count ever, this week or this month (the unit works this out itself)
+- the car brand picked in the app (and for Honda the model), or that none was picked
 
 **There is no ID, name, account, location or anything about what you do.** The server adds each value to a separate daily total, together with the country, then discards the request. It does not store the IP address, which Cloudflare, who runs the server, needs to deliver any request. Totals cannot be traced back to a unit, so there is nothing to look up or delete. They help decide which units and Android versions to support.
 

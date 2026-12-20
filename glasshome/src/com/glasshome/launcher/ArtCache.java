@@ -60,6 +60,14 @@ final class ArtCache {
     /** The picture if it is already in memory, else null (disk and network are read by want(), off the UI thread). */
     static Bitmap get(Context c, String key) { return MEM.get(key); }
 
+    /** Refresh: forget this song's cover everywhere (memory, disk, "not found" notes) so it is fetched afresh. */
+    static void forget(Context c, String key) {
+        if (key == null) return;
+        MEM.remove(key);
+        synchronized (PENDING) { PENDING.remove(key); FAILED.remove(key); }
+        try { file(c, key).delete(); } catch (Throwable ignored) {}
+    }
+
     static void put(String key, Bitmap b) { if (b != null && MEM.get(key) == null) MEM.put(key, b); }
 
     /** The playing song: fetched straight away, iTunes allowed. */

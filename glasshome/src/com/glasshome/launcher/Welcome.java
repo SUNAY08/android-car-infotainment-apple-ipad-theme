@@ -29,7 +29,7 @@ import java.io.File;
  * Start-up: your silver Honda City (studio render, background removed) drives in from the right
  * with its wheels turning, stops, turns towards you (side view -> front three-quarter) and a light
  * glides over the paint; then YOUR logo (/sdcard/GlassHome/startup-logo.png, put there with
- * ./set-logo.sh) lights up above it with a red glow and a shine, and "Drive safe" fades in.
+ * ./set-logo.sh) lights up above it with a red glow and a shine.
  */
 final class Welcome {
     private Welcome() {}
@@ -135,9 +135,32 @@ final class Welcome {
                 catch (Throwable ignored) {}
             }
         }
-        File intro = hello ? introVideo(c) : null;
+        // 1) a video of your own (the Startup Video folder) always wins
+        // 2) Honda City picked: the City video built into the app
+        // 3) any other car picked: its maker's badge glowing on black
+        // 4) nothing picked: your own build's drawn car / logo, else the Gearware Auto logo
+        CarPick.Brand maker = hello ? CarPick.brand(c) : null;
+        File intro = null;
+        if (hello) {
+            intro = userVideo();
+            // Honda City: the City start video (assets/brands/honda-city.mp4 in the shared build, welcome-intro.mp4 in your own)
+            if (intro == null && CarPick.isHondaCity(c)) intro = assetVideo(c, "brands/honda-city.mp4", "brand-honda-city.mp4");
+            if (intro == null && (CarPick.isHondaCity(c) || (maker == null && !isRelease(c)))) intro = builtInVideo(c);
+            // a maker's own start video, if the app has one (assets/brands/<id>.mp4, e.g. Suzuki)
+            if (intro == null && maker != null) intro = assetVideo(c, "brands/" + maker.id + ".mp4", "brand-" + maker.id + ".mp4");
+        }
         if (intro != null && playVideo(root, o, logo, intro)) return;
         Bitmap car = null, front = null, quarter = null;
+        if (hello && maker != null) {
+            final long total = 2200;                         // as long as the Suzuki video
+            final Flash flash = new Flash(c, null, null, null, null, true, total);
+            flash.maker = maker;
+            flash.model = CarPick.model(c);
+            o.addView(flash, new FrameLayout.LayoutParams(-1, -1));
+            root.addView(o, new FrameLayout.LayoutParams(-1, -1));
+            timers(o, flash, total);
+            return;
+        }
         if (hello) {
             try (java.io.InputStream in = c.getAssets().open("welcome-car.png")) { car = BitmapFactory.decodeStream(in); }
             catch (Throwable ignored) {}
@@ -150,7 +173,11 @@ final class Welcome {
         o.addView(flash, new FrameLayout.LayoutParams(-1, -1));
 
         root.addView(o, new FrameLayout.LayoutParams(-1, -1));
+        timers(o, flash, total);
+    }
 
+    /** Tap = gone; fades out after total; always removed in the end, even if it never drew. */
+    private static void timers(final FrameLayout o, final Flash flash, final long total) {
         final Runnable leave = new Runnable() {
             @Override public void run() {
                 if (o.getParent() == null) return;
@@ -178,15 +205,26 @@ final class Welcome {
      * Plays the intro video full screen (sound off), then the logo with its red light line and "Drive safe"
      * for a moment, then goes. Tap = gone. If the video can't play, the drawn animation runs instead.
      */
-    /** Your own video (the Startup Video folder, or ./set-intro.sh) first, else the one built into the app (copied out once). */
-    private static File introVideo(Context c) {
-        File own = userVideo();
-        if (own != null) return own;
+    private static Boolean release;
+
+    /** The build you give to others (assets/release.txt). */
+    static boolean isRelease(Context c) {
+        if (release == null) {
+            try { c.getAssets().open("release.txt").close(); release = true; } catch (Throwable t) { release = false; }
+        }
+        return release;
+    }
+
+    /** The video built into the app (the Honda City one), copied out once per app version; null if this build has none. */
+    private static File builtInVideo(Context c) { return assetVideo(c, "welcome-intro.mp4", "welcome-intro.mp4"); }
+
+    /** A video inside the app (assets/<asset>), copied out once per app version so the player can open it; null if none. */
+    private static File assetVideo(Context c, String asset, String name) {
         try {
-            File f = new File(c.getFilesDir(), "welcome-intro.mp4");
+            File f = new File(c.getFilesDir(), name);
             long installed = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime;
             if (!f.exists() || f.length() == 0 || f.lastModified() < installed) {      // new app version: copy again
-                try (java.io.InputStream in = c.getAssets().open("welcome-intro.mp4");
+                try (java.io.InputStream in = c.getAssets().open(asset);
                      java.io.OutputStream out = new java.io.FileOutputStream(f)) {
                     byte[] buf = new byte[64 * 1024];
                     int n;
@@ -343,6 +381,7 @@ final class Welcome {
             float cx = w / 2f, cy = h / 2f;
 
             if (!hello) { goodbye(c, w, h, t); return; }
+            if (maker != null) { makerStart(c, w, h, t); return; }
             if (channel != null) { channelStart(c, w, h, t); return; }
 
             float bottom = h * 0.88f;
@@ -442,20 +481,7 @@ final class Welcome {
                 c.restore();
             }
 
-            // 3) "Drive safe", from 2.8 s
-            float td = t - driveAt;
-            if (td > 0f) {
-                p.setTypeface(Ui.D_BOLD);
-                p.setTextAlign(Paint.Align.CENTER);
-                p.setTextSize(h * (brand ? 0.052f : 0.1f));                 // after the video: big, on its own
-                p.setLetterSpacing(brand ? 0.08f : 0.12f);
-                p.setColor(0xFFFFFFFF);
-                p.setAlpha(Math.round(235 * ease(td / 0.6f)));
-                float y = !brand ? h * 0.5f : logo != null ? h * 0.455f : h * 0.36f;
-                c.drawText("Drive safe", cx, y + h * 0.02f * (1f - ease(td / 0.6f)), p);
-                p.setAlpha(255);
-                p.setLetterSpacing(0f);
-            }
+            // no "Drive safe" text: the start screen is just the picture
         }
 
         /** "HONDA" in letter-spaced chrome (our own font), red glow underneath, a light streak through the letters. */
@@ -579,20 +605,214 @@ final class Welcome {
         /** Set when there is no picture of your own to show. */
         Bitmap channel;
 
+        /** The car picked in CarPick (not Honda City): its badge glows and sparkles on black, nothing else. */
+        CarPick.Brand maker;
+        String model;
+        private final RectF badgeBox = new RectF();
+
+        private Bitmap room;
+        private final android.graphics.Camera cam = new android.graphics.Camera();
+        private final android.graphics.Path ray = new android.graphics.Path();
+        private float[] dust;
+
+        /**
+         * Like the Suzuki video: the chrome badge floats in a dark room under a spotlight. Shafts of cool light come
+         * down from the top left, dust drifts in them, the badge turns a little and bobs, a light slides over its metal,
+         * and it throws a soft shadow onto a grainy floor lit by the same light. About 2 seconds, then it fades.
+         */
+        private void makerStart(Canvas c, float w, float h, float t) {
+            float cx = w / 2f, cy = h * 0.40f, floorY = h * 0.70f;
+            float in = ease(t / 0.35f), out = 1f - ease((t - (total / 1000f - 0.35f)) / 0.35f), vis = Math.max(0f, Math.min(in, out));
+            if (room == null || room.getWidth() != Math.round(w / 2f)) room = makeFloor(Math.max(2, Math.round(w / 2f)), Math.max(2, Math.round(h / 2f)));
+            p.setAlpha(Math.round(255 * vis));
+            r.set(0, 0, w, h);
+            c.drawBitmap(room, null, r, p);
+
+            // light on the floor under the badge
+            p.setShader(new RadialGradient(cx, floorY, w * 0.32f, new int[]{0x55A9C8FF, 0x18A9C8FF, 0x00A9C8FF}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+            p.setAlpha(Math.round(255 * vis));
+            c.save(); c.scale(1f, 0.22f, cx, floorY); c.drawCircle(cx, floorY, w * 0.32f, p); c.restore();
+            p.setShader(null);
+
+            // shafts of light from above, swaying a little
+            float ox = cx - w * 0.07f, oy = -h * 0.15f;
+            for (int i = 0; i < 6; i++) {
+                float sway = (float) Math.sin(t * 0.9f + i * 1.3f) * w * 0.012f;
+                float bx = cx - w * 0.17f + i * w * 0.07f + sway, spread = w * (0.018f + 0.01f * (i % 3));
+                ray.reset();
+                ray.moveTo(ox - w * 0.004f, oy);
+                ray.lineTo(ox + w * 0.004f, oy);
+                ray.lineTo(bx + spread, floorY);
+                ray.lineTo(bx - spread, floorY);
+                ray.close();
+                float flick = 0.75f + 0.25f * (float) Math.sin(t * 2.2f + i * 2.1f);
+                int a = Math.round((i == 1 || i == 3 ? 0x34 : 0x1E) * flick * vis);
+                p.setShader(new LinearGradient(0, oy, 0, floorY, new int[]{(a << 24) | 0xCFE2FF, ((a / 3) << 24) | 0xCFE2FF, 0x00CFE2FF}, new float[]{0f, 0.6f, 1f}, Shader.TileMode.CLAMP));
+                p.setAlpha(255);
+                c.drawPath(ray, p);
+            }
+            p.setShader(null);
+
+            // the badge: a slow quarter-turn of perspective, a gentle bob
+            Bitmap bm = CarPick.badge(getContext(), maker);
+            float bob = 0f;                                         // the badge stays still: only the light moves
+            float bh = h * 0.36f, bw = bm == null ? w * 0.42f : Math.min(w * 0.42f, bh * bm.getWidth() / (float) bm.getHeight());
+            if (bm != null) bh = bw * bm.getHeight() / (float) bm.getWidth();
+            float by = cy + bob;
+
+            // its shadow on the floor: smaller and darker when it is lower
+            float lift = (floorY - (by + bh / 2f)) / h;
+            p.setShader(new RadialGradient(cx, floorY, Math.max(1f, bw * 0.5f), new int[]{0xD0000000, 0x00000000}, null, Shader.TileMode.CLAMP));
+            p.setAlpha(Math.round(255 * vis * Math.max(0.4f, 1f - lift * 1.5f)));
+            c.save(); c.scale(1f, 0.11f, cx, floorY + h * 0.005f); c.drawCircle(cx, floorY + h * 0.005f, bw * (0.45f + lift * 0.4f), p); c.restore();
+            p.setShader(null);
+
+            c.save();
+            badgeBox.set(cx - bw / 2f, by - bh / 2f, cx + bw / 2f, by + bh / 2f);
+            if (bm != null) {
+                c.saveLayer(badgeBox.left - 4, badgeBox.top - 4, badgeBox.right + 4, badgeBox.bottom + 4, null);
+                p.setAlpha(Math.round(255 * vis));
+                c.drawBitmap(bm, null, badgeBox, p);
+                // light catching the metal: brighter from the side the spotlight is on
+                p.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_ATOP));
+                p.setShader(new LinearGradient(badgeBox.left, badgeBox.top, badgeBox.right, badgeBox.bottom, 0x30DDEBFF, 0x00000000, Shader.TileMode.CLAMP));
+                p.setAlpha(255);
+                c.drawRect(badgeBox, p);
+                float sweep = (t - 0.35f) / 1.1f;                       // one soft light sliding across it
+                if (sweep > 0f && sweep < 1f) {
+                    float x = badgeBox.left - bw * 0.3f + bw * 1.6f * sweep;
+                    c.save();
+                    c.rotate(-22, x, by);
+                    float wide = bw * 0.2f, thin = Math.max(3f, bw * 0.04f);
+                    p.setShader(new LinearGradient(x - wide, 0, x + wide, 0, new int[]{0x00FFFFFF, 0x50FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+                    c.drawRect(x - wide, badgeBox.top - bh, x + wide, badgeBox.bottom + bh, p);
+                    p.setShader(new LinearGradient(x - thin, 0, x + thin, 0, new int[]{0x00FFFFFF, 0xAAFFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+                    c.drawRect(x - thin, badgeBox.top - bh, x + thin, badgeBox.bottom + bh, p);
+                    c.restore();
+                }
+                p.setShader(null);
+                p.setXfermode(null);
+                c.restore();
+            } else {
+                CarPick.drawBadge(c, getContext(), maker, badgeBox, vis, (t - 0.45f) / 0.9f, p);
+            }
+            c.restore();
+
+            // stars of light that flash on single points of the metal, one after another
+            float sv = vis;
+            glint(c, badgeBox.right - bw * 0.14f, badgeBox.top + bh * 0.16f, h, (t - 0.45f) / 0.55f, sv);
+            glint(c, badgeBox.left + bw * 0.18f, badgeBox.top + bh * 0.55f, h, (t - 0.95f) / 0.5f, sv);
+            glint(c, badgeBox.left + bw * 0.62f, badgeBox.bottom - bh * 0.12f, h, (t - 1.35f) / 0.5f, sv);
+
+            // dust in the light
+            if (dust == null) {
+                dust = new float[36 * 4];
+                for (int i = 0; i < 36; i++) { dust[i * 4] = rnd.nextFloat(); dust[i * 4 + 1] = rnd.nextFloat(); dust[i * 4 + 2] = rnd.nextFloat(); dust[i * 4 + 3] = rnd.nextFloat(); }
+            }
+            for (int i = 0; i < 36; i++) {
+                float dx = cx - w * 0.22f + dust[i * 4] * w * 0.44f + (float) Math.sin(t * 0.6f + i) * w * 0.01f;
+                float dy = (dust[i * 4 + 1] + t * 0.03f * (0.5f + dust[i * 4 + 2])) % 1f * floorY;
+                float a = (0.4f + 0.6f * (float) Math.sin(t * 3f + i * 1.9f)) * vis * 0.55f;
+                if (a <= 0.02f) continue;
+                p.setColor(0xFFDCE8FF);
+                p.setAlpha(Math.round(255 * a));
+                c.drawCircle(dx, dy, h * (0.0015f + 0.002f * dust[i * 4 + 3]), p);
+            }
+            p.setAlpha(255);
+        }
+
+        /** The dark room, drawn once at half size: black walls, a grainy stone floor that fades into the dark. */
+        private Bitmap makeFloor(int w, int h) {
+            Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+            Canvas c = new Canvas(b);
+            c.drawColor(0xFF000000);
+            float floorY = h * 0.70f;
+            Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
+            q.setShader(new LinearGradient(0, floorY - h * 0.08f, 0, h, new int[]{0xFF000000, 0xFF0B0E13, 0xFF050608}, new float[]{0f, 0.35f, 1f}, Shader.TileMode.CLAMP));
+            c.drawRect(0, floorY - h * 0.08f, w, h, q);
+            q.setShader(null);
+            java.util.Random g = new java.util.Random(5);
+            for (int i = 0; i < 2600; i++) {                 // grit: smaller and denser towards the back
+                float y = floorY - h * 0.04f + (float) Math.pow(g.nextFloat(), 1.6) * (h - floorY + h * 0.04f);
+                float depth = (y - floorY + h * 0.04f) / (h - floorY + h * 0.04f);
+                float x = g.nextFloat() * w;
+                float near = 1f - Math.abs(x - w / 2f) / (w * 0.55f);
+                int v = 30 + g.nextInt(70);
+                q.setColor(0xFF000000 | (v << 16) | (v << 8) | Math.min(255, v + 12));
+                q.setAlpha(Math.round(255 * Math.max(0f, near) * (0.25f + 0.75f * depth) * 0.8f));
+                c.drawCircle(x, y, 0.4f + depth * 1.2f * g.nextFloat(), q);
+            }
+            q.setShader(new RadialGradient(w / 2f, h * 0.45f, w * 0.75f, new int[]{0x00000000, 0x00000000, 0xC0000000}, new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+            q.setAlpha(255);
+            c.drawRect(0, 0, w, h, q);                       // dark corners
+            return b;
+        }
+
+        /** A star of light on one point: a bright core, long thin rays that grow and fade (k = 0..1 over its life). */
+        private void glint(Canvas c, float x, float y, float h, float k) { glint(c, x, y, h, k, 1f); }
+
+        private void glint(Canvas c, float x, float y, float h, float k, float vis) {
+            if (k <= 0f || k >= 1f || vis <= 0f) return;
+            float a = (float) Math.sin(k * Math.PI) * vis, len = h * 0.075f * a, th = Math.max(1.2f, h * 0.0028f);
+            p.setShader(new RadialGradient(x, y, Math.max(1f, h * 0.04f), new int[]{0xE6FFFFFF, 0x40DDEBFF, 0x00DDEBFF}, new float[]{0f, 0.35f, 1f}, Shader.TileMode.CLAMP));
+            p.setAlpha(Math.round(255 * a));
+            c.drawCircle(x, y, h * 0.04f, p);
+            for (int i = 0; i < 2; i++) {                    // the long cross, then a short diagonal one
+                float l = i == 0 ? len : len * 0.45f;
+                c.save();
+                c.rotate(i == 0 ? 0f : 45f, x, y);
+                p.setShader(new LinearGradient(x - l, 0, x + l, 0, new int[]{0x00FFFFFF, 0xFFFFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+                p.setAlpha(Math.round(255 * a * (i == 0 ? 1f : 0.7f)));
+                c.drawRect(x - l, y - th / 2f, x + l, y + th / 2f, p);
+                p.setShader(new LinearGradient(0, y - l, 0, y + l, new int[]{0x00FFFFFF, 0xFFFFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+                c.drawRect(x - th / 2f, y - l, x + th / 2f, y + l, p);
+                c.restore();
+            }
+            p.setShader(null);
+            p.setAlpha(255);
+        }
+
+        /** A glowing line in the given colour that shoots out to both sides, with sparkles running along it. */
+        private void lightLine(Canvas c, float w, float h, float cx, float y, float tl, int color) {
+            float grow = ease(tl / 0.7f), half = w * 0.36f * grow;
+            float pulse = 0.85f + 0.15f * (float) Math.sin(tl * 3.2f);
+            p.setShader(new LinearGradient(cx - half, 0, cx + half, 0, new int[]{CarPick.withAlpha(color, 0), CarPick.withAlpha(color, 0x99), CarPick.withAlpha(color, 0)}, null, Shader.TileMode.CLAMP));
+            p.setAlpha(Math.round(255 * pulse));
+            p.setMaskFilter(new android.graphics.BlurMaskFilter(h * 0.02f, android.graphics.BlurMaskFilter.Blur.NORMAL));
+            c.drawRect(cx - half, y - h * 0.012f, cx + half, y + h * 0.012f, p);
+            p.setMaskFilter(null);
+            int core = mix(color, 0xFFFFFFFF, 0.8f);
+            p.setShader(new LinearGradient(cx - half, 0, cx + half, 0, new int[]{CarPick.withAlpha(color, 0), color | 0xFF000000, core, color | 0xFF000000, CarPick.withAlpha(color, 0)}, null, Shader.TileMode.CLAMP));
+            p.setAlpha(255);
+            c.drawRect(cx - half, y - h * 0.0022f, cx + half, y + h * 0.0022f, p);
+            p.setShader(null);
+            if (sparks == null) {
+                sparks = new float[40 * 3];
+                for (int i = 0; i < 40; i++) { sparks[i * 3] = rnd.nextFloat(); sparks[i * 3 + 1] = rnd.nextFloat() * 2f - 1f; sparks[i * 3 + 2] = rnd.nextFloat(); }
+            }
+            int spark = mix(color, 0xFFFFFFFF, 0.35f);
+            for (int i = 0; i < 40; i++) {
+                float pos = (sparks[i * 3] + tl * (0.18f + 0.12f * sparks[i * 3 + 2])) % 1f;
+                float sx = cx + (i % 2 == 0 ? -1f : 1f) * pos * half, sy = y + sparks[i * 3 + 1] * h * 0.006f;
+                float a = (0.5f + 0.5f * (float) Math.sin(tl * 9f + i * 1.7f)) * (1f - pos) * grow;
+                if (a <= 0.02f) continue;
+                p.setColor(i % 3 == 0 ? 0xFFFFFFFF : spark);
+                p.setAlpha(Math.round(255 * a));
+                c.drawCircle(sx, sy, h * (0.0025f + 0.003f * sparks[i * 3 + 2]), p);
+            }
+            p.setAlpha(255);
+        }
+
+        private static int mix(int a, int b, float k) {
+            int r = Math.round(((a >> 16) & 255) * (1 - k) + ((b >> 16) & 255) * k);
+            int g = Math.round(((a >> 8) & 255) * (1 - k) + ((b >> 8) & 255) * k);
+            int bl = Math.round((a & 255) * (1 - k) + (b & 255) * k);
+            return 0xFF000000 | (r << 16) | (g << 8) | bl;
+        }
+
         private void channelStart(Canvas c, float w, float h, float t) {
             Gearware.background(c, w, h, p);
             Gearware.startLogo(c, channel, w, h, t, p);
-            float in = ease((t - 0.9f) / 0.6f);
-            if (in <= 0f) return;
-            p.setTypeface(Ui.D_MED);
-            p.setTextAlign(Paint.Align.CENTER);
-            p.setTextSize(h * 0.05f);
-            p.setLetterSpacing(0.04f);
-            p.setColor(0xFFFFFFFF);
-            p.setAlpha(Math.round(225 * in));
-            c.drawText("Drive safe", w / 2f, h * 0.7f, p);
-            p.setAlpha(255);
-            p.setLetterSpacing(0f);
         }
 
         private void goodbye(Canvas c, float w, float h, float t) {

@@ -126,6 +126,22 @@ final class StandBy {
         prefs.edit().putInt(pref(style, o.key), (get(style, o.key) + 1) % o.values.length).apply();
     }
 
+    static void set(int style, String key, int v) { prefs.edit().putInt(pref(style, key), v).apply(); }
+
+    /**
+     * The Screen Saver's order for swiping down (next) and up (previous): the clocks first, then the rest, and last
+     * Blank: a completely black screen with nothing on it at all (no name, no dots, no hints).
+     */
+    static final int[] ORDER = {DIGITAL, ANALOG, WORLD, SOLAR, FLOAT, BLACK, LYRICS, MUSIC, LOCK, LOCK_ART, PHOTOS, WIDGETS, BLANK};
+
+    static int orderIndex(int style) { for (int i = 0; i < ORDER.length; i++) if (ORDER[i] == style) return i; return -1; }
+
+    /** What swiping left / right changes on this face (its colour, digit brightness, lyrics script), or null. */
+    static Opt variation(int style) {
+        for (Opt o : options(style)) if ("color".equals(o.key) || "level".equals(o.key) || "script".equals(o.key)) return o;
+        return null;
+    }
+
     static float brightness(int style) { return BRIGHT_VALUES[get(style, "bright")]; }
 
     static boolean night(int style) {

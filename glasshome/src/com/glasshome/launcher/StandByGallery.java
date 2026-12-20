@@ -101,6 +101,13 @@ final class StandByGallery {
         customizeBtn = pill("Customize", false);
         customizeBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { toggleCustomize(); } });
         bottom.addView(customizeBtn);
+        TextView tips = pill("Gesture Tips", false);           // shows the swipe hints again, on the Screen Saver
+        tips.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { SaverGuide.reset(a); start(index); }
+        });
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-2, -2);
+        tl.leftMargin = Ui.dp(12);
+        bottom.addView(tips, tl);
         setDefault = pill("Set as Default", false);
         setDefault.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { StandBy.setDefault(index); refresh(); }
@@ -254,8 +261,8 @@ final class StandByGallery {
 
     /**
      * Opens StandBy full screen over everything (music, Bluetooth and Maps keep running underneath).
-     * Like the iPhone: swipe left / right between Widgets, Photos and Clock; swipe up / down to change the clock face,
-     * the widget under your finger, or the photo. Tap to leave.
+     * Swipe up for the next Screen Saver and down for the previous one (StandBy.ORDER); swipe left / right for the
+     * variations of the one on screen (its colour, digit brightness, lyrics script; on Photos the next photo). Tap to leave.
      */
     void start(int style) {
         if (full != null) stop();
@@ -278,6 +285,11 @@ final class StandByGallery {
         full.setAlpha(0f);
         root.addView(full, new FrameLayout.LayoutParams(-1, -1));
         full.animate().alpha(1f).setDuration(300).start();
+        // what the swipes do: a finger with arrows plays over the Screen Saver itself, twice, then fades
+        if (style != StandBy.BLANK && SaverGuide.wanted(a)) {
+            exit.setVisibility(View.GONE);                 // the hints sit where this line would be
+            SaverGuide.show(full, style);
+        }
 
         WindowManager.LayoutParams lp = a.getWindow().getAttributes();
         savedBrightness = lp.screenBrightness;
@@ -324,8 +336,11 @@ final class StandByGallery {
                         if (!cv.tap(e.getX(), e.getY())) stop();     // music buttons work; anywhere else leaves
                         return true;
                     }
-                    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > w * 0.12f) page(dx < 0 ? 1 : -1, w);
-                    else if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > h * 0.12f) flip(dy < 0 ? 1 : -1, x0 < w / 2f ? 0 : 1, h);
+                    // top to bottom: the next Screen Saver (Widgets too), bottom to top: the previous; left / right: a variation
+                    // the main direction has to clearly win (1.4x), so a slanted swipe can't do the wrong one
+                    float ax = Math.abs(dx), ay = Math.abs(dy);
+                    if (ax > ay * 1.4f && ax > w * 0.12f) vary(dx < 0 ? 1 : -1, w);
+                    else if (ay > ax * 1.4f && ay > h * 0.12f) change(dy > 0 ? 1 : -1, h);
                     else cv.animate().translationX(0).translationY(0).setDuration(180).start();
                     return true;
                 }
@@ -333,46 +348,86 @@ final class StandByGallery {
             return false;
         }
 
-        /** Widgets <-> Photos <-> Clock. */
-        private void page(final int dir, final float w) {
-            int pg = cv.style == StandBy.WIDGETS ? 0 : cv.style == StandBy.PHOTOS ? 1 : 2;
-            final int np = pg + dir;
-            if (np < 0 || np > 2) { cv.animate().translationX(0).setDuration(180).start(); return; }
-            cv.animate().translationX(-dir * w).alpha(0f).setDuration(160).withEndAction(new Runnable() {
+        /** Down: the next Screen Saver in StandBy.ORDER, up: the previous; it slides the way the finger went. */
+        private void change(final int dir, final float h) {
+            final int f = dir;                                 // +1: the finger went down
+            SaverGuide.learned(a, true);
+            int at = StandBy.orderIndex(cv.style);
+            final int n = StandBy.ORDER.length;
+            final int ni = at < 0 ? 0 : ((at + dir) % n + n) % n;
+            cv.animate().translationY(f * h * 0.5f).alpha(0f).setDuration(170).withEndAction(new Runnable() {
                 @Override public void run() {
-                    int s = np == 0 ? StandBy.WIDGETS : np == 1 ? StandBy.PHOTOS : StandBy.lastClock();
+                    int s = StandBy.ORDER[ni];
                     cv.setStyle(s);
+                    if (StandBy.isClock(s)) StandBy.setLastClock(s);
                     applyBrightness(s);
-                    cv.setTranslationX(dir * w * 0.5f);
-                    cv.animate().translationX(0).alpha(1f).setDuration(240).setInterpolator(new DecelerateInterpolator()).start();
+                    if (s != StandBy.BLANK) cv.showDots(1, ni, n);   // Blank stays fully black: nothing drawn on it
+                    cv.setTranslationY(-f * h * 0.3f);
+                    cv.animate().translationY(0).alpha(1f).setDuration(280).setInterpolator(new DecelerateInterpolator()).start();
+                    if (s != StandBy.BLANK) name(StandBy.NAMES[s]);
+                    else if (nameTag != null) { nameTag.animate().cancel(); nameTag.setAlpha(0f); }
                 }
             }).start();
         }
 
-        /** Up / down: next clock face, the widget under the finger, or the next photo. */
-        private void flip(final int dir, final int side, final float h) {
+        /** Left / right: the next variation of this face (Photos: the next photo). A face without any just nudges back. */
+        private void vary(final int dir, final float w) {
             if (cv.style == StandBy.PHOTOS) {
-                cv.animate().translationY(0).setDuration(180).start();
-                StandBy.nextPhoto(cv, dir, cv.getWidth(), cv.getHeight());
+                SaverGuide.learned(a, false);
+                cv.animate().translationX(-dir * w * 0.4f).alpha(0f).setDuration(160).withEndAction(new Runnable() {
+                    @Override public void run() {
+                        StandBy.nextPhoto(cv, dir, cv.getWidth(), cv.getHeight());
+                        cv.setTranslationX(dir * w * 0.25f);
+                        cv.animate().translationX(0).alpha(1f).setDuration(260).setInterpolator(new DecelerateInterpolator()).start();
+                    }
+                }).start();
                 return;
             }
-            if (cv.style == StandBy.WIDGETS) {                 // all four widgets are already on screen
-                cv.animate().translationY(0).setDuration(200).start();
+            final StandBy.Opt o = StandBy.variation(cv.style);
+            if (o == null) {                                   // nothing to vary: a small elastic nudge says so
+                cv.animate().translationX(-dir * w * 0.03f).setDuration(110).withEndAction(new Runnable() {
+                    @Override public void run() { cv.animate().translationX(0).setDuration(220).setInterpolator(new DecelerateInterpolator()).start(); }
+                }).start();
                 return;
             }
-            cv.animate().translationY(-dir * h * 0.5f).alpha(0f).setDuration(160).withEndAction(new Runnable() {
+            SaverGuide.learned(a, false);
+            final int n = o.values.length, v = ((StandBy.get(cv.style, o.key) + dir) % n + n) % n;
+            cv.animate().translationX(-dir * w * 0.4f).alpha(0f).setDuration(160).withEndAction(new Runnable() {
                 @Override public void run() {
-                    int i = cv.style - StandBy.DIGITAL;
-                    int s = StandBy.DIGITAL + ((i + dir) % StandBy.CLOCKS + StandBy.CLOCKS) % StandBy.CLOCKS;
-                    cv.setStyle(s);
-                    StandBy.setLastClock(s);
-                    applyBrightness(s);
-                    cv.showDots(1, s - StandBy.DIGITAL, StandBy.CLOCKS);
-                    cv.setTranslationY(dir * h * 0.3f);
-                    cv.animate().translationY(0).alpha(1f).setDuration(260).setInterpolator(new DecelerateInterpolator()).start();
+                    StandBy.set(cv.style, o.key, v);
+                    cv.setStyle(cv.style);
+                    cv.showDots(0, v, n);
+                    cv.setTranslationX(dir * w * 0.25f);
+                    cv.animate().translationX(0).alpha(1f).setDuration(260).setInterpolator(new DecelerateInterpolator()).start();
+                    name(o.label + "  \u00b7  " + o.values[v]);
                 }
             }).start();
         }
+    }
+
+    private TextView nameTag;
+
+    /** The new face's (or variation's) name, for a moment, at the top. */
+    private void name(String s) {
+        if (full == null) return;
+        if (nameTag == null || nameTag.getParent() != full) {
+            nameTag = Ui.text(a, 17, 0xE6FFFFFF, Ui.MED);
+            nameTag.setPadding(Ui.dp(18), Ui.dp(7), Ui.dp(18), Ui.dp(7));
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setColor(0x66000000);
+            bg.setStroke(Math.max(1, Ui.dp(1)), 0x26FFFFFF);
+            bg.setCornerRadius(Ui.dp(20));
+            nameTag.setBackground(bg);
+            FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            l.topMargin = Ui.dp(18);
+            full.addView(nameTag, l);
+        }
+        nameTag.setText(s);
+        nameTag.animate().cancel();
+        nameTag.setAlpha(0f);
+        nameTag.animate().alpha(1f).setDuration(180).withEndAction(new Runnable() {
+            @Override public void run() { nameTag.animate().alpha(0f).setStartDelay(1300).setDuration(400).start(); }
+        }).start();
     }
 
     void stop() {

@@ -83,7 +83,11 @@ final class Tw {
                         @Override public void run() { listener.onReverse(r != 0); }
                     });
                 } else if (code == 5) {                // onBtConnectedStatus(int)
-                    Log.i(TAG, "tw bt connected " + data.readInt());
+                    final int on = data.readInt();
+                    Log.i(TAG, "tw bt connected " + on);
+                    if (on == 0) new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+                        @Override public void run() { listener.onPhoneConnected(false); }
+                    });
                 }
                 if (reply != null) reply.writeNoException();
             } catch (Exception e) {
@@ -219,7 +223,12 @@ final class Tw {
     private Parcelable lastCall;
     private int lastCallState = -1;
 
+    private long hfpAskedAt = -60_000;
+
     private void openHfp() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - hfpAskedAt < 30_000) return;                // one request at a time: each one would add a listener
+        hfpAskedAt = now;
         try {
             BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
             if (a == null) return;
@@ -228,6 +237,30 @@ final class Tw {
                 @Override public void onServiceDisconnected(int p) { hfpProxy = null; }
             }, 16);                                               // BluetoothProfile.HEADSET_CLIENT
         } catch (Throwable t) { Log.w(TAG, "hfp proxy", t); }
+    }
+
+    /**
+     * Is there still a call on the phone? Asked of Android's hands-free profile: TRUE / FALSE, or null when it can't
+     * tell (profile not ready). Used to take the call banner away when "call ended" never came.
+     */
+    Boolean callStillThere() {
+        android.bluetooth.BluetoothProfile p = hfpProxy;
+        if (p == null) { openHfp(); return null; }
+        try {
+            java.util.List<android.bluetooth.BluetoothDevice> devs = p.getConnectedDevices();
+            // no hands-free phone here: some units run calls through their own Bluetooth module, so this proves nothing
+            if (devs == null || devs.isEmpty()) return null;
+            java.lang.reflect.Method m = p.getClass().getMethod("getCurrentCalls", android.bluetooth.BluetoothDevice.class);
+            for (android.bluetooth.BluetoothDevice d : devs) {
+                Object calls = m.invoke(p, d);
+                if (calls instanceof java.util.Collection) {
+                    for (Object call : (java.util.Collection<?>) calls) if (intOf(call, "getState", TERMINATED) != TERMINATED) return true;
+                } else if (calls == null) return null;
+            }
+            return false;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private boolean hfp(String what, boolean accept) {

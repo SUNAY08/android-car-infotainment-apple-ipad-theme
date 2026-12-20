@@ -548,6 +548,49 @@ public class MainActivity extends Activity {
     private boolean reverseOn;
     private long callChangedAt;
 
+    /**
+     * The call can't be going on any more (Bluetooth turned off, the phone went away): the unit may never send
+     * "call ended" then, so end the banner ourselves instead of leaving it over the screen.
+     */
+    void callGone(String why) {
+        if (lastCallState < 0 && (banner == null || !banner.callShowing())) return;
+        android.util.Log.i("GlassHome", "call banner closed: " + why);
+        callEvent(Tw.TERMINATED, null);
+        if (phone != null) phone.showRecents();
+    }
+
+    /** Bluetooth off, or the phone's link dropped, while a call is up. */
+    private final BroadcastReceiver btCallRx = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            String act = i.getAction();
+            if (android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED.equals(act)) {
+                int st = i.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, -1);
+                if (st == android.bluetooth.BluetoothAdapter.STATE_OFF || st == android.bluetooth.BluetoothAdapter.STATE_TURNING_OFF) callGone("bluetooth off");
+            } else if ("android.bluetooth.headsetclient.profile.action.CONNECTION_STATE_CHANGED".equals(act)) {
+                if (i.getIntExtra("android.bluetooth.profile.extra.STATE", -1) == 0) callGone("hands-free disconnected");
+            }
+        }
+    };
+
+    /**
+     * While a call banner is up, every 2 seconds: is Bluetooth still on, and does the phone still have a call?
+     * Some units send no "call ended" (hung up on the phone, Bluetooth off): two "no call" answers in a row end it.
+     */
+    private int noCallSeen;
+    private final Runnable callWatch = new Runnable() {
+        @Override public void run() {
+            if (lastCallState < 0 && (banner == null || !banner.callShowing())) { noCallSeen = 0; return; }
+            try {
+                android.bluetooth.BluetoothAdapter ba = android.bluetooth.BluetoothAdapter.getDefaultAdapter();
+                if (ba != null && !ba.isEnabled()) { callGone("bluetooth off (check)"); return; }
+            } catch (Throwable ignored) {}
+            Boolean still = tw == null ? null : tw.callStillThere();
+            noCallSeen = Boolean.FALSE.equals(still) ? noCallSeen + 1 : 0;
+            if (noCallSeen >= 2) { noCallSeen = 0; callGone("no call on the phone any more"); return; }
+            ui.postDelayed(this, 2000);
+        }
+    };
+
     private void callEvent(int state, String number) {
         if (number != null && !number.isEmpty() && !number.equals(callNumber)) { callNumber = number; callName = null; }
         if (callName == null && callNumber != null) callName = contactName(callNumber);
@@ -555,6 +598,9 @@ public class MainActivity extends Activity {
         lastCallState = state == Tw.TERMINATED ? -1 : state;
         android.util.Log.i("GlassHome", "call state " + state + " " + callNumber + " " + callName);
         if (banner != null) banner.call(state, callName, callNumber);
+        ui.removeCallbacks(callWatch);
+        noCallSeen = 0;
+        if (state != Tw.TERMINATED && state >= 0) ui.postDelayed(callWatch, 2500);
         if (updates != null) updates.visibility();
         if (state == Tw.TERMINATED) { callName = null; callNumber = null; return; }
         if (changed && (state == Tw.INCOMING || state == Tw.WAITING || state == Tw.DIALING || state == Tw.ALERTING || state == Tw.ACTIVE))
@@ -791,7 +837,11 @@ public class MainActivity extends Activity {
                 if (banner != null && banner.callShowing() && lastCallState >= 0) banner.call(lastCallState, callName, callNumber);
             }
             @Override public void onReverse(boolean on) { reverseOn = on; }
-            @Override public void onPhoneConnected(boolean connected) { phone.refresh(); updateRadios(); }
+            @Override public void onPhoneConnected(boolean connected) {
+                phone.refresh();
+                updateRadios();
+                if (!connected) callGone("phone disconnected");     // no phone, no call: the banner must not stay
+            }
             @Override public void onVolume(int value) {
                 twVolume = true;
                 // a real change (not just our own "what is it?" question): the iPhone-style volume banner
@@ -926,6 +976,9 @@ public class MainActivity extends Activity {
         IntentFilter acc = new IntentFilter();
         for (String x : BootReceiver.ACC_ON) acc.addAction(x);
         registerReceiver(accRx, acc);
+        IntentFilter btf = new IntentFilter(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED);
+        btf.addAction("android.bluetooth.headsetclient.profile.action.CONNECTION_STATE_CHANGED");
+        registerReceiver(btCallRx, btf);
         IntentFilter off = new IntentFilter();
         off.addAction("com.unisound.intent.action.ACC_OFF");
         off.addAction("com.android.action_acc_off");
@@ -1032,6 +1085,8 @@ public class MainActivity extends Activity {
         super.onDestroy();
         if (updates != null) updates.destroy();
         Gearware.hideFrom(this);
+        CarPick.hideFrom(this);
+        ui.removeCallbacks(callWatch);
         if (banner != null) banner.destroy();
         wallWorker.shutdownNow();                       // no thread left behind if the launcher is restarted
         try { unregisterReceiver(pkgReceiver); } catch (Exception ignored) {}
@@ -1041,6 +1096,8 @@ public class MainActivity extends Activity {
         if (NavHub.listener == navListener) NavHub.listener = null;       // not the one of a newer launcher
         if (floatPanel != null) floatPanel.hide();
         try { unregisterReceiver(accRx); } catch (Exception ignored) {}
+        try { unregisterReceiver(btCallRx); } catch (Exception ignored) {}
+        ui.removeCallbacks(callWatch);
         try { unregisterReceiver(accOffRx); } catch (Exception ignored) {}
         if (Theme.listener == themeListener) Theme.listener = null;
         try { unregisterReceiver(btMusic); } catch (Exception ignored) {}
@@ -1177,12 +1234,15 @@ public class MainActivity extends Activity {
             if (!Welcome.showing() && SystemClock.elapsedRealtime() - lastWelcome > 15_000L) { lastWelcome = 0; Welcome.force = true; showWelcome(true, 7000); }
         }
         else if ("goodbye".equals(sc)) showWelcome(false, 6000);
+        else if ("car".equals(sc)) CarPick.show(this, null);                // the "Which car do you drive?" page
+        else if ("start-screen".equals(sc)) showStartScreen();
     }
 
     @Override public void onBackPressed() {
         if (updates != null && updates.prompting()) { updates.postpone(); return; }
         if (updates != null && updates.showing()) { updates.close(); return; }
         if (Gearware.showing()) { Gearware.back(this); return; }
+        if (CarPick.showing()) { CarPick.back(); return; }
         if (setup != null && setup.showing()) { setup.hide(); return; }
         if (cc != null && cc.showing()) { cc.hide(); return; }
         if (homeBack()) return;
@@ -1205,7 +1265,7 @@ public class MainActivity extends Activity {
     @Override public boolean onKeyDown(int code, KeyEvent e) {
         if (code == KeyEvent.KEYCODE_BACK && updates != null && (updates.prompting() || updates.showing())) return super.onKeyDown(code, e);
         // a page on top of everything gets Back first (onBackPressed), not the screen under it
-        if (code == KeyEvent.KEYCODE_BACK && (Gearware.showing() || (setup != null && setup.showing()))) return super.onKeyDown(code, e);
+        if (code == KeyEvent.KEYCODE_BACK && (Gearware.showing() || CarPick.showing() || (setup != null && setup.showing()))) return super.onKeyDown(code, e);
         if (code == KeyEvent.KEYCODE_BACK && homeBack()) return true;
         if (code == KeyEvent.KEYCODE_BACK && gallery.showing()) { gallery.stop(); return true; }
         if (code == KeyEvent.KEYCODE_BACK && appsBack()) return true;
@@ -1280,10 +1340,16 @@ public class MainActivity extends Activity {
     /** Use the same GPS threshold and eight-second expiry as the speed widget. */
     boolean updateSafe() {
         if (!resumed || !hasWindowFocus() || isFinishing() || isDestroyed() || !ThemeMode.isActive(this)
-                || Gearware.showing() || Welcome.showing() || setup.showing() || editingHome()
+                || Gearware.showing() || CarPick.showing() || Welcome.showing() || setup.showing() || editingHome()
                 || lastCallState >= 0 || (banner != null && banner.callShowing())) return false;
-        if (lastLoc != null && SystemClock.elapsedRealtime() - lastFixAt <= 8000
-                && lastLoc.hasSpeed() && lastLoc.getSpeed() * 3.6f >= 3f) return false;
+        long now = SystemClock.elapsedRealtime();
+        if (lastLoc != null && now - lastFixAt <= 8000 && lastLoc.hasSpeed()) {
+            // parked GPS wobbles by a few km/h: while the reminder is up only real driving counts, and once moving
+            // it stays "moving" for a few seconds, so the reminder can't blink on and off with every fix
+            float kmh = lastLoc.getSpeed() * 3.6f;
+            if (kmh >= (updatePrompt() ? 6f : 3f)) movingUntil = now + 6000;
+        }
+        if (now < movingUntil) return false;
         try {
             int mode = audio.getMode();
             if (mode == android.media.AudioManager.MODE_IN_CALL || mode == android.media.AudioManager.MODE_IN_COMMUNICATION
@@ -1378,10 +1444,13 @@ public class MainActivity extends Activity {
 
     private boolean updatePrompt() { return updates != null && updates.prompting(); }
 
+    /** updateSafe(): still counted as driving until then (elapsedRealtime). */
+    private long movingUntil;
+
     /** A sheet, the keyboard or the hello is on top: its sliders and keys get every drag, the page never swipes. */
     private boolean overlayOpen() {
         return (updates != null && updates.showing()) || (cc != null && cc.showing()) || (connect != null && connect.showing()) || (eq != null && eq.showing())
-                || (keys != null && keys.isUp()) || Welcome.showing() || Gearware.showing()
+                || (keys != null && keys.isUp()) || Welcome.showing() || Gearware.showing() || CarPick.showing()
                 || (setup != null && setup.showing())
                 || editingHome() || (homeAdd != null && homeAdd.showing())
                 || (navScreen != null && navScreen.where().showing());
@@ -1521,6 +1590,7 @@ public class MainActivity extends Activity {
             case Dock.AA: Projection.open(this, true); break;
             case Dock.CARPLAY: Projection.open(this, false); break;
             case Dock.UPDATES: showUpdates(); break;
+            case Dock.STARTUP: showStartScreen(); break;
             default:
                 if (k.startsWith(Dock.APP)) {
                     ComponentName cn = ComponentName.unflattenFromString(k.substring(Dock.APP.length()));
@@ -2586,6 +2656,21 @@ public class MainActivity extends Activity {
         head.addView(left, sized(250, 54));
         head.addView(srcRow, lp(0, -2, 1));
         head.addView(viewSwitch(), sized(150, 54));             // two big targets, easy to hit while driving
+        // refresh: if the cover, lyrics or name don't match the song playing, fetch it all again
+        final MusicUi.RefreshIcon refreshIcon = new MusicUi.RefreshIcon(this);
+        FrameLayout refreshBtn = new FrameLayout(this);
+        refreshBtn.setBackground(new Ui.Glass(Ui.dp(27), 0x26FFFFFF));
+        Ui.lift(refreshBtn, Ui.dp(27), 8);
+        refreshBtn.setClickable(true);
+        refreshBtn.setContentDescription("Refresh song info");
+        Ui.pressable(refreshBtn);
+        refreshBtn.addView(refreshIcon, new FrameLayout.LayoutParams(-1, -1));
+        refreshBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View x) { refreshIcon.spin(); refreshNowPlaying(); }
+        });
+        LinearLayout.LayoutParams rbl = sized(54, 54);
+        rbl.leftMargin = Ui.dp(10);
+        head.addView(refreshBtn, rbl);
         col.addView(head, new LinearLayout.LayoutParams(-1, -2));
 
         FrameLayout stage = new FrameLayout(this);
@@ -2910,6 +2995,30 @@ public class MainActivity extends Activity {
 
     /** The playing song's lyrics if they have times, else null. */
     List<Lyrics.Line> sungLines;
+
+    /**
+     * The refresh button on the music page: when the cover, the lyrics or the name don't match the song that is
+     * playing. Forgets what was saved for this song (cover, lyrics, the names kept on screen), asks Android again
+     * which player is playing and what, and fetches the cover and lyrics afresh.
+     */
+    void refreshNowPlaying() {
+        String shownTitle = titleTv == null ? null : titleTv.getText().toString(), shownSub = artistTv == null ? null : artistTv.getText().toString();
+        if (shownTitle != null) ArtCache.forget(this, ArtCache.key(shownTitle, shownSub));
+        if (lyTitle != null) {
+            ArtCache.forget(this, ArtCache.key(lyTitle, lyArtist));
+            Lyrics.forget(this, Lyrics.keyFor(this, ArtCache.key(lyTitle, lyArtist)));
+        }
+        boolean bt = btTitle != null;
+        if (bt) { ArtCache.forget(this, btArtKey()); btArt = null; }
+        stickSong = null; stickSub = null; stickArt = null; stickUri = null; shownStamp = null;
+        lyricsKey = null; lyricsFoundFor = null; lyricsScriptKey = null; sungLines = null;
+        lastSessionTitle = "";
+        queueForce = true;
+        Toast.makeText(this, "Refreshing song info\u2026", Toast.LENGTH_SHORT).show();
+        startMedia();                                    // a fresh look at the players: picks the one really playing
+        refreshMusic();
+        if (bt) btArtLookup();                           // Bluetooth sends no picture: look the cover up again
+    }
 
     /** Asks for the playing song's lyrics (once per song; cached on the unit). */
     private void loadLyrics(String title, String artist) {
@@ -3748,7 +3857,7 @@ public class MainActivity extends Activity {
     SetupScreen setup;
     private final Runnable setupCheck = new Runnable() {
         @Override public void run() {
-            if (resumed && setup != null && !Welcome.showing() && !Gearware.showing()
+            if (resumed && setup != null && !Welcome.showing() && !Gearware.showing() && !CarPick.showing()
                     && (updates == null || !updates.showing())) setup.maybeShow();
         }
     };
@@ -3756,6 +3865,17 @@ public class MainActivity extends Activity {
     private static final int PICK_VIDEO = 4711;
 
     /** Pick a video from anywhere (pen drive, phone, Downloads): it is copied into the Startup Video folder. */
+    /** The Start Screen page: your car (badge or video) or a video of your own, and a preview. */
+    void showStartScreen() { CarPick.showSettings(this); }
+
+    /** Plays the car-start screen now, as when the car starts. */
+    void previewStart() {
+        if (Welcome.showing()) return;
+        lastWelcome = 0;
+        Welcome.force = true;
+        showWelcome(true, 7000);
+    }
+
     void chooseStartVideo() {
         Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE);
         try { startActivityForResult(Intent.createChooser(i, "Start video"), PICK_VIDEO); }
@@ -3773,6 +3893,7 @@ public class MainActivity extends Activity {
         if (Welcome.videoFile().exists()) Welcome.videoFile().renameTo(new File(old, "startup.mp4"));
         Toast.makeText(this, "Built-in start screen", Toast.LENGTH_SHORT).show();
         if (appearance != null) appearance.refresh();
+        CarPick.refresh();
     }
 
     @Override protected void onActivityResult(int req, int res, final Intent data) {
@@ -3809,6 +3930,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(MainActivity.this, done ? "Start video set - it plays when the car starts" : "Couldn't copy that video", Toast.LENGTH_LONG).show();
                 if (done) { Welcome.force = true; showWelcome(true, 7000); }
                 if (appearance != null) appearance.refresh();
+                CarPick.refresh();
             } });
         } }).start();
     }

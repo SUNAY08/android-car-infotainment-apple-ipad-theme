@@ -8,6 +8,14 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## 1.8
+
+- Pick your car once: its brand's badge shines on the start screen. Honda City plays its own start video.
+- New Start Screen app: change your car, use your own start video, or preview it.
+- Screen Saver: swipe down for the next one, left or right for colours. Hints show once a day.
+- Music page: a refresh button fetches the right cover, lyrics and song name again.
+- Fixes: the call banner always closes, smaller call and volume banners, a steady Updates icon.
+
 ## 1.7.1
 
 - The Updates app now takes the Settings icon's place, so the home screen keeps its eight icons on one page.

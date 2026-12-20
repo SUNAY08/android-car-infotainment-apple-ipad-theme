@@ -167,8 +167,10 @@ final class HomeGrid extends ViewGroup {
         for (Cell c : cells.values()) {
             float off = c == held ? 0 : c.item.page - scroll;
             c.setVisibility(Math.abs(off) < 0.999f ? VISIBLE : INVISIBLE);
-            c.setTranslationX(c.x + off * stride);
-            c.setTranslationY(c.y);
+            // whole pixels: at a fractional place the icon's thin white lines (the Updates arrow most of all) land
+            // between pixels and shift by one when the page switches between its GPU layer and normal drawing
+            c.setTranslationX(Math.round(c.x + off * stride));
+            c.setTranslationY(Math.round(c.y));
         }
     }
 
