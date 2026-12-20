@@ -143,6 +143,8 @@ final class Welcome {
         File intro = null;
         if (hello) {
             intro = userVideo();
+            // Honda City: the City start video (assets/brands/honda-city.mp4 in the shared build, welcome-intro.mp4 in your own)
+            if (intro == null && CarPick.isHondaCity(c)) intro = assetVideo(c, "brands/honda-city.mp4", "brand-honda-city.mp4");
             if (intro == null && (CarPick.isHondaCity(c) || (maker == null && !isRelease(c)))) intro = builtInVideo(c);
             // a maker's own start video, if the app has one (assets/brands/<id>.mp4, e.g. Suzuki)
             if (intro == null && maker != null) intro = assetVideo(c, "brands/" + maker.id + ".mp4", "brand-" + maker.id + ".mp4");
