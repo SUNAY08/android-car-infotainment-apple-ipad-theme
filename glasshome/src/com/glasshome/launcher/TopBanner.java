@@ -27,9 +27,10 @@ import android.widget.TextView;
  * The iPhone-style banner at the top of the screen, for calls and for the volume.
  *
  * The unit's own Bluetooth app shows its volume box and its call bar in the same place (800 x 90 at the top
- * middle). This banner matches that size and sits above it, so the unit's box is never seen and no extra
- * screen is taken. It drops in from the top like the Dynamic Island growing: black, flat against the top
- * edge, round at the bottom. A call stays a banner, also over the reverse camera.
+ * middle; volume 721 x 158). This banner matches that footprint and sits above it, so the unit's box is never
+ * seen. Calls drop in like the Dynamic Island: black, flat against the top edge, round at the bottom. Volume
+ * uses a Tahoe glass card a little lower inside a square cover plate so the TW panel cannot leak through the
+ * rounded corners.
  */
 final class TopBanner {
     interface Actions { void answer(); void hangUp(); void openPhone(); void volume(float f); void volumeDone(); }
@@ -41,10 +42,11 @@ final class TopBanner {
      */
     static final int W = 808, H_CALL = 100;
     /**
-     * Volume: a macOS Tahoe glass card the same size as the unit's box (721 x 158 on screen). A few pixels sit
-     * above the top edge so the rounded corners tuck away; nothing hangs wider or lower than the Android box.
+     * Volume: macOS Tahoe glass over the unit's box (721 x 158 on screen). The window stays pinned to y = 0 and
+     * a little taller than that box so the TW panel never peeks out; the glass card itself sits {@link #VOL_DROP}
+     * down inside it (rounded corners no longer cut holes over the unit's square top edge).
      */
-    static final int W_VOL = 721, H_VOL = 166, VOL_LIFT = 8;
+    static final int W_VOL = 721, H_NATIVE = 158, VOL_DROP = 10, H_VOL = H_NATIVE + VOL_DROP + 4;
     private static final int R = 20;
     private int sheetH = H_CALL - 6;
 
@@ -135,7 +137,8 @@ final class TopBanner {
         volRow = new LinearLayout(c);
         volRow.setOrientation(LinearLayout.HORIZONTAL);
         volRow.setGravity(Gravity.CENTER_VERTICAL);
-        volRow.setPadding(36, VOL_LIFT, 40, 4);
+        // Same drop as the glass face so the icon and slider stay centred in the visible card.
+        volRow.setPadding(36, VOL_DROP, 40, 8);
         volIcon = new Speaker(c);
         volRow.addView(volIcon, new LinearLayout.LayoutParams(56, 56));
         volBar = new VolBar(c);
@@ -161,7 +164,7 @@ final class TopBanner {
         LinearLayout.LayoutParams vb = new LinearLayout.LayoutParams(0, 48, 1f);
         vb.leftMargin = 18;
         volRow.addView(volBar, vb);
-        body.addView(volRow, new FrameLayout.LayoutParams(W_VOL, H_VOL - 6));
+        body.addView(volRow, new FrameLayout.LayoutParams(W_VOL, H_VOL));
     }
 
     // ---------------------------------------------------------------- call
@@ -240,7 +243,7 @@ final class TopBanner {
         volRow.setVisibility(vol ? View.VISIBLE : View.GONE);
         glass.setVisibility(vol ? View.VISIBLE : View.GONE);
         if (want) {
-            int h = px(callUp ? H_CALL : H_VOL), w = px(callUp ? W : W_VOL), y = callUp ? 0 : -px(VOL_LIFT);
+            int h = px(callUp ? H_CALL : H_VOL), w = px(callUp ? W : W_VOL), y = 0;
             if (vol) glass.backdrop(wall, (ctx.getResources().getDisplayMetrics().widthPixels - w) / 2, y);
             if (added && lp != null && (lp.height != h || lp.width != w || lp.y != y)) {
                 lp.height = h;
@@ -264,7 +267,7 @@ final class TopBanner {
         lp.gravity = Gravity.TOP | Gravity.LEFT;
         int sw = ctx.getResources().getDisplayMetrics().widthPixels;
         lp.x = (sw - lp.width) / 2;                            // centred over the unit's box
-        lp.y = callUp ? 0 : -px(VOL_LIFT);
+        lp.y = 0;                                              // flush with the top: covers the TW box from y = 0
         lp.windowAnimations = 0;
         try {
             wm.addView(root, lp);
@@ -436,7 +439,8 @@ final class TopBanner {
     private static final class Glass extends View {
         private static final float GR = 28;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG),
-                rim = new Paint(Paint.ANTI_ALIAS_FLAG), shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+                rim = new Paint(Paint.ANTI_ALIAS_FLAG), shadow = new Paint(Paint.ANTI_ALIAS_FLAG),
+                plate = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF card = new RectF();
         private final Path clip = new Path();
         private android.graphics.Bitmap blurred, from;
@@ -462,11 +466,12 @@ final class TopBanner {
                 float sw = dm.widthPixels, sh = dm.heightPixels;
                 float k = Math.max(sw / w.getWidth(), sh / w.getHeight());          // the wallpaper fills the screen
                 float ox = (w.getWidth() * k - sw) / 2f, oy = (w.getHeight() * k - sh) / 2f;
-                int bw = W_VOL / 10, bh = H_VOL / 10;
+                int bw = W_VOL / 10, bh = Math.max(1, (H_VOL - VOL_DROP) / 10);
                 android.graphics.Bitmap small = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888);
                 Canvas c = new Canvas(small);
-                c.scale(bw / (W_VOL * Fit.scale), bh / (H_VOL * Fit.scale));      // the card is W_VOL x H_VOL scaled to the screen
-                c.translate(-x - ox, -Math.max(0, y) - oy);
+                float cardH = (H_VOL - VOL_DROP) * Fit.scale;
+                c.scale(bw / (W_VOL * Fit.scale), bh / Math.max(1f, cardH));
+                c.translate(-x - ox, -(y + VOL_DROP * Fit.scale) - oy);
                 c.scale(k, k);
                 Paint fp = new Paint(Paint.FILTER_BITMAP_FLAG);
                 if (android.os.Build.VERSION.SDK_INT >= 26 && w.getConfig() == android.graphics.Bitmap.Config.HARDWARE)
@@ -484,8 +489,15 @@ final class TopBanner {
         }
 
         @Override protected void onDraw(Canvas c) {
-            float w = getWidth(), h = getHeight() - 6;
-            card.set(0, 0, w, h);
+            float w = getWidth(), h = getHeight();
+            boolean dark = Theme.dark;
+            // Square plate over the TW volume box (y = 0 .. H_NATIVE). Rounded glass alone left its corner
+            // cut-outs and a short bottom edge open, so the unit's icons/border showed through.
+            plate.setColor(dark ? 0xFF2A2A30 : 0xFFC9CCD3);
+            c.drawRect(0, 0, w, Math.min(h, H_NATIVE), plate);
+
+            float top = Math.min(h, VOL_DROP);
+            card.set(0, top, w, h);
             c.save();
             c.translate(0, 4);
             c.drawRoundRect(card, GR, GR, shadow);
@@ -494,7 +506,6 @@ final class TopBanner {
             clip.addRoundRect(card, GR, GR, Path.Direction.CW);
             c.save();
             c.clipPath(clip);
-            boolean dark = Theme.dark;
             p.setColor(dark ? 0xFF2A2A30 : 0xFFC9CCD3);                  // solid base: nothing ever shows through
             c.drawRect(card, p);
             if (blurred != null) {
@@ -509,12 +520,13 @@ final class TopBanner {
             p.setShader(null);
             p.setColor(dark ? 0x8C16161A : 0x99F4F5F8);                  // the frosted tint
             c.drawRect(card, p);
-            p.setShader(new LinearGradient(0, 0, 0, h * 0.55f, dark ? 0x33FFFFFF : 0x66FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+            float cardH = h - top;
+            p.setShader(new LinearGradient(0, top, 0, top + cardH * 0.55f, dark ? 0x33FFFFFF : 0x66FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
             c.drawRect(card, p);                                            // light from above
             p.setShader(null);
             c.restore();
             card.inset(0.8f, 0.8f);
-            rim.setShader(new LinearGradient(0, 0, 0, h, dark ? 0x80FFFFFF : 0xE6FFFFFF, dark ? 0x14FFFFFF : 0x40FFFFFF, Shader.TileMode.CLAMP));
+            rim.setShader(new LinearGradient(0, top, 0, h, dark ? 0x80FFFFFF : 0xE6FFFFFF, dark ? 0x14FFFFFF : 0x40FFFFFF, Shader.TileMode.CLAMP));
             c.drawRoundRect(card, GR - 1, GR - 1, rim);
         }
     }

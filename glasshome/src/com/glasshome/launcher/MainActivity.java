@@ -1119,9 +1119,13 @@ public class MainActivity extends Activity {
         setIntent(i);
         if (updates != null && updates.showing()) updates.close();
         if (!isPanel()) ThemeMode.onOpened(this, i);
-        // Home button / ignition / any "open Glass Home": the screensaver steps aside (unless a screensaver was asked for)
         String sc = i == null ? null : i.getStringExtra("screen");
-        if (gallery != null && gallery.showing() && (sc == null || !sc.startsWith("screensaver"))) gallery.stop();
+        // Screensaver swipe (up/down) is often also seen as Home on these units. Stay on the Screen Saver until
+        // the user taps to leave or an explicit screen=welcome / screen=screensaver… is asked for.
+        if (gallery != null && gallery.showing()) {
+            if (sc != null && sc.startsWith("welcome")) gallery.stop();
+            else if (sc == null || !sc.startsWith("screensaver")) return;
+        }
         if (sc == null || !sc.startsWith("welcome")) Welcome.dismiss();          // Home always gets you out of the hello screen
         if (asksForScreen(i)) Gearware.hide();
         stopEditing();
@@ -1309,6 +1313,9 @@ public class MainActivity extends Activity {
 
     /** A sheet, the keyboard or the hello is on top (Google Maps in the box steps aside for it). */
     boolean sheetOpen() { return overlayOpen() || (gallery != null && gallery.showing()); }
+
+    /** Full-screen Screen Saver is up (not the StandBy picker). */
+    boolean screensaverShowing() { return gallery != null && gallery.showing(); }
 
     void startScreenSaver(int style) { gallery.start(style); }
 

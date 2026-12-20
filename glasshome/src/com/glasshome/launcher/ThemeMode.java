@@ -55,8 +55,9 @@ final class ThemeMode {
     }
 
     /**
-     * MainActivity was opened by the user (app icon, Home, adb). Switches the theme on if it was off, and if the app
-     * icon was tapped while iPad Theme isn't the default Home app yet, shows the Home picker so it can be made one.
+     * MainActivity was opened by the user (app icon, Home, adb). Switches the theme on if it was off. The Home
+     * "Always" picker is only shown when the theme is being switched on (or from Setup / Gearware) — never again
+     * while it stays on, so a Home press during the screensaver cannot kick you out to the unit's launcher.
      */
     static void onOpened(Activity a, Intent i) {
         boolean wasActive = isActive(a);
@@ -66,7 +67,7 @@ final class ThemeMode {
         }
         setHomeEntryEnabled(a, true);                          // also repairs a mismatch between the flag and the alias
         if (Gearware.pending(a)) return;                        // the Gearware page comes first; its "Install Theme" asks
-        if (!wasActive || (fromAppIcon(i) && !HomeApp.isOurs(a))) askToBeHome(a);
+        if (!wasActive) askToBeHome(a);
     }
 
     /**
@@ -129,6 +130,8 @@ final class ThemeMode {
         new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
             @Override public void run() {
                 if (a.isFinishing() || a.isDestroyed() || HomeApp.isOurs(a)) return;
+                // Never over the Screen Saver: a Home chooser there looks like the theme exited.
+                if (a instanceof MainActivity && ((MainActivity) a).screensaverShowing()) return;
                 if (!requestHomeRole(a)) openHomePicker(a);
             }
         }, PICKER_DELAY_MS);
@@ -174,10 +177,17 @@ final class ThemeMode {
 
     private static void setHomeEntryEnabled(Context c, boolean on) {
         ComponentName alias = new ComponentName(c.getPackageName(), c.getPackageName() + HOME_ENTRY);
-        int want = on ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
         PackageManager pm = c.getPackageManager();
         try {
-            if (pm.getComponentEnabledSetting(alias) != want) pm.setComponentEnabledSetting(alias, want, PackageManager.DONT_KILL_APP);
+            int cur = pm.getComponentEnabledSetting(alias);
+            if (on) {
+                // Manifest already has enabled="true". Leaving DEFAULT alone (instead of flipping it to ENABLED)
+                // keeps the user's "Always" Home choice: any setComponentEnabledSetting change drops that preference.
+                if (cur == PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+                    pm.setComponentEnabledSetting(alias, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+            } else if (cur != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                pm.setComponentEnabledSetting(alias, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+            }
         } catch (RuntimeException e) {
             Log.w(TAG, "theme: could not " + (on ? "enable" : "disable") + " the Home entry", e);
         }
@@ -206,10 +216,6 @@ final class ThemeMode {
      */
     private static boolean isFallback(ResolveInfo r) {
         return r.priority < 0 || (r.activityInfo.name != null && r.activityInfo.name.endsWith("FallbackHome"));
-    }
-
-    private static boolean fromAppIcon(Intent i) {
-        return i != null && Intent.ACTION_MAIN.equals(i.getAction()) && i.hasCategory(Intent.CATEGORY_LAUNCHER);
     }
 
     private static SharedPreferences prefs(Context c) {

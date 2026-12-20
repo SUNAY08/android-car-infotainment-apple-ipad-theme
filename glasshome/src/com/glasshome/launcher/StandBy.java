@@ -69,7 +69,8 @@ final class StandBy {
     static final int[] COLORS = {0xFFFF453A, 0xFFFF9F0A, 0xFFFFD60A, 0xFF30D158, 0xFF66D4CF, 0xFF0A84FF, 0xFFBF5AF2, 0xFFFF375F, 0xFFF2F2F7};
     static final String[] BRIGHT = {"Minimum", "Low", "Medium", "Unchanged"};
     /** Lowest step stays above 0: on this unit a near-zero value turns the backlight fully off (a "dead" screen). */
-    static final float[] BRIGHT_VALUES = {0.01f, 0.12f, 0.35f, -1f};
+    // Floor above ~0 so head-unit firmware does not treat the panel as "off" and yank the launcher away.
+    static final float[] BRIGHT_VALUES = {0.06f, 0.12f, 0.35f, -1f};
     static final String[] BLACK_LEVEL_NAMES = {"Barely visible", "Dim", "Soft", "Clear"};
     /** Plain greys only, no colour at all. */
     static final int[] BLACK_LEVELS = {0xFF303033, 0xFF48484C, 0xFF66666B, 0xFF9A9AA0};
