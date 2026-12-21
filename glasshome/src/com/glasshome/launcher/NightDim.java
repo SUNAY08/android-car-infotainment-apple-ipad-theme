@@ -137,6 +137,11 @@ final class NightDim {
 
     boolean isDark() { return dark; }
 
+    private long shownAt;
+
+    /** How dark (0..0.85) the layer makes what is under a window that was put up at 'since': 0 when the layer lies over it. */
+    float under(long since) { return applied && shownAt < since ? alpha() : 0f; }
+
     boolean canWrite() { return android.os.Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx); }
 
     // ------------------------------------------------------------ signals
@@ -242,6 +247,7 @@ final class NightDim {
             lp.alpha = windowAlpha();
             lp.setTitle("GlassHome night dim");
             ((WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE)).addView(layer, lp);
+            shownAt = android.os.SystemClock.elapsedRealtime();
             Log.i(TAG, "night: dim layer on (" + Math.round(alpha() * 100) + "%)");
         } catch (Exception e) {
             Log.i(TAG, "night: can't show dim layer (run install-test.sh once): " + e);

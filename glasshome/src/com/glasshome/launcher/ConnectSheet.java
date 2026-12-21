@@ -74,18 +74,36 @@ final class ConnectSheet {
             if (ba != null) {
                 BluetoothProfile.ServiceListener l = new BluetoothProfile.ServiceListener() {
                     @Override public void onServiceConnected(int p, BluetoothProfile proxy) {
+                        if (gone) { release(p, proxy); return; }
                         if (p == 11) a2dpSink = proxy; else if (p == 16) hfpClient = proxy;
                         refreshSoon();
                     }
                     @Override public void onServiceDisconnected(int p) { if (p == 11) a2dpSink = null; else if (p == 16) hfpClient = null; }
                 };
-                ba.getProfileProxy(a, l, 11);   // A2DP sink: phone music to the car
-                ba.getProfileProxy(a, l, 16);   // hands-free client: calls
+                ba.getProfileProxy(a.getApplicationContext(), l, 11);   // A2DP sink: phone music to the car
+                ba.getProfileProxy(a.getApplicationContext(), l, 16);   // hands-free client: calls
             }
         } catch (Throwable ignored) {}
     }
 
     boolean showing() { return overlay != null; }
+
+    private boolean gone;
+
+    /** The screen is gone: stop listening and let go of the Bluetooth service. */
+    void destroy() {
+        gone = true;
+        h.removeCallbacksAndMessages(null);
+        if (overlay != null) try { a.unregisterReceiver(rx); } catch (Throwable ignored) {}
+        release(11, a2dpSink);
+        release(16, hfpClient);
+        a2dpSink = null;
+        hfpClient = null;
+    }
+
+    private void release(int profile, BluetoothProfile proxy) {
+        try { if (proxy != null) ba.closeProfileProxy(profile, proxy); } catch (Throwable ignored) {}
+    }
 
     // ------------------------------------------------------------ open / close
 
