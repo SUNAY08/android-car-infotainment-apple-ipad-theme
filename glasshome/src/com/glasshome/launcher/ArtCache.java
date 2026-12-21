@@ -65,7 +65,114 @@ final class ArtCache {
         if (key == null) return;
         MEM.remove(key);
         synchronized (PENDING) { PENDING.remove(key); FAILED.remove(key); }
-        try { file(c, key).delete(); } catch (Throwable ignored) {}
+        if (key.equals(hdKey)) { hdKey = null; hdBmp = null; }
+        try { file(c, key).delete(); file(c, key + "#hd").delete(); } catch (Throwable ignored) {}
+    }
+
+    // ---- one large copy of the playing song's cover, for the full-page view (the others are small to save memory)
+
+    private static final ExecutorService HD = Executors.newSingleThreadExecutor();
+    private static String hdKey;
+    private static Bitmap hdBmp;
+    private static long hdAt;
+    private static volatile String hdWant;
+
+    /**
+     * A large cover for this song: the one in memory, or null while it is fetched ({@code done} runs when it arrives).
+     * catalogue = the small cover came from iTunes / Deezer too, so theirs is the same picture. Otherwise theirs is
+     * only used when it looks the same as the app's: a different picture must not replace it.
+     */
+    static Bitmap large(Context c, final String key, final Uri icon, final String title, final String artist, final boolean catalogue,
+                        final Bitmap small, final Runnable done) {
+        final int smallSide = side(small);
+        long now = System.currentTimeMillis();
+        if (key.equals(hdKey) && (hdBmp != null || now - hdAt < 60_000L)) return hdBmp;
+        hdKey = key;
+        hdBmp = null;
+        hdAt = now;
+        hdWant = key;
+        final Context app = c.getApplicationContext();
+        HD.execute(new Runnable() {
+            @Override public void run() {
+                if (!key.equals(hdWant)) return;                 // skipped past already
+                Bitmap b = null;
+                try {
+                    File f = file(app, key + "#hd");
+                    if (f.exists()) b = BitmapFactory.decodeFile(f.getPath(), opts565());
+                    if (b == null) {
+                        if (icon != null) b = big(app, icon.toString().replaceAll("=w\\d+-h\\d+", "=w1000-h1000"));
+                        if (b == null || side(b) < 600) {
+                            String u = coverUrl(MusicUi.clean(title == null ? "" : title)[0], artist, Math.max(600, Math.min(1400, Ui.dp(480))));
+                            Bitmap m = u == null ? null : big(app, u);
+                            if (m != null && (catalogue || alike(small, m))) b = m;
+                        }
+                        if (b != null && side(b) > smallSide) save(f, b);
+                    }
+                    if (b != null && side(b) <= smallSide) b = null;     // no better than the one on screen
+                } catch (Throwable t) {
+                    android.util.Log.w("GlassHome", "large cover: " + t);
+                }
+                final Bitmap fb = b;
+                UI.post(new Runnable() {
+                    @Override public void run() {
+                        if (!key.equals(hdKey) || fb == null) return;
+                        android.util.Log.i("GlassHome", "large cover " + fb.getWidth() + "x" + fb.getHeight());
+                        hdBmp = fb;
+                        done.run();
+                    }
+                });
+            }
+        });
+        return null;
+    }
+
+    /** The same picture at another size? Compares the two at 8 x 8 (the middle square of each). */
+    private static boolean alike(Bitmap a, Bitmap b) {
+        int[] x = tiny(a), y = tiny(b);
+        long d = 0;
+        for (int i = 0; i < 64; i++) for (int s = 0; s <= 16; s += 8) d += Math.abs(((x[i] >> s) & 255) - ((y[i] >> s) & 255));
+        android.util.Log.i("GlassHome", "large cover: difference " + d / 192);
+        return d / 192 < 22;
+    }
+
+    private static int[] tiny(Bitmap b) {
+        int s = side(b), px[] = new int[64];
+        Bitmap sq = Bitmap.createBitmap(b, (b.getWidth() - s) / 2, (b.getHeight() - s) / 2, s, s);
+        Bitmap m = sq;                                        // halve step by step: one big jump would skip most pixels
+        while (m.getWidth() > 16) m = Bitmap.createScaledBitmap(m, m.getWidth() / 2, m.getWidth() / 2, true);
+        Bitmap.createScaledBitmap(m, 8, 8, true).getPixels(px, 0, 8, 0, 0, 8, 8);
+        return px;
+    }
+
+    private static int side(Bitmap b) { return Math.min(b.getWidth(), b.getHeight()); }
+
+    /** A picture at up to ~1400 px, without cutting it square. null = couldn't be read. */
+    private static Bitmap big(Context c, String url) {
+        try {
+            InputStream in;
+            if (url.startsWith("http")) {
+                HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+                h.setConnectTimeout(8000);
+                h.setReadTimeout(8000);
+                h.setRequestProperty("User-Agent", "GlassHome/1.0");
+                in = h.getInputStream();
+            } else in = c.getContentResolver().openInputStream(Uri.parse(url));
+            java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
+            try {
+                byte[] buf = new byte[16384];
+                for (int n; (n = in.read(buf)) > 0; ) { all.write(buf, 0, n); if (all.size() > 6 * 1024 * 1024) return null; }
+            } finally { in.close(); }
+            byte[] d = all.toByteArray();
+            BitmapFactory.Options o = opts565();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(d, 0, d.length, o);
+            o.inSampleSize = 1;
+            while (Math.max(o.outWidth, o.outHeight) / o.inSampleSize > 1400) o.inSampleSize *= 2;
+            o.inJustDecodeBounds = false;
+            return BitmapFactory.decodeByteArray(d, 0, d.length, o);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     static void put(String key, Bitmap b) { if (b != null && MEM.get(key) == null) MEM.put(key, b); }
@@ -172,7 +279,16 @@ final class ArtCache {
     }
 
     private static Bitmap fromItunes(String title, String artist) throws Exception {
-        String t = MusicUi.clean(title == null ? "" : title)[0];
+        String u = coverUrl(MusicUi.clean(title == null ? "" : title)[0], artist, 400);
+        if (u == null) return null;
+        HttpURLConnection h = (HttpURLConnection) new URL(u).openConnection();
+        h.setConnectTimeout(8000);
+        h.setReadTimeout(8000);
+        return decode(h.getInputStream());
+    }
+
+    /** Where the catalogues keep this song's cover (iTunes at px x px, else Deezer's largest), or null. */
+    private static String coverUrl(String t, String artist, int px) throws Exception {
         if (t.trim().isEmpty()) return null;
         String[] terms = {t + " " + (artist == null ? "" : artist), t};
         for (String country : new String[]{"&country=IN", ""}) {            // the Indian store first: Hindi songs
@@ -189,20 +305,11 @@ final class ArtCache {
                     a = null;
                 }
                 if (a == null) continue;
-                HttpURLConnection h = (HttpURLConnection) new URL(a.replace("100x100bb", "400x400bb")).openConnection();
-                h.setConnectTimeout(8000);
-                h.setReadTimeout(8000);
-                return decode(h.getInputStream());
+                return a.replace("100x100bb", px + "x" + px + "bb");
             }
         }
         String[] dz = deezer(t, artist);                                       // not on iTunes: Deezer
-        if (dz != null && dz[0] != null && !dz[0].isEmpty()) {
-            HttpURLConnection h = (HttpURLConnection) new URL(dz[0]).openConnection();
-            h.setConnectTimeout(8000);
-            h.setReadTimeout(8000);
-            return decode(h.getInputStream());
-        }
-        return null;
+        return dz != null && dz[0] != null && !dz[0].isEmpty() ? dz[0] : null;
     }
 
     /**

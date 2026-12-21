@@ -31,7 +31,7 @@
     <application
         android:label="iPad Theme by Gearware Auto"
         android:icon="@mipmap/ic_theme"
-        android:roundIcon="@mipmap/ic_theme_round"
+        android:roundIcon="@mipmap/ic_theme"
         android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:theme="@style/GlassTheme">
