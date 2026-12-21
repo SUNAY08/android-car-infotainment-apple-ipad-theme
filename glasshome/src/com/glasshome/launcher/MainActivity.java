@@ -157,6 +157,7 @@ public class MainActivity extends Activity {
         wallKey = "";
         wallWant = null;
         wall.setImageBitmap(baseWall);
+        if (banner != null) banner.wallpaper(currentWall());
         if (rainGL != null && rainGL.getVisibility() == View.VISIBLE) rainGL.background(baseWall);
         if (k != null && !k.isEmpty() && pendingArt != null) themeFrom(pendingArt, k);
     }
@@ -401,6 +402,7 @@ public class MainActivity extends Activity {
             try { if (AudioFx.on) AudioFx.apply(); } catch (Throwable ignored) {}      // the equalizer back on, as set
             if (userVol <= 0 || turned) return;
             if (twVolume) {
+                volAskedAt = SystemClock.elapsedRealtime();
                 tw.requestVolume();
                 ui.postDelayed(new Runnable() {
                     @Override public void run() {
@@ -487,7 +489,106 @@ public class MainActivity extends Activity {
         long now = SystemClock.elapsedRealtime();
         if (btPlaying && !on) btPosMs += now - btPosAt;
         if (!btPlaying && on) { btPosAt = now; btActiveAt = now; }
+        boolean changed = btPlaying != on;
         btPlaying = on;
+        if (changed) { saveBtSong(); btAsks = 0; }
+    }
+
+    // The phone names a song once, when it starts. If the theme wasn't running then (Android closes it when RAM is
+    // short, or it was just updated), that name was gone and the player stayed blank until the next song.
+
+    /** Shown while the phone plays but hasn't said what. */
+    private static final String BT_NAMELESS = "Bluetooth music";
+    /** The song came from the saved copy, not from the phone: whatever the phone says next replaces it. */
+    private boolean btGuess;
+    private long btCheckedAt;
+
+    private void saveBtSong() {
+        if (btTitle == null) return;
+        try {
+            long now = SystemClock.elapsedRealtime();
+            getSharedPreferences("music", MODE_PRIVATE).edit().putString("btsong", new org.json.JSONObject()
+                    .put("title", btTitle).put("artist", btArtist == null ? "" : btArtist).put("dur", btDur)
+                    .put("pos", btPosMs + (btPlaying ? now - btPosAt : 0)).put("playing", btPlaying)
+                    .put("at", now).put("boot", System.currentTimeMillis() - now).toString()).apply();
+        } catch (org.json.JSONException ignored) {}
+    }
+
+    /** The saved song into the stash, only while it can still be the one playing (same start of the unit, not over yet). */
+    private boolean loadBtSong() {
+        String s = getSharedPreferences("music", MODE_PRIVATE).getString("btsong", null);
+        if (s == null) return false;
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(s);
+            long now = SystemClock.elapsedRealtime(), age = now - o.getLong("at"), pos = o.getLong("pos"), dur = o.getLong("dur");
+            if (age < 0 || Math.abs(System.currentTimeMillis() - now - o.getLong("boot")) > 120_000L) return false;
+            if (o.getBoolean("playing")) {
+                pos += age;
+                if (pos > (dur > 0 ? dur : 4 * 60_000L)) return false;      // that song has ended: better none than a wrong one
+            } else if (age > 20 * 60_000L) return false;
+            stashTitle = o.getString("title"); stashArtist = o.getString("artist"); stashArt = null;
+            stashDur = dur; stashPos = pos; stashAt = now;
+            return true;
+        } catch (org.json.JSONException e) {
+            return false;
+        }
+    }
+
+    private long btAskedAt = -60_000;
+    private int btAsks;
+
+    private void btSongFromUnit(String title, String artist) {
+        if (isDestroyed() || !btPlaying || btTitle != null || title.isEmpty()) return;
+        if (title.equals(stashTitle)) return;                   // left over from before the phone went away: may not be this song
+        newBtSong(title, artist);
+        btGuess = true;                                         // whatever the phone itself says next replaces it
+        repickSource();
+    }
+
+    /**
+     * The phone sends the name when its sound starts. If it was already playing while Bluetooth was still connecting,
+     * nobody heard it, and there is no way to ask again: a short pause and play makes the phone say it. Only when tapped.
+     */
+    private final View.OnClickListener askPhoneAgain = new View.OnClickListener() {
+        @Override public void onClick(View v) {
+            if (!btPlaying || btTitle != null || lastCallState >= 0 || !bt.press(BtMusic.PAUSE)) return;
+            android.util.Log.i("GlassHome", "bt song: pause and play, so the phone says its name");
+            v.setClickable(false);                              // one tap is enough (showMusic turns it on again)
+            shownStamp = null;
+            ui.postDelayed(new Runnable() { @Override public void run() { acquireBtAudio(); bt.press(BtMusic.PLAY); } }, 1000);
+            ui.postDelayed(new Runnable() { @Override public void run() {
+                if (!btPlaying && lastCallState < 0) bt.press(BtMusic.PLAY);      // never leave it paused
+            } }, 3500);
+        }
+    };
+
+    /** Asks the unit's Bluetooth itself instead of only waiting for its announcements, and retries a missing cover / length. */
+    private void btCatchUp(boolean force) {
+        long now = SystemClock.elapsedRealtime();
+        if (!force && now - btCheckedAt < (btTitle == null ? 3000 : 10_000)) return;
+        btCheckedAt = now;
+        if (audio == null || !btPhoneConnected()) return;
+        boolean sound = audio.isMusicActive();
+        PlaybackState s = controller == null || isBt(controller) ? null : controller.getPlaybackState();
+        boolean appPlays = s != null && (s.getState() == PlaybackState.STATE_PLAYING || s.getState() == PlaybackState.STATE_BUFFERING);
+        if (appPlays) return;                                   // music from the unit itself: not the phone's turn
+        boolean changed = false;
+        if (!btPlaying && sound && bt.streaming()) { setBtPlaying(true); changed = true; }      // its "playing" was missed
+        else if (btPlaying && btTitle == null && !sound) { setBtPlaying(false); changed = true; }
+        if (btPlaying && (btTitle == null || btGuess || force)) {
+            String[] song = bt.song();
+            String before = btTitle;
+            if (song != null) newBtSong(song[0], song[1]);
+            else if (btTitle == null) restoreBtSong();
+            // (this unit's Android keeps no song for bt.song(): its own Bluetooth app does)
+            if (btTitle == null && now - btAskedAt >= (btAsks < 5 ? 3000 : 30_000)) { btAskedAt = now; btAsks++; tw.askSong(); }
+            changed |= btTitle != null && !btTitle.equals(before);
+        }
+        if (btTitle != null) {
+            if (btArt == null) btArtLookup();                 // no internet when the song began: ArtCache / BtMusic limit how often
+            if (btDur == 0) btLengthLookup();
+        }
+        if (changed) repickSource();
     }
 
     /** When the phone's Bluetooth music last started or changed song (0 = never). */
@@ -506,6 +607,7 @@ public class MainActivity extends Activity {
     }
 
     private void newBtSong(String title, String artist) {
+        btGuess = false;
         if (title.equals(btTitle)) {
             if (artist != null && !artist.isEmpty()) btArtist = artist;
             if (btArt == null) btArtLookup();                 // same song, still no cover: try again (cache limits how often)
@@ -522,6 +624,7 @@ public class MainActivity extends Activity {
         btPlaying = true;
         btActiveAt = btPosAt;                                   // a new phone song: Bluetooth is what you're listening to
         markPlayed("bt");
+        saveBtSong();
         btArtLookup();
         btLengthLookup();
     }
@@ -534,7 +637,7 @@ public class MainActivity extends Activity {
             @Override public void onArt(String forTitle, Bitmap art, long d) {
                 if (!forTitle.equals(btTitle)) return;
                 if (btArt == null && art != null) { btArt = art; ArtCache.put(btArtKey(), art); }
-                if (d > 0) btDur = d;
+                if (d > 0) { btDur = d; saveBtSong(); }
                 refreshMusic();
             }
         });
@@ -545,6 +648,7 @@ public class MainActivity extends Activity {
     private TopBanner banner;
     private String callName, callNumber;
     private int lastCallState = -1, lastTwVol = -1;
+    private long volAskedAt;
     private boolean reverseOn;
     private long callChangedAt;
 
@@ -682,7 +786,13 @@ public class MainActivity extends Activity {
      * if the phone is really on a new song, its announcement replaces it a moment later.
      */
     private void restoreBtSong() {
-        if (btTitle != null || stashTitle == null || SystemClock.elapsedRealtime() - stashAt > 20 * 60_000L) return;
+        if (btTitle != null) return;
+        boolean saved = false;
+        if (stashTitle == null || SystemClock.elapsedRealtime() - stashAt > 20 * 60_000L) {
+            if (!loadBtSong()) return;
+            saved = true;
+        }
+        btGuess = saved;
         android.util.Log.i("GlassHome", "bt song back after resume: " + stashTitle);
         btTitle = stashTitle; btArtist = stashArtist; btArt = stashArt; btDur = stashDur;
         btPosMs = stashPos; btPosAt = SystemClock.elapsedRealtime();
@@ -753,6 +863,75 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------ lifecycle
 
+    // ------------------------------------------------------------ the Screen Saver stays until it is tapped
+
+    /** The face the closed older window was showing (onlyThisOne), or -1. */
+    private int carrySaver = -1;
+    private long homeKeyAt = -60_000;
+    private boolean askHomeAfterSaver;
+    private int saverTries;
+
+    /** Android says "Home was pressed" to everyone. On these units a swipe can set it off too. */
+    private final BroadcastReceiver homeKeyRx = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if ("homekey".equals(i.getStringExtra("reason"))) homeKeyAt = SystemClock.elapsedRealtime();
+        }
+    };
+
+    /** Something came over the Screen Saver: look a few times what it is (a slow unit needs a moment to show it). */
+    private void watchSaver() {
+        ui.removeCallbacks(saverBack);
+        saverTries = 0;
+        if (!isPanel() && !isFinishing() && screensaverShowing()) ui.postDelayed(saverBack, 200);
+    }
+
+    /**
+     * With no Home app set to "Always", a stray Home during the Screen Saver opens Android's "choose a Home app"
+     * question. Only for that question the Screen Saver comes back; the reverse camera, a call or another app stay.
+     */
+    private final Runnable saverBack = new Runnable() {
+        @Override public void run() {
+            if (resumed || isFinishing() || !screensaverShowing()) return;
+            if (reverseOn || lastCallState >= 0 || !Safety.clear(MainActivity.this)) return;
+            String[][] f = Safety.frontAndBefore(MainActivity.this);
+            boolean chooser = f != null && f[0] != null ? HomeApp.isChooser(f[0][0], f[0][1])
+                    : SystemClock.elapsedRealtime() - homeKeyAt < 4000 && HomeApp.current(MainActivity.this) == HomeApp.Choice.NONE;
+            if (chooser) {
+                android.util.Log.i("GlassHome", "Home question came over the Screen Saver: back to it");
+                askHomeAfterSaver = true;
+                toFront(saverTries >= 2);
+            }
+            if (++saverTries < 6) ui.postDelayed(this, 400);
+        }
+    };
+
+    /** This very window back in front, as it was. plain = with a normal start, if moving the task did nothing. */
+    private void toFront(boolean plain) {
+        try {
+            if (!plain) for (android.app.ActivityManager.AppTask t : ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).getAppTasks())
+                if (t.getTaskInfo().persistentId == getTaskId()) { t.moveToFront(); return; }
+            startActivity(new Intent(this, MainActivity.class).putExtra("keep", true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+        } catch (RuntimeException e) {
+            android.util.Log.w("GlassHome", "screen saver: can't come back", e);
+        }
+    }
+
+    /** Tapped away. If the Home question had come up over it, ask it now: "Always" ends it for good. */
+    void leftScreenSaver() {
+        if (!askHomeAfterSaver) return;
+        askHomeAfterSaver = false;
+        ThemeMode.askToBeHome(this);
+    }
+
+    /** Home opened the theme in a window of its own while the Screen Saver ran in the older one: carry on with it. */
+    private void carryOnSaver(Intent i) {
+        int style = carrySaver;
+        carrySaver = -1;
+        if (style < 0 || i == null || asksForScreen(i) || i.getStringExtra("screen") != null || Gearware.showing()) return;
+        if (i.hasCategory(Intent.CATEGORY_HOME) || i.getBooleanExtra("keep", false)) gallery.resume(style);
+    }
+
     /** The launcher that is on screen (or was last). */
     private static java.lang.ref.WeakReference<MainActivity> current;
 
@@ -765,6 +944,7 @@ public class MainActivity extends Activity {
         current = new java.lang.ref.WeakReference<>(this);
         if (old == null || old == this || old.isDestroyed()) return;
         android.util.Log.i("GlassHome", "already open in another task: closing the older one");
+        if (old.screensaverShowing()) carrySaver = old.gallery.style();
         Gearware.hide();
         old.finishAndRemoveTask();
     }
@@ -837,6 +1017,7 @@ public class MainActivity extends Activity {
                 if (banner != null && banner.callShowing() && lastCallState >= 0) banner.call(lastCallState, callName, callNumber);
             }
             @Override public void onReverse(boolean on) { reverseOn = on; }
+            @Override public void onBtSong(String title, String artist) { btSongFromUnit(title, artist); }
             @Override public void onPhoneConnected(boolean connected) {
                 phone.refresh();
                 updateRadios();
@@ -848,9 +1029,15 @@ public class MainActivity extends Activity {
                 boolean ours = value == twRequested && android.os.SystemClock.elapsedRealtime() - twRequestedAt < 1500;
                 if (!ours && lastTwVol >= 0 && Math.abs(value - lastTwVol) <= 2 && value != lastTwVol)
                     keyVolAt = android.os.SystemClock.elapsedRealtime();     // one step: a key / knob, i.e. you
-                if (banner != null) banner.wallpaper(currentWall());
-                if (banner != null && !ours && lastTwVol >= 0 && value != lastTwVol && !banner.callShowing())
-                    banner.volume(value, twMax > 0 ? Math.max(twMax, value) : 40);
+                // already at the very top or bottom: the unit still shows its box for the key, so ours has to come too.
+                // (An answer to our own question looks the same, so not right after asking.)
+                boolean atEnd = value == lastTwVol && (value == 0 || value >= twMax) && android.os.SystemClock.elapsedRealtime() - volAskedAt > 1500;
+                if (banner != null) {
+                    banner.keep();
+                    if (!ours && lastTwVol >= 0 && (value != lastTwVol || atEnd) && !banner.callShowing())
+                        banner.volume(value, twMax > 0 ? Math.max(twMax, value) : 40);
+                    banner.wallpaper(currentWall());
+                }
                 android.util.Log.i("GlassVol", "unit volume " + lastTwVol + " -> " + value + (navVoiceWindow() ? " (voice)" : ""));
                 lastTwVol = value;
                 volSeen(value);
@@ -871,6 +1058,20 @@ public class MainActivity extends Activity {
             @Override public void hangUp() { tw.hangUp(); }
             @Override public void volume(float f) { MainActivity.this.setVolume(f); if (volume != null) volume.set(f); }
             @Override public void volumeDone() { lastVolStep = -1; ui.postDelayed(new Runnable() { @Override public void run() { readVolume(); } }, 250); }
+            @Override public boolean behind(android.graphics.Canvas c, boolean views, long since) {
+                int w = root.getWidth(), h = root.getHeight();
+                if (!resumed || isPanel() || w == 0 || h == 0) return false;
+                android.graphics.drawable.Drawable d = screensaverShowing() ? null : wallCover();
+                if (d == null) c.drawColor(0xFF000000); else { d.setBounds(0, 0, w, h); d.draw(c); }
+                if (views) {
+                    int s = c.saveLayer(0, 0, w, h, null);       // its own layer: the rain's surface punches a hole when drawn
+                    try { root.draw(c); } catch (Throwable t) { android.util.Log.w("GlassHome", "volume capsule: wallpaper only: " + t); }
+                    c.restoreToCount(s);
+                }
+                float dim = NightDim.get(MainActivity.this).under(since);
+                if (dim > 0) c.drawColor(Math.round(255 * dim) << 24);
+                return true;
+            }
             @Override public void openPhone() {
                 if (Boolean.TRUE.equals(Safety.reversing(MainActivity.this)) || reverseOn) return;   // never over the camera
                 startActivity(new Intent(MainActivity.this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
@@ -886,7 +1087,7 @@ public class MainActivity extends Activity {
             @Override public String temp() { String t = tempTv.getText().toString(); return t.startsWith("--") ? "" : t; }
             @Override public String place() { String t = placeTv.getText().toString(); return "Weather".equals(t) ? "" : t; }
             @Override public int weatherGlyph() { return weatherGlyph.glyph; }
-            @Override public String songTitle() { String t = titleTv.getText().toString(); return "Not playing".equals(t) ? "" : t; }
+            @Override public String songTitle() { String t = titleTv.getText().toString(); return "Not playing".equals(t) || BT_NAMELESS.equals(t) ? "" : t; }
             @Override public String songArtist() { return artistTv.getText().toString(); }
             @Override public Bitmap songArt() { return nowArt; }
             @Override public boolean playing() { return playGlyph.glyph == Glyphs.PAUSE; }
@@ -972,6 +1173,7 @@ public class MainActivity extends Activity {
         registerReceiver(radioReceiver, rf);
         registerReceiver(wallReceiver, new IntentFilter(WALL_ACTION));   // Glass Walls: "use the picture I just saved"
 
+        showSavedWeather();
         ui.post(weatherLoop);
         IntentFilter acc = new IntentFilter();
         for (String x : BootReceiver.ACC_ON) acc.addAction(x);
@@ -1004,6 +1206,8 @@ public class MainActivity extends Activity {
         watchNavVoice();
         openScreenFrom(getIntent());
         showGearwareIfDue(getIntent());
+        registerReceiver(homeKeyRx, new IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS));
+        carryOnSaver(getIntent());
         if (!isPanel()) updates = new Updates(this, appearance);
         // Coming back from CarPlay (or any app) starts this screen again with no request.
         // That is not a car start. The hello plays only when boot or ignition sends screen=welcome.
@@ -1072,6 +1276,8 @@ public class MainActivity extends Activity {
         if (keys != null) keys.hide();                     // leaving for an app: the keyboard goes too
         ui.removeCallbacks(netLoop);
         resumed = false;
+        if (banner != null) banner.sceneChanged();
+        watchSaver();
         if (!isPanel()) Stats.pause();
         if (!isPanel()) Ping.pause();
         if (updates != null) { updates.schedule(); updates.visibility(); }
@@ -1101,8 +1307,11 @@ public class MainActivity extends Activity {
         try { unregisterReceiver(accOffRx); } catch (Exception ignored) {}
         if (Theme.listener == themeListener) Theme.listener = null;
         try { unregisterReceiver(btMusic); } catch (Exception ignored) {}
+        try { unregisterReceiver(homeKeyRx); } catch (Exception ignored) {}
         try { unregisterReceiver(volRx); } catch (Exception ignored) {}
         stopMedia();
+        bt.stop();
+        if (connect != null) connect.destroy();
         tw.stop();
         ui.removeCallbacksAndMessages(null);
     }
@@ -1250,7 +1459,7 @@ public class MainActivity extends Activity {
         if (setup != null && setup.showing()) { setup.hide(); return; }
         if (cc != null && cc.showing()) { cc.hide(); return; }
         if (homeBack()) return;
-        if (gallery.showing()) { gallery.stop(); return; }
+        if (gallery.showing()) { gallery.leave(); return; }
         if (appsBack()) return;
         if (connect != null && connect.showing()) { connect.close(); return; }
         if (eq != null && eq.showing()) { closeEq(); return; }
@@ -1271,7 +1480,7 @@ public class MainActivity extends Activity {
         // a page on top of everything gets Back first (onBackPressed), not the screen under it
         if (code == KeyEvent.KEYCODE_BACK && (Gearware.showing() || CarPick.showing() || (setup != null && setup.showing()))) return super.onKeyDown(code, e);
         if (code == KeyEvent.KEYCODE_BACK && homeBack()) return true;
-        if (code == KeyEvent.KEYCODE_BACK && gallery.showing()) { gallery.stop(); return true; }
+        if (code == KeyEvent.KEYCODE_BACK && gallery.showing()) { gallery.leave(); return true; }
         if (code == KeyEvent.KEYCODE_BACK && appsBack()) return true;
         if (code == KeyEvent.KEYCODE_BACK && connect != null && connect.showing()) { connect.close(); return true; }
         if (code == KeyEvent.KEYCODE_BACK && eq != null && eq.showing()) { closeEq(); return true; }
@@ -3023,6 +3232,7 @@ public class MainActivity extends Activity {
         queueForce = true;
         Toast.makeText(this, "Refreshing song info\u2026", Toast.LENGTH_SHORT).show();
         startMedia();                                    // a fresh look at the players: picks the one really playing
+        btCatchUp(true);                                 // ...and asks the phone's Bluetooth link for its song
         refreshMusic();
         if (bt) btArtLookup();                           // Bluetooth sends no picture: look the cover up again
     }
@@ -3648,6 +3858,9 @@ public class MainActivity extends Activity {
     private final BroadcastReceiver tickReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             if (updates != null && ConnectivityManager.CONNECTIVITY_ACTION.equals(i.getAction())) updates.network();
+            // the internet is back, or the clock was just put right (a wrong date makes every secure connection fail)
+            if ((ConnectivityManager.CONNECTIVITY_ACTION.equals(i.getAction()) || Intent.ACTION_TIME_CHANGED.equals(i.getAction()))
+                    && (wxOkAt == 0 || SystemClock.elapsedRealtime() - wxOkAt > 10 * 60_000L)) { wxFails = 0; fetchWeather(); }
             if (updates != null && (ConnectivityManager.CONNECTIVITY_ACTION.equals(i.getAction())
                     || Intent.ACTION_TIME_CHANGED.equals(i.getAction()))) updates.schedule();
             if (updates != null) updates.visibility();
@@ -3955,56 +4168,115 @@ public class MainActivity extends Activity {
     private double wxLat, wxLon;
     private long wxAt;
 
+    /** When weather last arrived (0 = not since the start), how often it failed since, and whether it is being asked for. */
+    private long wxOkAt;
+    private int wxFails;
+    private boolean wxBusy, wxAgain;
+    /** Without a GPS position yet: the place of the saved weather, else a default. */
+    private double homeLat = 28.73, homeLon = 77.78;
+    private static final long[] WX_WAITS = {2_000, 4_000, 8_000, 15_000, 30_000, 60_000};
+
+    private final Runnable wxRetry = new Runnable() { @Override public void run() { fetchWeather(); } };
+
+    private boolean online() {
+        try {
+            android.net.NetworkInfo n = ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).getActiveNetworkInfo();
+            return n != null && n.isConnected();
+        } catch (Exception e) { return true; }
+    }
+
+    /**
+     * Asks for the weather, one request at a time. No internet: tickReceiver asks again the moment it is there. A new
+     * hotspot link often needs a few seconds before it really works, so a failure is tried again soon, then less often.
+     */
     private void fetchWeather() {
-        final double lat = lastLoc != null ? lastLoc.getLatitude() : 28.73;
-        final double lon = lastLoc != null ? lastLoc.getLongitude() : 77.78;
+        if (wxBusy) { wxAgain = true; return; }
+        ui.removeCallbacks(wxRetry);
+        if (!online()) { ui.postDelayed(wxRetry, 60_000); return; }
         final boolean real = lastLoc != null;
+        final double lat = real ? lastLoc.getLatitude() : homeLat, lon = real ? lastLoc.getLongitude() : homeLon;
         if (real) weatherFromGps = true;
         wxLat = lat; wxLon = lon; wxAt = SystemClock.elapsedRealtime();
+        wxBusy = true;
+        wxAgain = false;
         new Thread(new Runnable() {
             @Override public void run() {
+                boolean got = false;
                 try {
-                    URL u = new URL(String.format(Locale.US,
+                    HttpURLConnection c = (HttpURLConnection) new URL(String.format(Locale.US,
                             "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=temperature_2m,weather_code,is_day",
-                            lat, lon));
-                    HttpURLConnection c = (HttpURLConnection) u.openConnection();
-                    c.setConnectTimeout(10000);
-                    c.setReadTimeout(10000);
-                    BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
+                            lat, lon)).openConnection();
+                    c.setConnectTimeout(6000);
+                    c.setReadTimeout(8000);
                     StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                    br.close();
-                    JSONObject cur = new JSONObject(sb.toString()).getJSONObject("current");
-                    final int t = (int) Math.round(cur.getDouble("temperature_2m"));
-                    final int code = cur.getInt("weather_code");
-                    final boolean isDay = cur.optInt("is_day", 1) == 1;
-                    String place = null;
-                    if (real && Geocoder.isPresent()) {
-                        try {
-                            List<Address> a = new Geocoder(MainActivity.this, EN).getFromLocation(lat, lon, 1);
-                            if (a != null && !a.isEmpty()) place = a.get(0).getLocality();
-                        } catch (Exception ignored) {}
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"))) {
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
                     }
+                    JSONObject cur = new JSONObject(sb.toString()).getJSONObject("current");
+                    final int t = (int) Math.round(cur.getDouble("temperature_2m")), code = cur.getInt("weather_code");
+                    final boolean isDay = cur.optInt("is_day", 1) == 1;
+                    got = true;
+                    ui.post(new Runnable() { @Override public void run() { weatherDone(true); showWeather(t, code, isDay, null); } });
+                    // the place's name can take seconds: the weather doesn't wait for it
+                    String place = null;
+                    if (real && Geocoder.isPresent()) try {
+                        List<Address> a = new Geocoder(MainActivity.this, EN).getFromLocation(lat, lon, 1);
+                        if (a != null && !a.isEmpty()) place = a.get(0).getLocality();
+                    } catch (Exception ignored) {}
                     final String fp = place;
                     ui.post(new Runnable() {
                         @Override public void run() {
-                            tempTv.setText(t + "°C");
-                            int g = weatherGlyphFor(code, isDay);
-                            weatherGlyph.color = g == Glyphs.SUN ? 0xFFFFD60A : g == Glyphs.MOON ? 0xFFE5E5EA : 0xFFF2F2F7;
-                            if (weatherLayer != null && !testWx) weatherLayer.set(code, isDay);
-                            weatherGlyph.set(g);
-                            weatherGlyph.invalidate();
-                            if (fp != null) placeTv.setText(fp);
-                            if (homeTop != null) homeTop.requestLayout();
-                            if (widgets != null) widgets.refresh(HomeWidgets.WEATHER);
+                            if (fp != null) showWeather(t, code, isDay, fp);
+                            if (real) saveWeather(t, code, isDay, lat, lon, String.valueOf(placeTv.getText()));
                         }
                     });
                 } catch (Exception e) {
-                    ui.postDelayed(new Runnable() { @Override public void run() { fetchWeather(); } }, 5 * 60 * 1000);
+                    android.util.Log.w("GlassHome", "weather: " + e);
+                    if (!got) ui.post(new Runnable() { @Override public void run() { weatherDone(false); } });
                 }
             }
         }).start();
+    }
+
+    private void weatherDone(boolean ok) {
+        wxBusy = false;
+        if (isDestroyed()) return;
+        if (ok) { wxOkAt = SystemClock.elapsedRealtime(); wxFails = 0; }
+        else ui.postDelayed(wxRetry, WX_WAITS[Math.min(wxFails++, WX_WAITS.length - 1)]);
+        if (wxAgain) { wxAgain = false; if (ok) fetchWeather(); }
+    }
+
+    private void showWeather(int t, int code, boolean isDay, String place) {
+        tempTv.setText(t + "\u00B0C");
+        int g = weatherGlyphFor(code, isDay);
+        weatherGlyph.color = g == Glyphs.SUN ? 0xFFFFD60A : g == Glyphs.MOON ? 0xFFE5E5EA : 0xFFF2F2F7;
+        if (weatherLayer != null && !testWx) weatherLayer.set(code, isDay);
+        weatherGlyph.set(g);
+        weatherGlyph.invalidate();
+        if (place != null && !place.isEmpty()) placeTv.setText(place);
+        if (homeTop != null) homeTop.requestLayout();
+        if (widgets != null) widgets.refresh(HomeWidgets.WEATHER);
+    }
+
+    private void saveWeather(int t, int code, boolean isDay, double lat, double lon, String place) {
+        try {
+            getSharedPreferences("weather", MODE_PRIVATE).edit().putString("last", new JSONObject().put("t", t).put("code", code)
+                    .put("day", isDay).put("lat", lat).put("lon", lon).put("place", place).put("at", System.currentTimeMillis()).toString()).apply();
+        } catch (org.json.JSONException ignored) {}
+    }
+
+    /** At the start: the last weather if it is under 2 hours old, instead of nothing until the internet is there. */
+    private void showSavedWeather() {
+        try {
+            String s = getSharedPreferences("weather", MODE_PRIVATE).getString("last", null);
+            if (s == null) return;
+            JSONObject o = new JSONObject(s);
+            homeLat = o.getDouble("lat"); homeLon = o.getDouble("lon");
+            placeTv.setText(o.getString("place"));
+            long age = System.currentTimeMillis() - o.getLong("at");
+            if (age >= 0 && age < 2 * 3600_000L) showWeather(o.getInt("t"), o.getInt("code"), o.getBoolean("day"), null);
+        } catch (org.json.JSONException ignored) {}
     }
 
     /** Open-Meteo weather code -> icon; clear and partly cloudy follow day / night like iOS. */
@@ -4044,7 +4316,7 @@ public class MainActivity extends Activity {
             pickController(list);
         } catch (SecurityException e) {
             listenerAllowed = false;
-            showMusic(null, null, null, false);
+            refreshMusic();                                  // Bluetooth songs need no such permission: don't blank them
         }
     }
 
@@ -4355,7 +4627,7 @@ public class MainActivity extends Activity {
             if (sessionTitle != null && !sessionTitle.isEmpty() && !sessionTitle.equals(lastSessionTitle)) {
                 String previous = lastSessionTitle;
                 lastSessionTitle = sessionTitle;
-                if (!sessionTitle.equals(btTitle) && (btTitle == null || !previous.isEmpty())) {
+                if (!sessionTitle.equals(btTitle) && (btTitle == null || btGuess || !previous.isEmpty())) {
                     String ar = str(bm, MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
                     newBtSong(sessionTitle, ar == null ? "" : ar.trim());
                 }
@@ -4412,9 +4684,10 @@ public class MainActivity extends Activity {
     private void showMusic(String title, String artist, Bitmap art, boolean playing, String forcedSource) {
         String main, sub;
         if (title == null) {
-            main = "Not playing";
-            sub = listenerAllowed ? "Pick a song on your phone or open a music app" : "Tap to allow music info";
-            playing = false;
+            boolean nameless = btPlaying && (controller == null || isBt(controller));      // the phone plays, but hasn't said what
+            main = nameless ? BT_NAMELESS : "Not playing";
+            sub = nameless ? "Waiting for the song name from your phone" : listenerAllowed ? "Pick a song on your phone or open a music app" : "Tap to allow music info";
+            playing = nameless;
         } else {
             String[] cl = MusicUi.clean(title);
             main = cl[0];
@@ -4461,7 +4734,7 @@ public class MainActivity extends Activity {
         if (playing && title != null) {
             Bitmap big = shown;
             themeFrom(big, title + "|" + (art != null ? art.getGenerationId() : 0));
-        } else if (!playing) {
+        } else {
             themeFrom(null, "");
         }
         playGlyph.set(playing ? Glyphs.PAUSE : Glyphs.PLAY);
@@ -4484,7 +4757,9 @@ public class MainActivity extends Activity {
         if (title == null) progress.set(0);
         if (titleTv2 != null) {
             titleTv2.setText(main);
-            artistTv2.setText(sub);
+            boolean ask = title == null && playing;            // the phone plays, no name yet
+            artistTv2.setText(ask ? "Tap here to get the song name" : sub);
+            for (TextView x : new TextView[]{titleTv2, artistTv2}) { x.setOnClickListener(ask ? askPhoneAgain : null); x.setClickable(ask); }
             if (musicBg != null) { musicBg.mesh.setArt(title == null ? null : art != null ? art : nowArt); musicBg.invalidateSelf(); }
             artView2.setImageBitmap(shown);
             if (artView3 != null) artView3.setImageBitmap(shown);
@@ -4531,6 +4806,7 @@ public class MainActivity extends Activity {
     private final Runnable progressLoop = new Runnable() {
         @Override public void run() {
             long dur = 0, pos = 0;
+            btCatchUp(false);
             if (btTitle == null && stashTitle != null && audio != null && (controller == null || isBt(controller))
                     && audio.isMusicActive()) {          // the phone plays again, unannounced: its last song is back
                 setBtPlaying(true);
@@ -4628,6 +4904,7 @@ public class MainActivity extends Activity {
             wall.setImageDrawable(td);
             td.startTransition(900);
         }
+        if (banner != null) banner.wallpaper(target);
         wallKey = key;
         pendingArt = art;
         if (rainGL != null && rainGL.getVisibility() == View.VISIBLE) rainGL.background(target);
@@ -4671,6 +4948,7 @@ public class MainActivity extends Activity {
     }
 
     private void readVolume() {
+        volAskedAt = SystemClock.elapsedRealtime();
         tw.requestVolume();
         if (twVolume || audio == null || volume == null) return;
         int max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);

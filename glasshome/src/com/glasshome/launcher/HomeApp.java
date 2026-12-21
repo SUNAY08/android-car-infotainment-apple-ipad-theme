@@ -49,6 +49,11 @@ final class HomeApp {
         return current(c) == Choice.OURS;
     }
 
+    /** Android's "choose a Home app" question is what is in front (package + activity, from Safety.frontAndBefore). */
+    static boolean isChooser(String pkg, String cls) {
+        return "android".equals(pkg) && cls != null && cls.endsWith("ResolverActivity");
+    }
+
     /** The system's "which app?" dialog, shown while no default is set (AOSP: android/...ResolverActivity). */
     private static boolean isChooser(ActivityInfo ai) {
         return "android".equals(ai.packageName) || (ai.name != null && ai.name.endsWith("ResolverActivity"));

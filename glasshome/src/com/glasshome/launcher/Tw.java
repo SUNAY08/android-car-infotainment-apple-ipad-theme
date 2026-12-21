@@ -43,6 +43,8 @@ final class Tw {
         void onCallName(String number, String name);
         /** Reverse camera on / off, from the unit itself. */
         void onReverse(boolean on);
+        /** The answer to askSong(): what the unit's Bluetooth app has as the phone's song ("" = the phone sent no name). */
+        void onBtSong(String title, String artist);
     }
 
     private final Context ctx;
@@ -82,6 +84,15 @@ final class Tw {
                     new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
                         @Override public void run() { listener.onReverse(r != 0); }
                     });
+                } else if (code == 8) {                // onExtendedInterface(Bundle)
+                    final android.os.Bundle b = data.readInt() == 0 ? null : android.os.Bundle.CREATOR.createFromParcel(data);
+                    if (b != null && "btinfo".equals(b.getString("action"))) {
+                        final String t = b.getString("songName"), ar = b.getString("artistName");
+                        Log.i(TAG, "tw bt song: " + t + " | " + ar + " | link " + b.getInt("connectstate", -1));
+                        new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+                            @Override public void run() { listener.onBtSong(t == null ? "" : t.trim(), ar == null ? "" : ar.trim()); }
+                        });
+                    }
                 } else if (code == 5) {                // onBtConnectedStatus(int)
                     final int on = data.readInt();
                     Log.i(TAG, "tw bt connected " + on);
@@ -198,6 +209,28 @@ final class Tw {
     void btPlay() { transact(23, null, null, null); }
     void btPrev() { transact(24, null, null, null); }
     void btNext() { transact(25, null, null, null); }
+
+    /** Asks the unit's Bluetooth app, which always runs, for the song it last heard from the phone. Answer: onBtSong. */
+    void askSong() {
+        IBinder sv = service;
+        if (sv == null) return;
+        android.os.Bundle b = new android.os.Bundle();
+        b.putString("project", "bt");
+        b.putString("type", "btinfo");
+        Parcel d = Parcel.obtain(), r = Parcel.obtain();
+        try {
+            d.writeInterfaceToken(CMD);
+            d.writeInt(1);
+            b.writeToParcel(d, 0);
+            sv.transact(67, d, r, 0);                  // extendedInterface(Bundle)
+            r.readException();
+        } catch (Exception e) {
+            Log.w(TAG, "ask song", e);
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
+    }
 
     /** The unit's own volume (it overrides Android's music volume). */
     boolean setVolume(int v) { return transact(45, null, v, null); }

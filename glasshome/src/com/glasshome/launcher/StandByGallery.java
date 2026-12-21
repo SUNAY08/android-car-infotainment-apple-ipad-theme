@@ -27,6 +27,8 @@ final class StandByGallery {
     private int index;
 
     private FrameLayout full;
+    private StandBy.ClockView fullFace;
+    private long swipedAt;
     private float savedBrightness = -1f;
 
     StandByGallery(MainActivity act) {
@@ -259,6 +261,22 @@ final class StandByGallery {
 
     boolean showing() { return full != null; }
 
+    /** The face on screen now (only while showing). */
+    int style() { return fullFace == null ? StandBy.defaultStyle() : fullFace.style; }
+
+    /** The same Screen Saver carried on in a new window: there at once, no fade over the home screen. */
+    void resume(int style) {
+        start(style);
+        full.animate().cancel();
+        full.setAlpha(1f);
+    }
+
+    /** The user leaves the Screen Saver (tap or Back). */
+    void leave() {
+        stop();
+        a.leftScreenSaver();
+    }
+
     /**
      * Opens StandBy full screen over everything (music, Bluetooth and Maps keep running underneath).
      * Swipe up for the next Screen Saver and down for the previous one (StandBy.ORDER); swipe left / right for the
@@ -271,6 +289,7 @@ final class StandByGallery {
         full = new FrameLayout(a);
         full.setBackgroundColor(0xFF000000);
         final StandBy.ClockView cv = new StandBy.ClockView(a, style);
+        fullFace = cv;
         if (StandBy.isClock(style)) StandBy.setLastClock(style);
         full.addView(cv, new FrameLayout.LayoutParams(-1, -1));
         TextView exit = Ui.text(a, 15, 0x59FFFFFF, Ui.MED);
@@ -331,9 +350,17 @@ final class StandByGallery {
                 case MotionEvent.ACTION_CANCEL: {
                     if (zone != 0) { cv.drag(zone, e.getX(), true); zone = 0; return true; }
                     float dx = e.getX() - x0, dy = e.getY() - y0, w = v.getWidth(), h = v.getHeight();
+                    if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) {      // Android took the touch away (edge swipe): not a tap
+                        cv.animate().translationX(0).translationY(0).setDuration(180).start();
+                        return true;
+                    }
+                    // a quick flick can arrive as just down + up on this slow unit: it is still a swipe, never a tap
+                    if (Math.abs(dx) > slop || Math.abs(dy) > slop) moved = true;
+                    if (moved) swipedAt = e.getEventTime();
+                    else if (e.getEventTime() - swipedAt < 400) return true;     // the finger bouncing after a swipe
                     if (!moved) {
                         cv.setTranslationX(0); cv.setTranslationY(0);
-                        if (!cv.tap(e.getX(), e.getY())) stop();     // music buttons work; anywhere else leaves
+                        if (!cv.tap(e.getX(), e.getY())) leave();    // music buttons work; anywhere else leaves
                         return true;
                     }
                     // top to bottom: the next Screen Saver (Widgets too), bottom to top: the previous; left / right: a variation
@@ -435,6 +462,7 @@ final class StandByGallery {
         a.weatherPause(false);
         final FrameLayout f = full;
         full = null;
+        fullFace = null;
         f.animate().alpha(0f).setDuration(220).withEndAction(new Runnable() {
             @Override public void run() { a.overlayRoot().removeView(f); }
         }).start();

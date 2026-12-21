@@ -8,6 +8,22 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## 1.8.4
+
+- Volume card is an iOS-style capsule, ready ahead of time, so the unit's own box no longer flashes up first.
+- Volume card sits exactly on the unit's own box in YouTube and similar apps, and leaves together with it.
+- Bluetooth music: a missing song name is now asked from the unit's Bluetooth app.
+- Bluetooth music: still no name? Tap the text under the title and the phone sends it.
+- Weather loads the moment Wi-Fi connects, and the last weather shows straight away when the car starts.
+
+## 1.8.3
+
+- Bluetooth music: the song name is found again if the theme was restarted while your phone was playing.
+- Covers and song length are tried again by themselves when the internet comes back after a song started.
+- Screen Saver: a quick or edge swipe no longer counts as a tap, so it doesn't drop you out.
+- Screen Saver: if Android's Home question pops up over it, the Screen Saver comes back by itself.
+- Volume card is now exactly the size and place of the unit's own volume box: not bigger, not smaller.
+
 ## 1.8.2
 
 - Updates check through Cloudflare first, so units that cannot open GitHub still see new versions in the car.

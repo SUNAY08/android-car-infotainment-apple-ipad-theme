@@ -26,27 +26,28 @@ import android.widget.TextView;
 /**
  * The iPhone-style banner at the top of the screen, for calls and for the volume.
  *
- * The unit's own Bluetooth app shows its volume box and its call bar in the same place (800 x 90 at the top
- * middle; volume 721 x 158). This banner matches that footprint and sits above it, so the unit's box is never
- * seen. Calls drop in like the Dynamic Island: black, flat against the top edge, round at the bottom. Volume
- * uses a Tahoe glass card a little lower inside a square cover plate so the TW panel cannot leak through the
- * rounded corners.
+ * The unit shows its own call bar and volume box in the same place. This banner sits exactly on top of them, so they
+ * are never seen. Calls drop in like the Dynamic Island: black, flat against the top edge, round at the bottom.
+ * Volume is an iOS-style glass capsule in the very place and size of the unit's box.
  */
 final class TopBanner {
-    interface Actions { void answer(); void hangUp(); void openPhone(); void volume(float f); void volumeDone(); }
+    interface Actions { void answer(); void hangUp(); void openPhone(); void volume(float f); void volumeDone();
+        /**
+         * Paints what the theme shows (screen coordinates), dimmed as it looks under a window put up at 'since'.
+         * views = everything, else just the wallpaper. False when another app is in front: nobody can see its picture.
+         */
+        boolean behind(Canvas c, boolean views, long since); }
 
-    /**
-     * Sizes measured on the car: the Bluetooth app's call bar is 800 x 90 at x 240..1040, the unit's volume box
-     * (com.tw.service) is 721 x 158 at x 279..1000. The banner matches that footprint so it hides the unit's own
-     * without taking extra screen.
-     */
+    /** The Bluetooth app's call bar is 800 x 90 at x 240..1040 (measured on the car); ours just covers it. */
     static final int W = 808, H_CALL = 100;
     /**
-     * Volume: macOS Tahoe glass over the unit's box (721 x 158 on screen). The window stays pinned to y = 0 and
-     * a little taller than that box so the TW panel never peeks out; the glass card itself sits {@link #VOL_DROP}
-     * down inside it (rounded corners no longer cut holes over the unit's square top edge).
+     * Volume: exactly the box you see from the unit (com.tw.service). Its window is 721 x 158 at x 279, y 0 (or right
+     * below the status bar, in apps that show it), but the
+     * picture in it (panel_background2) has see-through edges: the box itself is x 292..988, y 14..141 with corners
+     * of 8. A capsule leaves that box's corners open, so {@link Glass} fills them with the theme's own picture from behind.
+     * Over another app that picture can't be had: there the card takes the box's outline, or the old box would show.
      */
-    static final int W_VOL = 721, H_NATIVE = 158, VOL_DROP = 10, H_VOL = H_NATIVE + VOL_DROP + 4;
+    static final int W_VOL = 696, H_VOL = 127, Y_VOL = 14, R_VOL = 8;
     private static final int R = 20;
     private int sheetH = H_CALL - 6;
 
@@ -66,7 +67,9 @@ final class TopBanner {
     private final View decline, accept;
     private final VolBar volBar;
     private WindowManager.LayoutParams lp;
-    private boolean added, callUp, volUp;
+    private boolean added, callUp, volUp, shown, hiding, glassLast = true;
+    private boolean dead;
+    private long addedAt;
     private int callState = -1;
     private long activeSince;
 
@@ -131,14 +134,13 @@ final class TopBanner {
         callRow.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { actions.openPhone(); } });
         body.addView(callRow, new FrameLayout.LayoutParams(W, H_CALL - 6));
 
-        // ---- volume: glass card (the card is drawn by Glass, the row sits in its visible part)
+        // ---- volume: the glass card fills its window
         glass = new Glass(c);
         body.addView(glass, new FrameLayout.LayoutParams(W_VOL, H_VOL));
         volRow = new LinearLayout(c);
         volRow.setOrientation(LinearLayout.HORIZONTAL);
         volRow.setGravity(Gravity.CENTER_VERTICAL);
-        // Same drop as the glass face so the icon and slider stay centred in the visible card.
-        volRow.setPadding(36, VOL_DROP, 40, 8);
+        volRow.setPadding(44, 0, 54, 0);
         volIcon = new Speaker(c);
         volRow.addView(volIcon, new LinearLayout.LayoutParams(56, 56));
         volBar = new VolBar(c);
@@ -165,6 +167,8 @@ final class TopBanner {
         vb.leftMargin = 18;
         volRow.addView(volBar, vb);
         body.addView(volRow, new FrameLayout.LayoutParams(W_VOL, H_VOL));
+        content(true);
+        ui.postDelayed(rest, 1500);                             // made ready ahead of time, once the theme is up
     }
 
     // ---------------------------------------------------------------- call
@@ -212,19 +216,38 @@ final class TopBanner {
 
     private android.graphics.Bitmap wall;
 
-    /** The wallpaper on screen: the glass shows it, blurred, as if you were looking through it. */
-    void wallpaper(android.graphics.Bitmap b) { wall = b; }
+    /** The wallpaper on screen: the glass shows it, blurred, as if you were looking through it. Prepared ahead of time. */
+    void wallpaper(android.graphics.Bitmap b) {
+        if (b == wall) return;
+        wall = b;
+        ui.removeCallbacks(blurWall);
+        ui.post(blurWall);
+    }
+
+    private final Runnable blurWall = new Runnable() {
+        @Override public void run() { glass.backdrop(wall, (ctx.getResources().getDisplayMetrics().widthPixels - px(W_VOL)) / 2, px(Y_VOL)); }
+    };
 
     private int volMax = 40;
     private boolean dragging;
-    /** The unit's own volume box stays about 3 s after the last change: ours stays a bit longer, on top of it. */
-    private static final long HOLD = 5200;
+    /**
+     * The unit takes its own box away 2.5 s after the last volume message (com.tw.service). Ours goes right after it:
+     * a moment earlier and the old box would be left standing there.
+     */
+    private static final long HOLD = 2650;
+
+    /** Any volume message, a repeated one too, makes the unit's box stay another 2.5 s: so does ours. */
+    void keep() {
+        if (!volUp || dragging) return;
+        ui.removeCallbacks(volGone);
+        ui.postDelayed(volGone, HOLD);
+    }
 
     /** The unit's volume changed: show it for a moment. Calls win: their banner stays. */
     void volume(int value, int max) {
         if (max > 0) volMax = max;
         float f = Math.max(0f, Math.min(1f, value / (float) volMax));
-        if (!dragging) { volBar.to(f); volIcon.level(f); }
+        if (!dragging) { if (shown) volBar.to(f); else volBar.snap(f); volIcon.level(f); }
         volUp = true;
         ui.removeCallbacks(volGone);
         if (!dragging) ui.postDelayed(volGone, HOLD);
@@ -235,65 +258,155 @@ final class TopBanner {
 
     // ---------------------------------------------------------------- window
 
+    /*
+     * The window is made once and then stays, invisible (window alpha 0, no touches): making it at the first key press
+     * took longer than the unit needs to show its box, so that one flashed up first. Now showing is one small change.
+     */
+
     private void refresh() {
-        boolean want = callUp || volUp;
-        boolean vol = !callUp && volUp;
-        callRow.setVisibility(callUp ? View.VISIBLE : View.GONE);
-        sheet.setVisibility(callUp ? View.VISIBLE : View.GONE);
-        volRow.setVisibility(vol ? View.VISIBLE : View.GONE);
-        glass.setVisibility(vol ? View.VISIBLE : View.GONE);
-        if (want) {
-            int h = px(callUp ? H_CALL : H_VOL), w = px(callUp ? W : W_VOL), y = 0;
-            if (vol) glass.backdrop(wall, (ctx.getResources().getDisplayMetrics().widthPixels - w) / 2, y);
-            if (added && lp != null && (lp.height != h || lp.width != w || lp.y != y)) {
-                lp.height = h;
-                lp.width = w;
-                lp.y = y;
-                lp.x = (ctx.getResources().getDisplayMetrics().widthPixels - w) / 2;
-                try { wm.updateViewLayout(root, lp); } catch (Throwable ignored) {}
+        if (!callUp && !volUp) { hide(); return; }
+        boolean vol = !callUp;
+        content(vol);
+        if (vol) {
+            if (!shown || !glassLast) {
+                lookBehind(false);                     // the wallpaper is quick; the icons and text follow once the capsule is up
+                ui.removeCallbacks(fullScene);
+                if (glass.capsule()) ui.post(fullScene);
             }
-            show();
-        } else hide();
+            glass.theme();
+        }
+        glassLast = vol;
+        show();
     }
 
-    private void show() {
-        if (added) return;
-        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(ctx)) return;
-        lp = new WindowManager.LayoutParams(px(callUp ? W : W_VOL), px(callUp ? H_CALL : H_VOL),
+    private void content(boolean vol) {
+        callRow.setVisibility(vol ? View.GONE : View.VISIBLE);
+        sheet.setVisibility(vol ? View.GONE : View.VISIBLE);
+        volRow.setVisibility(vol ? View.VISIBLE : View.GONE);
+        glass.setVisibility(vol ? View.VISIBLE : View.GONE);
+    }
+
+    /** Another app came in front (or the theme came back) while the volume is up. */
+    void sceneChanged() { if (shown && glassLast && volUp) lookBehind(false); }
+
+    private final Runnable fullScene = new Runnable() { @Override public void run() { if (shown && glassLast) lookBehind(true); } };
+
+    private android.graphics.Bitmap scene;
+    private int slowScenes;
+
+    /** Fetches what lies behind the capsule's corners. Too slow three times: from then on only the wallpaper. */
+    private void lookBehind(boolean all) {
+        if (all && slowScenes >= 3) return;
+        long t0 = SystemClock.elapsedRealtime();
+        boolean ok = false;
+        try {
+            int w = px(W_VOL), h = px(H_VOL);
+            if (scene == null || scene.getWidth() != w || scene.getHeight() != h) scene = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(scene);
+            c.translate(-(ctx.getResources().getDisplayMetrics().widthPixels - w) / 2, -px(Y_VOL));
+            ok = actions.behind(c, all, addedAt);
+        } catch (Throwable t) { android.util.Log.w("GlassHome", "volume capsule: " + t); }
+        glass.behind(ok ? scene : null);
+        long ms = SystemClock.elapsedRealtime() - t0;
+        if (all) slowScenes = ms > 120 ? slowScenes + 1 : 0;
+        android.util.Log.i("GlassHome", "volume capsule " + (ok ? all ? "over the theme" : "over the wallpaper" : "over another app") + ", " + ms + " ms");
+    }
+
+    private static final int FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+    /**
+     * Calls count from the top of the screen. The volume must not: the unit's box moves down by the status bar's height
+     * in apps that show it (YouTube) and up again where it is hidden (the theme). Without this flag Android moves ours
+     * the same way, also while it is up.
+     */
+    private static final int FROM_SCREEN_TOP = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+
+    private boolean attach() {
+        if (dead) return false;
+        if (added) return true;
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(ctx)) return false;
+        lp = new WindowManager.LayoutParams(1, 1,
                 Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT);
+                FLAGS, PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.LEFT;
-        int sw = ctx.getResources().getDisplayMetrics().widthPixels;
-        lp.x = (sw - lp.width) / 2;                            // centred over the unit's box
-        lp.y = 0;                                              // flush with the top: covers the TW box from y = 0
         lp.windowAnimations = 0;
+        lp.setTitle("GlassHome banner");
+        place(true, false);
         try {
             wm.addView(root, lp);
             added = true;
-            root.setTranslationY(-lp.height);
-            root.setAlpha(1f);
-            root.animate().translationY(0).setDuration(260).setInterpolator(new DecelerateInterpolator(2f)).start();
+            addedAt = SystemClock.elapsedRealtime();
         } catch (Throwable t) {
             android.util.Log.w("GlassHome", "top banner: " + t);
         }
+        return added;
+    }
+
+    /** Where the window is and whether it can be seen and touched. True if anything changed. */
+    private boolean place(boolean vol, boolean visible) {
+        int w = px(vol ? W_VOL : W), h = px(vol ? H_VOL : H_CALL), y = vol ? px(Y_VOL) : 0;
+        int x = (ctx.getResources().getDisplayMetrics().widthPixels - w) / 2;           // centred over the unit's box
+        int fl = (vol ? FLAGS : FLAGS | FROM_SCREEN_TOP) | (visible ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        float al = visible ? 1f : 0f;
+        if (lp.width == w && lp.height == h && lp.x == x && lp.y == y && lp.flags == fl && lp.alpha == al) return false;
+        lp.width = w; lp.height = h; lp.x = x; lp.y = y; lp.flags = fl; lp.alpha = al;
+        return true;
+    }
+
+    private void put(boolean vol, boolean visible) {
+        if (added && place(vol, visible)) try { wm.updateViewLayout(root, lp); } catch (Throwable ignored) {}
+    }
+
+    private void show() {
+        if (!attach()) return;
+        ui.removeCallbacks(rest);
+        boolean standing = shown && !hiding, first = !shown;
+        hiding = false;
+        shown = true;
+        if (!standing) {
+            root.animate().cancel();
+            root.setTranslationY(0);
+            root.setAlpha(1f);
+        }
+        if (first && callUp) {                                     // calls drop in; the volume is simply there
+            root.setTranslationY(-px(H_CALL));
+            root.animate().translationY(0).setDuration(260).setInterpolator(new DecelerateInterpolator(2f)).start();
+        }
+        put(!callUp, true);
     }
 
     private void hide() {
-        if (!added) return;
-        root.animate().translationY(-(lp == null ? px(H_VOL) : lp.height)).setDuration(220).withEndAction(new Runnable() {
+        if (!shown || hiding) return;
+        hiding = true;
+        android.view.ViewPropertyAnimator out = root.animate();
+        if (glassLast) out.alpha(0f).setDuration(120); else out.translationY(-px(H_CALL)).setDuration(220);
+        out.withEndAction(new Runnable() {
             @Override public void run() {
-                if (callUp || volUp) { root.setTranslationY(0); return; }       // came back meanwhile
-                try { wm.removeView(root); } catch (Throwable ignored) {}
-                added = false;
+                hiding = false;
+                shown = false;
+                put(glassLast, false);
+                ui.postDelayed(rest, 300);
             }
         }).start();
     }
 
+    /** Out of sight: gets the volume capsule ready for the next key press. */
+    private final Runnable rest = new Runnable() {
+        @Override public void run() {
+            if (shown || !attach()) return;
+            glassLast = true;
+            content(true);
+            lookBehind(false);
+            put(true, false);
+            root.setTranslationY(0);
+            root.setAlpha(1f);
+        }
+    };
+
     void destroy() {
-        callUp = volUp = false;
+        dead = true;                                            // a late volume message must not put the window up again
+        callUp = volUp = shown = false;
         ui.removeCallbacksAndMessages(null);
+        root.animate().cancel();
         if (added) try { wm.removeView(root); } catch (Throwable ignored) {}
         added = false;
     }
@@ -423,7 +536,7 @@ final class TopBanner {
             boolean dark = Theme.dark;
             track.setColor(dark ? 0x3DFFFFFF : 0x2E000000);
             fill.setColor(dark ? 0xFFFFFFFF : 0xFF1D1D1F);
-            float h = 14, y = (getHeight() - h) / 2f, w = getWidth();
+            float h = 16, y = (getHeight() - h) / 2f, w = getWidth();
             r.set(0, y, w, y + h);
             c.drawRoundRect(r, h / 2f, h / 2f, track);
             if (shown <= 0.001f) return;
@@ -437,41 +550,50 @@ final class TopBanner {
      * thin rim that is bright above and fades below. Opaque, so the unit's own box never shows through.
      */
     private static final class Glass extends View {
-        private static final float GR = 28;
+        private float gr = R_VOL;
+        private android.graphics.Bitmap scene;
+        private boolean drawnDark;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG),
-                rim = new Paint(Paint.ANTI_ALIAS_FLAG), shadow = new Paint(Paint.ANTI_ALIAS_FLAG),
-                plate = new Paint(Paint.ANTI_ALIAS_FLAG);
+                rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF card = new RectF();
         private final Path clip = new Path();
         private android.graphics.Bitmap blurred, from;
         private int fromX, fromY;
-        private boolean darkFor;
 
         Glass(Context c) {
             super(c);
             setLayerType(LAYER_TYPE_SOFTWARE, null);
             rim.setStyle(Paint.Style.STROKE);
             rim.setStrokeWidth(1.6f);
-            shadow.setColor(0x55000000);
-            shadow.setMaskFilter(new android.graphics.BlurMaskFilter(7, android.graphics.BlurMaskFilter.Blur.NORMAL));
         }
+
+        /** The picture around the capsule; null = not to be had, then the card has the unit's own outline. */
+        void behind(android.graphics.Bitmap b) {
+            scene = b;
+            gr = b == null ? R_VOL : H_VOL / 2f;
+            invalidate();
+        }
+
+        boolean capsule() { return scene != null; }
+
+        void theme() { if (drawnDark != Theme.dark) invalidate(); }
 
         /** Cuts the part of the wallpaper under the card (screen x, y) and blurs it, once per wallpaper. */
         void backdrop(android.graphics.Bitmap w, int x, int y) {
-            if (w == from && x == fromX && y == fromY && blurred != null && darkFor == Theme.dark) return;
-            from = w; fromX = x; fromY = y; darkFor = Theme.dark;
+            if (w == from && x == fromX && y == fromY && blurred != null) return;
+            from = w; fromX = x; fromY = y;
             blurred = null;
             if (w != null && !w.isRecycled()) try {
                 android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
                 float sw = dm.widthPixels, sh = dm.heightPixels;
                 float k = Math.max(sw / w.getWidth(), sh / w.getHeight());          // the wallpaper fills the screen
                 float ox = (w.getWidth() * k - sw) / 2f, oy = (w.getHeight() * k - sh) / 2f;
-                int bw = W_VOL / 10, bh = Math.max(1, (H_VOL - VOL_DROP) / 10);
+                int bw = W_VOL / 10, bh = Math.max(1, H_VOL / 10);
                 android.graphics.Bitmap small = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.ARGB_8888);
                 Canvas c = new Canvas(small);
-                float cardH = (H_VOL - VOL_DROP) * Fit.scale;
+                float cardH = H_VOL * Fit.scale;
                 c.scale(bw / (W_VOL * Fit.scale), bh / Math.max(1f, cardH));
-                c.translate(-x - ox, -(y + VOL_DROP * Fit.scale) - oy);
+                c.translate(-x - ox, -y - oy);
                 c.scale(k, k);
                 Paint fp = new Paint(Paint.FILTER_BITMAP_FLAG);
                 if (android.os.Build.VERSION.SDK_INT >= 26 && w.getConfig() == android.graphics.Bitmap.Config.HARDWARE)
@@ -490,20 +612,14 @@ final class TopBanner {
 
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight();
-            boolean dark = Theme.dark;
-            // Square plate over the TW volume box (y = 0 .. H_NATIVE). Rounded glass alone left its corner
-            // cut-outs and a short bottom edge open, so the unit's icons/border showed through.
-            plate.setColor(dark ? 0xFF2A2A30 : 0xFFC9CCD3);
-            c.drawRect(0, 0, w, Math.min(h, H_NATIVE), plate);
-
-            float top = Math.min(h, VOL_DROP);
-            card.set(0, top, w, h);
-            c.save();
-            c.translate(0, 4);
-            c.drawRoundRect(card, GR, GR, shadow);
-            c.restore();
+            boolean dark = drawnDark = Theme.dark;
+            float top = 0;
+            card.set(0, 0, w, h);                       // no shadow: nothing outside the unit's own outline
+            p.setShader(null);
+            p.setColor(0xFF000000);                     // a bitmap takes the paint's alpha: it must be full
+            if (scene != null) c.drawBitmap(scene, null, card, p);
             clip.reset();
-            clip.addRoundRect(card, GR, GR, Path.Direction.CW);
+            clip.addRoundRect(card, gr, gr, Path.Direction.CW);
             c.save();
             c.clipPath(clip);
             p.setColor(dark ? 0xFF2A2A30 : 0xFFC9CCD3);                  // solid base: nothing ever shows through
@@ -527,7 +643,7 @@ final class TopBanner {
             c.restore();
             card.inset(0.8f, 0.8f);
             rim.setShader(new LinearGradient(0, top, 0, h, dark ? 0x80FFFFFF : 0xE6FFFFFF, dark ? 0x14FFFFFF : 0x40FFFFFF, Shader.TileMode.CLAMP));
-            c.drawRoundRect(card, GR - 1, GR - 1, rim);
+            c.drawRoundRect(card, gr - 1, gr - 1, rim);
         }
     }
 

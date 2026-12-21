@@ -31,17 +31,70 @@ final class BtMusic {
     static final int PLAY = 0x44, PAUSE = 0x46, NEXT = 0x4B, PREV = 0x4C;
 
     private Object avrcp;   // android.bluetooth.BluetoothAvrcpController (hidden class), via reflection
+    private boolean stopped;
+    private Object sink;    // android.bluetooth.BluetoothA2dpSink (hidden class): the phone's sound coming in
 
     void start(Context c) {
         try {
             BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
             if (a == null) return;
             a.getProfileProxy(c.getApplicationContext(), new BluetoothProfile.ServiceListener() {
-                @Override public void onServiceConnected(int profile, BluetoothProfile proxy) { avrcp = proxy; }
+                @Override public void onServiceConnected(int profile, BluetoothProfile proxy) { if (stopped) release(profile, proxy); else avrcp = proxy; }
                 @Override public void onServiceDisconnected(int profile) { avrcp = null; }
             }, 12 /* AVRCP_CONTROLLER */);
+            a.getProfileProxy(c.getApplicationContext(), new BluetoothProfile.ServiceListener() {
+                @Override public void onServiceConnected(int profile, BluetoothProfile proxy) { if (stopped) release(profile, proxy); else sink = proxy; }
+                @Override public void onServiceDisconnected(int profile) { sink = null; }
+            }, 11 /* A2DP_SINK */);
         } catch (Exception e) {
             Log.w(TAG, "avrcp proxy", e);
+        }
+    }
+
+    /** The screen is gone: let go of the Bluetooth service, or every rebuilt screen would keep two more links open. */
+    void stop() {
+        stopped = true;
+        release(12, avrcp);
+        release(11, sink);
+        avrcp = null;
+        sink = null;
+    }
+
+    private static void release(int profile, Object proxy) {
+        try { if (proxy != null) BluetoothAdapter.getDefaultAdapter().closeProfileProxy(profile, (BluetoothProfile) proxy); } catch (Throwable ignored) {}
+    }
+
+    private static BluetoothDevice phone(Object proxy) {
+        List<BluetoothDevice> devs = ((BluetoothProfile) proxy).getConnectedDevices();
+        return devs == null || devs.isEmpty() ? null : devs.get(0);
+    }
+
+    /** Is the phone sending sound right now? False too when this unit can't say. */
+    boolean streaming() {
+        Object p = sink;
+        if (p == null) return false;
+        try {
+            BluetoothDevice d = phone(p);
+            return d != null && Boolean.TRUE.equals(p.getClass().getMethod("isA2dpPlaying", BluetoothDevice.class).invoke(p, d));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** The song Android's Bluetooth remembers from the phone, as {title, artist}; null when it has none. */
+    String[] song() {
+        Object p = avrcp;
+        if (p == null) return null;
+        try {
+            BluetoothDevice d = phone(p);
+            if (d == null) return null;
+            Object o = p.getClass().getMethod("getMetadata", BluetoothDevice.class).invoke(p, d);
+            if (!(o instanceof android.media.MediaMetadata)) return null;
+            android.media.MediaMetadata m = (android.media.MediaMetadata) o;
+            String t = m.getString(android.media.MediaMetadata.METADATA_KEY_TITLE), a = m.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
+            return t == null || t.trim().isEmpty() ? null : new String[]{t.trim(), a == null ? "" : a.trim()};
+        } catch (Throwable t) {
+            return null;
         }
     }
 
@@ -69,21 +122,22 @@ final class BtMusic {
 
     private static final java.util.concurrent.ExecutorService LOOK = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private String lastQuery;
-    private long lastTried;
-    private volatile boolean lastFound;
+    /** The song wanted now. Read by the worker, so songs skipped past are not looked up at all. */
+    private volatile String lastQuery;
+    private volatile long retryAt;
 
     void lookup(final String title, final String term, final String fallbackTerm, final int size, final ArtListener l) {
         if (term == null || term.trim().isEmpty()) return;
         long now = System.currentTimeMillis();
-        if (term.equals(lastQuery) && (lastFound || now - lastTried < 60_000L)) return;   // failed: again after a minute
+        if (term.equals(lastQuery) && now < retryAt) return;
         lastQuery = term;
-        lastTried = now;
-        lastFound = false;
+        retryAt = now + 60_000L;                             // no internet: again after a minute
         LOOK.execute(new Runnable() {
             @Override public void run() {
+                if (!term.equals(lastQuery)) return;           // skipped past already: don't keep the new song waiting
                 Bitmap art = null;
                 long dur = 0;
+                boolean trouble = false;
                 try {
                     JSONObject song = null;
                     for (String country : new String[]{"&country=IN", ""}) {          // the Indian store first
@@ -118,6 +172,7 @@ final class BtMusic {
                         }
                     }
                 } catch (Exception e) {
+                    trouble = true;
                     Log.w(TAG, "itunes lookup: " + e);
                 }
                 if (dur == 0 || art == null) {                                    // not on iTunes: Deezer
@@ -135,7 +190,8 @@ final class BtMusic {
                         } catch (Exception ignored) {}
                     }
                 }
-                lastFound = dur > 0;
+                // found, or the catalogues answered that they don't have it: no need to ask again soon
+                if ((dur > 0 || !trouble) && term.equals(lastQuery)) retryAt = System.currentTimeMillis() + 3_600_000L;
                 final Bitmap fa = art;
                 final long fd = dur;
                 ui.post(new Runnable() { @Override public void run() { l.onArt(title, fa, fd); } });
