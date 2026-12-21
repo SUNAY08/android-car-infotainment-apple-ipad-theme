@@ -534,14 +534,32 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Music is heard, but no app on the unit has a player running: then it is the phone. (This unit's Bluetooth plays
+     * the sound itself and doesn't tell apps; after a restart of the theme YouTube Music's paused song was shown.)
+     */
+    private boolean onlyPhoneSounds() {
+        if (Build.VERSION.SDK_INT < 26) return false;
+        try {
+            for (android.media.AudioPlaybackConfiguration p : audio.getActivePlaybackConfigurations()) {
+                int u = p.getAudioAttributes().getUsage();
+                if (u == android.media.AudioAttributes.USAGE_MEDIA || u == android.media.AudioAttributes.USAGE_GAME || u == android.media.AudioAttributes.USAGE_UNKNOWN) return false;
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private long btAskedAt = -60_000;
     private int btAsks;
+    private String btLook;
 
     private void btSongFromUnit(String title, String artist) {
-        if (isDestroyed() || !btPlaying || btTitle != null || title.isEmpty()) return;
+        if (isDestroyed() || !btPlaying || (btTitle != null && !btGuess) || title.isEmpty()) return;
+        if (title.equals(btTitle)) { btGuess = false; return; }  // the saved song was right: its position stays
         if (title.equals(stashTitle)) return;                   // left over from before the phone went away: may not be this song
         newBtSong(title, artist);
-        btGuess = true;                                         // whatever the phone itself says next replaces it
         repickSource();
     }
 
@@ -571,9 +589,12 @@ public class MainActivity extends Activity {
         boolean sound = audio.isMusicActive();
         PlaybackState s = controller == null || isBt(controller) ? null : controller.getPlaybackState();
         boolean appPlays = s != null && (s.getState() == PlaybackState.STATE_PLAYING || s.getState() == PlaybackState.STATE_BUFFERING);
+        boolean phoneSound = sound && !appPlays && (bt.streaming() || onlyPhoneSounds());
+        String look = "sound " + sound + ", phone streaming " + phoneSound + ", app plays " + appPlays + ", known playing " + btPlaying;
+        if (!look.equals(btLook)) { btLook = look; android.util.Log.i("GlassHome", "bt check: " + look); }
         if (appPlays) return;                                   // music from the unit itself: not the phone's turn
         boolean changed = false;
-        if (!btPlaying && sound && bt.streaming()) { setBtPlaying(true); changed = true; }      // its "playing" was missed
+        if (!btPlaying && phoneSound && !navVoiceWindow()) { setBtPlaying(true); changed = true; }      // its "playing" was missed
         else if (btPlaying && btTitle == null && !sound) { setBtPlaying(false); changed = true; }
         if (btPlaying && (btTitle == null || btGuess || force)) {
             String[] song = bt.song();
@@ -581,7 +602,7 @@ public class MainActivity extends Activity {
             if (song != null) newBtSong(song[0], song[1]);
             else if (btTitle == null) restoreBtSong();
             // (this unit's Android keeps no song for bt.song(): its own Bluetooth app does)
-            if (btTitle == null && now - btAskedAt >= (btAsks < 5 ? 3000 : 30_000)) { btAskedAt = now; btAsks++; tw.askSong(); }
+            if ((btTitle == null || btGuess) && btAsks < 3 && now - btAskedAt >= 6000 && tw.askSong()) { btAskedAt = now; btAsks++; }
             changed |= btTitle != null && !btTitle.equals(before);
         }
         if (btTitle != null) {
@@ -1393,7 +1414,7 @@ public class MainActivity extends Activity {
             Welcome.showBrand = false;
             if (i != null) {
                 i = new Intent(i);
-                for (String k : new String[]{"democall", "demovol", "twvol", "renderwalls", "wx", "night", "who"}) i.removeExtra(k);
+                for (String k : new String[]{"democall", "demovol", "twvol", "renderwalls", "wx", "night", "who", "musiclay"}) i.removeExtra(k);
             }
         }
         if (i != null && i.hasExtra("democall") && banner != null) {   // test: --ei democall <Tw state> [--es who Name]
@@ -1420,6 +1441,7 @@ public class MainActivity extends Activity {
             testWx = code >= 0;
             if (testWx && weatherLayer != null) weatherLayer.set(code, !i.getBooleanExtra("night", false));
         }
+        if (i != null && i.hasExtra("musiclay")) { testLay = i.getIntExtra("musiclay", 0); layMusic(true); }
         String sc = i == null ? null : i.getStringExtra("screen");
         if ("phone".equals(sc)) showPhone();
         else if ("nav".equals(sc)) show(navScreen.view);
@@ -2813,6 +2835,7 @@ public class MainActivity extends Activity {
         v.setOrientation(LinearLayout.VERTICAL);
         musicBg = new Mesh.Bg();                     // Apple Music style: the cover's colours, slowly moving
         v.setBackground(musicBg);
+        musicPage = v;
         v.setClickable(true);
         v.addView(statusBar(), new LinearLayout.LayoutParams(-1, Ui.dp(64)));
         LinearLayout body = new LinearLayout(this);
@@ -2824,7 +2847,7 @@ public class MainActivity extends Activity {
         body.addView(col, lp(0, -1, 1));
 
         // source line: equalizer bars, "Bluetooth" / app name, open the app
-        LinearLayout srcRow = new LinearLayout(this);
+        srcRow = new LinearLayout(this);
         srcRow.setGravity(Gravity.CENTER);
         eq2 = new MusicUi.EqBars(this);
         srcRow.addView(eq2, sized(18, 16));
@@ -2891,10 +2914,8 @@ public class MainActivity extends Activity {
 
         FrameLayout stage = new FrameLayout(this);
         col.addView(stage, lp(-1, 0, 1));
-        listView2 = buildQueueView();
-        stage.addView(listView2, new FrameLayout.LayoutParams(-1, -1));
-        lyricsRow = buildLyricsView();
-        stage.addView(lyricsRow, new FrameLayout.LayoutParams(-1, -1));
+        buildQueueView();
+        buildLyricsView();
         allRow = new LinearLayout(this);                // cover | lyrics | Up Next, all at once
         allRow.setGravity(Gravity.CENTER_VERTICAL);
         allRow.setPadding(Ui.dp(24), Ui.dp(6), Ui.dp(4), Ui.dp(6));
@@ -2978,13 +2999,17 @@ public class MainActivity extends Activity {
         vl.rightMargin = Ui.dp(14);
         volPill.addView(volume, vl);
 
+        titleTv2.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View x, int l, int t, int r, int b, int ol, int ot, int or, int ob) { x.post(new Runnable() { @Override public void run() { placeHero(); } }); }
+        });
+        musicLay = 0;
+        arrangeMusic();
         setMusicView(3);                                // always opens on everything together: cover, lyrics and Up Next
         v.addView(pageDots(true), new LinearLayout.LayoutParams(-1, Ui.dp(12)));
         addDock(v, 2);
         return v;
     }
 
-    private View listView2, lyricsRow;
     private LinearLayout allRow;
     private TextView scriptBtn;
     private String lyTitle, lyArtist;
@@ -3021,19 +3046,115 @@ public class MainActivity extends Activity {
         return sw;
     }
 
-    /** 1 = Up Next, 2 = Lyrics, 3 = cover, lyrics and Up Next together. The album-art strip is gone. */
+    /** 2 = lyrics (Up Next left out), 3 = everything there is for this song. What has nothing to show takes no room. */
     private void setMusicView(int mode) {
-        if (mode != 2) mode = 3;                        // only two views now: 3 = all together, 2 = lyrics
-        getSharedPreferences("music", MODE_PRIVATE).edit().putInt("view4", mode).apply();
-        arrangeMusic(mode == 3);
-        listView2.setVisibility(mode == 1 ? View.VISIBLE : View.GONE);
-        lyricsRow.setVisibility(mode == 2 ? View.VISIBLE : View.GONE);
-        allRow.setVisibility(mode == 3 ? View.VISIBLE : View.GONE);
-        swAll.setBackground(mode == 3 ? new Ui.Glass(Ui.dp(22), 0x59FFFFFF) : null);
-        swList.setBackground(mode == 1 ? new Ui.Glass(Ui.dp(22), 0x59FFFFFF) : null);
-        swLyrics.setBackground(mode == 2 ? new Ui.Glass(Ui.dp(22), 0x59FFFFFF) : null);
-        if (upNextToggle != null) upNextToggle.setVisibility(mode == 3 ? View.VISIBLE : View.GONE);   // the list view is already wide
-        if (mode == 2 || mode == 3) lyricsView.invalidate();
+        musicMode = mode == 2 ? 2 : 3;
+        getSharedPreferences("music", MODE_PRIVATE).edit().putInt("view4", musicMode).apply();
+        swAll.setBackground(musicMode == 3 ? new Ui.Glass(Ui.dp(22), 0x59FFFFFF) : null);
+        swLyrics.setBackground(musicMode == 2 ? new Ui.Glass(Ui.dp(22), 0x59FFFFFF) : null);
+        layMusic(true);
+    }
+
+    // ---- the page follows the song: cover + lyrics + Up Next, or without the ones this song doesn't have
+
+    private static final int LAY_ALL = 1, LAY_QUEUE = 2, LAY_LYRICS = 3, LAY_ART = 4;
+    private int musicMode = 3, musicLay;
+    /** Test: am start ... --es screen music --ei musiclay <LAY_...>; 0 = what the song really has. */
+    private int testLay;
+    private View heroTouch;
+    private LinearLayout srcRow;
+    /** The playing song's real cover (never the drawn stand-in), and whether it came from a catalogue or from the app. */
+    private Bitmap realArt;
+    private boolean realArtCatalogue;
+    private boolean layPosted;
+    private final Runnable layLater = new Runnable() { @Override public void run() { layPosted = false; applyLay(wantedLay()); } };
+
+    private int wantedLay() {
+        if (testLay != 0) return testLay;
+        boolean q = musicMode == 3 && !upcoming.isEmpty(), l = lyricsView.hasLines();
+        return q ? (l ? LAY_ALL : LAY_QUEUE) : l ? LAY_LYRICS : LAY_ART;
+    }
+
+    /**
+     * Something new to show appears at once. Something that went away is given a moment: between two songs the queue is
+     * empty for a second and the next lyrics are still being looked up, and the page must not jump back and forth.
+     */
+    private void layMusic(boolean now) {
+        if (allRow == null || lyricsView == null || queuePanel2 == null || heroTouch == null) return;
+        if (swAll != null) ((View) swAll.getParent()).setVisibility(upcoming.isEmpty() ? View.INVISIBLE : View.VISIBLE);   // nothing to switch
+        int want = wantedLay();
+        boolean hadQ = musicLay == LAY_ALL || musicLay == LAY_QUEUE, hadL = musicLay == LAY_ALL || musicLay == LAY_LYRICS;
+        boolean q = want == LAY_ALL || want == LAY_QUEUE, l = want == LAY_ALL || want == LAY_LYRICS;
+        if (want == musicLay || now || musicLay == 0 || ((q || !hadQ) && (l || !hadL))) {
+            ui.removeCallbacks(layLater);
+            layPosted = false;
+            if (want == musicLay) showHero(); else applyLay(want);
+        } else if (!layPosted) {
+            layPosted = true;
+            ui.postDelayed(layLater, hadL && !l && lyricsPending ? 4000 : 1200);
+        }
+    }
+    private boolean lyricsPending;
+
+    private void applyLay(int lay) {
+        if (lay == musicLay) { showHero(); return; }
+        boolean first = musicLay == 0;
+        musicLay = lay;
+        resetUpNext();
+        boolean q = lay == LAY_ALL || lay == LAY_QUEUE, l = lay == LAY_ALL || lay == LAY_LYRICS;
+        lyricsView.setVisibility(l ? View.VISIBLE : View.GONE);
+        lyricsView.setTextDp(q ? 31 : 40);
+        lyricsView.setPadding(Ui.dp(q ? 30 : 44), 0, Ui.dp(q ? 14 : 30), 0);
+        queuePanel2.setVisibility(q ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams ql = (LinearLayout.LayoutParams) queuePanel2.getLayoutParams();
+        ql.width = l ? Ui.dp(430) : 0;
+        ql.weight = l ? 0 : 1;
+        ql.leftMargin = l ? 0 : Ui.dp(30);
+        queuePanel2.setLayoutParams(ql);
+        ((Columns) queue2).setColumns(l ? 1 : 2);
+        upNextToggle.setVisibility(l ? View.VISIBLE : View.GONE);         // without lyrics the list is wide already
+        showHero();
+        allRow.animate().cancel();
+        if (first) { allRow.setAlpha(1f); return; }
+        allRow.setAlpha(0f);
+        allRow.animate().alpha(1f).setStartDelay(0).setDuration(320).start();
+    }
+
+    /** The cover on the music page moves while the song plays. In the shared build it rests while driving; the owner's own car keeps it. */
+    private void liveCover() {
+        if (musicBg != null) musicBg.setLive(ccPlaying && !(driving && isRelease()));
+    }
+    private boolean driving;
+
+    private void placeHero() {
+        int y = 0;                                       // the title's top on the page
+        for (View x = titleTv2; x != null && x != musicPage; x = x.getParent() instanceof View ? (View) x.getParent() : null) y += x.getTop();
+        if (y > 0) musicBg.setHeroBox(Ui.dp(12), y - Ui.dp(8), Ui.dp(540));
+    }
+    private View musicPage;
+
+    /** No lyrics and nothing up next: the cover fills the page behind the buttons. Without a real cover it stays a card. */
+    private void showHero() {
+        if (musicBg == null || heroTouch == null) return;
+        boolean full = musicLay == LAY_ART && realArt != null;
+        heroTouch.setVisibility(full ? View.VISIBLE : View.GONE);
+        artView2.setVisibility(full ? View.GONE : View.VISIBLE);
+        allRow.setGravity(musicLay == LAY_ART ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
+        Bitmap b = full ? realArt : null;
+        if (full && realArt == lastShown && stickArt != null && Math.min(realArt.getWidth(), realArt.getHeight()) < 700 && ccTitle != null) {
+            Bitmap big = ArtCache.large(this, ArtCache.key(ccTitle, ccArtist), nowArtUri, ccTitle, ccArtist, realArtCatalogue,
+                    realArt, new Runnable() { @Override public void run() { showHero(); } });
+            if (big != null) b = big;
+        }
+        // the whole cover, from the top edge down to the song's name; the player's name moves aside to make room
+        View sw = (View) swAll.getParent();
+        if (sw.getVisibility() != View.VISIBLE) sw.setVisibility(full ? View.GONE : View.INVISIBLE);
+        srcRow.setGravity(full ? Gravity.END | Gravity.CENTER_VERTICAL : Gravity.CENTER);
+        srcRow.setPadding(0, 0, full ? Ui.dp(8) : 0, 0);
+        srcRow.setVisibility(full && sw.getVisibility() == View.VISIBLE ? View.INVISIBLE : View.VISIBLE);
+        placeHero();
+        musicBg.setCover(realArt, b);
+        liveCover();
     }
 
     private boolean upNextBig;
@@ -3046,7 +3167,7 @@ public class MainActivity extends Activity {
      * fade on GPU layers, so it runs at the screen's full frame rate instead of re-measuring every frame.
      */
     private void setUpNextBig(final boolean big) {
-        if (big == upNextBig || allRow == null || queuePanel2 == null || queuePanel2.getParent() != allRow
+        if (musicLay != LAY_ALL || big == upNextBig || allRow == null || queuePanel2 == null || queuePanel2.getParent() != allRow
                 || allRow.getVisibility() != View.VISIBLE) return;
         upNextBig = big;
         upNextToggle.setText(big ? "Less" : "See All");
@@ -3156,27 +3277,33 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** The cover, the lyrics and the Up Next card are shared: moved into the all-in-one row, or back to their own views. */
-    private void arrangeMusic(boolean all) {
-        resetUpNext();
+    /** Puts the cover, the lyrics and the Up Next card into the one row; applyLay shows what the song has. */
+    private void arrangeMusic() {
         for (View x : new View[]{artView2, lyricsView, queuePanel2}) {
             if (x.getParent() != null) ((ViewGroup) x.getParent()).removeView(x);
         }
-        if (all) {
-            allRow.addView(artView2, new LinearLayout.LayoutParams(-2, -1));
-            LinearLayout.LayoutParams ll = lp(0, -1, 1);
-            allRow.addView(lyricsView, ll);
-            lyricsView.setPadding(Ui.dp(30), 0, Ui.dp(14), 0);
-            allRow.addView(queuePanel2, sized(430, -1));
-        } else {
-            ((LinearLayout) listView2).addView(artView2, 0, new LinearLayout.LayoutParams(-2, -1));
-            LinearLayout.LayoutParams pl = lp(0, -1, 1);
-            pl.leftMargin = Ui.dp(30);
-            ((LinearLayout) listView2).addView(queuePanel2, pl);
-            lyricsView.setPadding(Ui.dp(36), 0, Ui.dp(24), 0);
-            ((LinearLayout) lyricsRow).addView(lyricsView, lp(0, -1, 1));
-        }
+        allRow.addView(artView2, new LinearLayout.LayoutParams(-2, -1));
+        allRow.addView(lyricsView, lp(0, -1, 1));
+        allRow.addView(queuePanel2, sized(430, -1));
+        heroTouch = new View(this);                      // the full-page cover takes the same taps and swipes as the small one
+        heroTouch.setOnTouchListener(coverTouch);
+        heroTouch.setVisibility(View.GONE);
+        allRow.addView(heroTouch, lp(0, -1, 1));
     }
+
+    /** On the cover: tap = play / pause, swipe = next / previous. */
+    private final View.OnTouchListener coverTouch = new View.OnTouchListener() {
+        private float x0;
+        @Override public boolean onTouch(View x, MotionEvent e) {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { x0 = e.getX(); return true; }
+            if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                float dx = e.getX() - x0;
+                if (dx < -Ui.dp(50)) media(2); else if (dx > Ui.dp(50)) media(0); else media(1);
+                return true;
+            }
+            return true;
+        }
+    };
 
     /** Big cover on the left, the song's words on the right, scrolling in time like Apple Music. */
     private View buildLyricsView() {
@@ -3250,11 +3377,15 @@ public class MainActivity extends Activity {
         lyricsScriptKey = Lyrics.keyFor(this, "");
         final String forTitle = title;
         lyricsView.setMessage("Looking for lyrics\u2026");
+        lyricsPending = true;
+        layMusic(false);
         sungLines = null;
         Lyrics.fetch(this, key, title, artist, nowDur, new Lyrics.Callback() {
             @Override public void onLyrics(String k, List<Lyrics.Line> lines, boolean synced) {
                 if (!k.equals(lyricsKey)) return;                  // the song changed meanwhile
                 lyricsView.setLines(lines, synced);
+                lyricsPending = false;
+                layMusic(false);
                 sungLines = synced ? lines : null;
                 if (widgets != null) widgets.refresh(HomeWidgets.LYRICS);
                 if (lines != null && !lines.isEmpty()) lyricsFoundFor = forTitle;
@@ -3274,18 +3405,7 @@ public class MainActivity extends Activity {
         });
         artView2.setClipToOutline(true);
         artView2.setElevation(Ui.dp(24));                     // floats well above the page
-        artView2.setOnTouchListener(new View.OnTouchListener() {
-            private float x0;
-            @Override public boolean onTouch(View x, MotionEvent e) {
-                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { x0 = e.getX(); return true; }
-                if (e.getActionMasked() == MotionEvent.ACTION_UP) {
-                    float dx = e.getX() - x0;
-                    if (dx < -Ui.dp(50)) media(2); else if (dx > Ui.dp(50)) media(0); else media(1);
-                    return true;
-                }
-                return true;
-            }
-        });
+        artView2.setOnTouchListener(coverTouch);
         row.addView(artView2, new LinearLayout.LayoutParams(-2, -1));
 
         LinearLayout panel = card(LinearLayout.VERTICAL, 10);
@@ -4013,6 +4133,8 @@ public class MainActivity extends Activity {
             }
             lastFixAt = SystemClock.elapsedRealtime();
             float kmh = l.hasSpeed() ? l.getSpeed() * 3.6f : 0f;
+            boolean d = driving ? kmh > 2f : kmh > 6f;               // (parked GPS wobbles by a few km/h)
+            if (d != driving) { driving = d; liveCover(); }
             if (kmh < 3f) kmh = 0f;
             setSpeed(Math.round(kmh) + " km/h");
         }
@@ -4471,6 +4593,7 @@ public class MainActivity extends Activity {
         }
         ((View) queueHead1.getParent()).setVisibility(next.isEmpty() ? View.GONE : View.VISIBLE);
         setCardBig(next.isEmpty());
+        layMusic(false);
     }
 
     // ------------------------------------------------------------ home music card: big cover when there's no Up Next
@@ -4680,9 +4803,14 @@ public class MainActivity extends Activity {
     private Bitmap stickArt;
     /** Lyrics already found for this title: a later, poorer update about the same song must not throw them away. */
     private String lyricsFoundFor, lyricsScriptKey;
+    private static final long COVER_WAIT = 4000;
+    private long coverWaitAt = -COVER_WAIT;
+    private Bitmap lastShown;
+    private final Runnable coverWaitOver = new Runnable() { @Override public void run() { refreshMusic(); } };
 
     private void showMusic(String title, String artist, Bitmap art, boolean playing, String forcedSource) {
         String main, sub;
+        final boolean appArt = art != null || nowArtUri != null;       // the player gave a picture (Bluetooth never does)
         if (title == null) {
             boolean nameless = btPlaying && (controller == null || isBt(controller));      // the phone plays, but hasn't said what
             main = nameless ? BT_NAMELESS : "Not playing";
@@ -4700,6 +4828,7 @@ public class MainActivity extends Activity {
             if (!song.equals(stickSong)) {
                 int oldGen = stickArt == null ? 0 : stickArt.getGenerationId();
                 stickSong = song;
+                coverWaitAt = SystemClock.elapsedRealtime();
                 stickSub = sub;
                 stickArt = null;
                 stickUri = null;
@@ -4718,20 +4847,30 @@ public class MainActivity extends Activity {
         }
         String srcKey = forcedSource != null ? forcedSource : (controller == null ? "" : controller.getPackageName());
         int artGen = art == null ? 0 : art.getGenerationId();
-        String stamp = main + "\n" + sub + "\n" + playing + "\n" + srcKey + "\n" + artGen + "\n" + (title == null);
+        // A new song's cover comes a moment after its name (Spotify: up to a second or two). Until then the page stays as it
+        // was, instead of flashing a stand-in picture first. No cover after that: the one stand-in.
+        long waited = SystemClock.elapsedRealtime() - coverWaitAt;
+        final boolean wait = title != null && art == null && lastShown != null && waited < COVER_WAIT;
+        ui.removeCallbacks(coverWaitOver);
+        if (wait) ui.postDelayed(coverWaitOver, COVER_WAIT - waited + 50);
+        String stamp = main + "\n" + sub + "\n" + playing + "\n" + srcKey + "\n" + artGen + "\n" + (title == null) + wait;
         if (stamp.equals(shownStamp)) return;
         shownStamp = stamp;
         titleTv.setText(main);
         artistTv.setText(sub);
         // one cover for every view (they all scale it): it used to be drawn again at 5 sizes on each update
-        final Bitmap shown = art != null ? art : placeholder(title, Ui.dp(320), forcedSource);
+        final Bitmap shown = art != null ? art : wait ? lastShown : placeholder(title, Ui.dp(320), forcedSource);
+        final boolean real = wait ? realArt != null : art != null;
+        lastShown = title == null ? null : shown;
         artView.setImageBitmap(shown);
         // a real cover is a full square: it casts a shadow. A placeholder app icon has see-through corners and
         // would show the shadow as a box around it, so it gets none.
-        artView.setElevation(art != null ? Ui.dp(10) : 0);
-        if (artView2 != null) artView2.setElevation(art != null ? Ui.dp(24) : 0);
-        if (artView3 != null) artView3.setElevation(art != null ? Ui.dp(24) : 0);
-        if (playing && title != null) {
+        artView.setElevation(real ? Ui.dp(10) : 0);
+        if (artView2 != null) artView2.setElevation(real ? Ui.dp(24) : 0);
+        if (artView3 != null) artView3.setElevation(real ? Ui.dp(24) : 0);
+        if (wait) {
+            // the home screen's colours wait for the cover too
+        } else if (playing && title != null) {
             Bitmap big = shown;
             themeFrom(big, title + "|" + (art != null ? art.getGenerationId() : 0));
         } else {
@@ -4760,10 +4899,15 @@ public class MainActivity extends Activity {
             boolean ask = title == null && playing;            // the phone plays, no name yet
             artistTv2.setText(ask ? "Tap here to get the song name" : sub);
             for (TextView x : new TextView[]{titleTv2, artistTv2}) { x.setOnClickListener(ask ? askPhoneAgain : null); x.setClickable(ask); }
-            if (musicBg != null) { musicBg.mesh.setArt(title == null ? null : art != null ? art : nowArt); musicBg.invalidateSelf(); }
+            if (musicBg != null && !wait) { musicBg.mesh.setArt(title == null ? null : art != null ? art : nowArt); musicBg.invalidateSelf(); }
             artView2.setImageBitmap(shown);
             if (artView3 != null) artView3.setImageBitmap(shown);
-            if (title != null) loadLyrics(title, sub); else { lyricsKey = null; lyricsFoundFor = null; stickSong = null; if (lyricsView != null) lyricsView.setMessage("Lyrics will appear here when a song plays"); }
+            if (title != null) loadLyrics(title, sub); else { lyricsKey = null; lyricsFoundFor = null; stickSong = null; if (lyricsView != null) lyricsView.setMessage("Lyrics will appear here when a song plays"); lyricsPending = false; }
+            if (!wait) {
+                realArt = title == null ? null : art;
+                realArtCatalogue = controller == null || isBt(controller) || !appArt;
+            }
+            layMusic(false);
             playBtn2.set(playing);
             eq2.set(playing);
             String src = forcedSource == null ? "" : forcedSource;

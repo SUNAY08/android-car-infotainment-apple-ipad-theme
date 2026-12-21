@@ -50,6 +50,7 @@ final class Tw {
     private final Context ctx;
     private final Listener listener;
     private IBinder service;
+    private long linkedAt;
     private final SharedPreferences prefs;
 
     Tw(Context c, Listener l) {
@@ -111,6 +112,7 @@ final class Tw {
     private final ServiceConnection conn = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName n, IBinder b) {
             service = b;
+            linkedAt = android.os.SystemClock.elapsedRealtime();
             transact(T_REGISTER_CB, null, null, callback);
             transact(T_GET_CONNECTED, null, null, null);
             transact(46, null, null, null);            // getVolume -> onSystemVolume
@@ -211,9 +213,11 @@ final class Tw {
     void btNext() { transact(25, null, null, null); }
 
     /** Asks the unit's Bluetooth app, which always runs, for the song it last heard from the phone. Answer: onBtSong. */
-    void askSong() {
+    boolean askSong() {
         IBinder sv = service;
-        if (sv == null) return;
+        // The unit's service answers from two threads at once and can fall over when it is asked while it is still busy
+        // with our start (volume, camera, phone): leave it alone for the first seconds.
+        if (sv == null || android.os.SystemClock.elapsedRealtime() - linkedAt < 8000) return false;
         android.os.Bundle b = new android.os.Bundle();
         b.putString("project", "bt");
         b.putString("type", "btinfo");
@@ -224,8 +228,10 @@ final class Tw {
             b.writeToParcel(d, 0);
             sv.transact(67, d, r, 0);                  // extendedInterface(Bundle)
             r.readException();
+            return true;
         } catch (Exception e) {
             Log.w(TAG, "ask song", e);
+            return false;
         } finally {
             d.recycle();
             r.recycle();

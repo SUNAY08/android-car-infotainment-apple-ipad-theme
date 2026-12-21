@@ -8,6 +8,14 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## 1.9
+
+- Music page fills the screen: big lyrics when nothing is up next, or the whole album cover, large and sharp.
+- The song's own cover moves gently behind the music page. It rests while you drive or pause.
+- A new song keeps the last cover until its own is there. Up Next only shows when it has songs.
+- Bluetooth: the right song shows after a restart, and the unit's own service is asked less often.
+- The download is a third smaller: same features, same pictures, a lighter start video.
+
 ## 1.8.4
 
 - Volume card is an iOS-style capsule, ready ahead of time, so the unit's own box no longer flashes up first.

@@ -79,7 +79,7 @@ final class Gearware {
 
     /** The logo (gear, name) on a transparent background, or null if it can't be read. */
     static Bitmap logo(Context c) {
-        return picture(c, "gearware/logo.png");
+        return picture(c, "gearware/logo.webp");
     }
 
     /** Puts the page on top of everything, but under the car-start hello if that is playing. */

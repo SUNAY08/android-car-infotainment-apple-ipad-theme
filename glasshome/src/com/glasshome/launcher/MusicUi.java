@@ -61,33 +61,16 @@ final class MusicUi {
         @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
     };
 
+    /** The one stand-in for songs without a cover, whichever app plays them. */
     static Bitmap art(String seed, int size) {
-        String key = seed + "|" + size;
+        String key = "none|" + size;
         Bitmap hit = ARTS.get(key);
         if (hit != null && !hit.isRecycled()) return hit;
-        hit = makeArt(seed, size);
+        hit = Icons.glyphTile(Glyphs.MUSIC, 0xFFFF375F, size);
         ARTS.put(key, hit);
         return hit;
     }
 
-    private static Bitmap makeArt(String seed, int size) {
-        int[] c = colors(seed);
-        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-        Canvas cv = new Canvas(b);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-        p.setShader(new LinearGradient(0, 0, size, size, c[0], c[1], Shader.TileMode.CLAMP));
-        cv.drawRect(0, 0, size, size, p);
-        p.setShader(new RadialGradient(size * 0.25f, size * 0.2f, size * 0.8f, 0x40FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
-        cv.drawRect(0, 0, size, size, p);
-        p.setShader(null);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(Math.max(1, size / 200f));
-        p.setColor(0x1FFFFFFF);
-        for (float r = size * 0.16f; r < size * 0.75f; r += size * 0.045f) cv.drawCircle(size * 0.5f, size * 0.5f, r, p);
-        float g = size * 0.36f;
-        Glyphs.draw(cv, Glyphs.MUSIC, (size - g) / 2f, (size - g) / 2f, g, 0xE6FFFFFF);
-        return b;
-    }
 
     /** "UFF Full Video | BANG BANG! | Hrithik ..." -> {"UFF", "BANG BANG! · Hrithik ..."} */
     static String[] clean(String title) {

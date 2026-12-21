@@ -26,7 +26,7 @@ import java.util.Map;
  * Appearance. The answer picks the car-start screen: Honda City plays the built-in City video, every other car
  * shows its maker's badge glowing on black. A video in "GlassHome/Startup Video" still beats both.
  *
- * <p>Badges are pictures in assets/brands/&lt;id&gt;.png (transparent PNG, white or chrome badge). The app draws no
+ * <p>Badges are pictures in assets/brands/&lt;id&gt;.webp (transparent, lossless WebP, white or chrome badge). The app draws no
  * badge itself: with no picture for a maker, its name is shown in letter-spaced chrome with the maker's glow colour.
  *
  * <p>One canvas laid out on 1280 x 720 and scaled to the screen, like the Gearware page.
@@ -120,12 +120,12 @@ final class CarPick {
     private static final Map<String, Bitmap> BADGES = new HashMap<>();
     private static final Map<String, Boolean> MISSING = new HashMap<>();
 
-    /** The maker's badge from assets/brands/<id>.png, or null when there is none in this build. */
+    /** The maker's badge from assets/brands/<id>.webp, or null when there is none in this build. */
     static Bitmap badge(Context c, Brand b) {
         if (b == null) return null;
         Bitmap bm = BADGES.get(b.id);
         if (bm != null || MISSING.containsKey(b.id)) return bm;
-        try (java.io.InputStream in = c.getAssets().open("brands/" + b.id + ".png")) {
+        try (java.io.InputStream in = c.getAssets().open("brands/" + b.id + ".webp")) {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inPreferredConfig = Bitmap.Config.ARGB_8888;
             bm = BitmapFactory.decodeStream(in, null, o);

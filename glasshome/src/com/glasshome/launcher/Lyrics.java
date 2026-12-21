@@ -913,6 +913,19 @@ final class Lyrics {
 
         void setClock(Clock c) { clock = c; }
 
+        boolean hasLines() { return lines != null && !lines.isEmpty(); }
+
+        /** Larger words, for when the lyrics have the whole page. */
+        void setTextDp(int dp) {
+            float s = Ui.dp(dp);
+            if (cur.getTextSize() == s) return;
+            cur.setTextSize(s);
+            other.setTextSize(s);
+            laidW = -1;
+            jump = true;
+            invalidate();
+        }
+
         void setMessage(String m) { lines = null; message = m; laidW = -1; invalidate(); }
 
         void setLines(List<Line> l, boolean isSynced) {
