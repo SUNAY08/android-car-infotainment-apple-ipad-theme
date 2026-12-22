@@ -21,7 +21,7 @@ rm -f "$R"/glasshome/assets/welcome-car.png "$R"/glasshome/assets/welcome-intro.
       "$R"/glasshome/assets/maps-key.txt "$R"/glasshome/assets/traffic-key.txt \
       "$R"/glasshome/assets/wallpaper-default.jpg
 rm -rf "$R/glasswalls/assets/picks"
-rm -f "$R/glasshome/assets/music-placeholder.png"     # a picture for the owner's car only; the shared build draws its own
+# music-placeholder.png stays: public builds use it when a song has no cover
 echo "release" > "$R/glasshome/assets/release.txt"
 rm -f release/update.json
 GH_SRC="$R/glasshome" GH_APK="release/Apple-iPad-Theme.apk" GH_BUILD="$R/build" bash build.sh

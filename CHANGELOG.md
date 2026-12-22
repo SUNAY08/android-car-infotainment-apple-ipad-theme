@@ -10,7 +10,7 @@ Each version installs over the one before; nothing needs to be set up again.
 
 ## 1.9.1
 
-- Songs without a cover show a new dark tile with a glowing pink note.
+- Songs without a cover show a pink music-note picture on every music screen.
 
 ## 1.9
 
