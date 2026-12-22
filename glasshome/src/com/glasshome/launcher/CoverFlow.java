@@ -128,7 +128,7 @@ final class CoverFlow extends View {
             tp.setTextAlign(Paint.Align.CENTER);
             c.drawText("Next", size / 2f, size * 0.74f, tp);
         } else {
-            Bitmap src = it.art != null ? it.art : MusicUi.art(it.title, size);   // soft colour tile until the picture arrives
+            Bitmap src = it.art != null ? it.art : MusicUi.art(it.title, size);   // bundled placeholder until the picture arrives
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
             BitmapShader bs = new BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
             Matrix sm = new Matrix();

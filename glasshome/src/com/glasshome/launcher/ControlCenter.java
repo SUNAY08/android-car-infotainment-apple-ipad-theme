@@ -244,7 +244,7 @@ final class ControlCenter {
         title.setText(t == null || t.length() == 0 ? "Not Playing" : t);
         artist.setText(a == null ? "" : a);
         Bitmap b = host.art();
-        if (b != null) art.setImageBitmap(b); else art.setImageBitmap(Icons.glyphTile(Glyphs.MUSIC, 0xFFFF375F, Ui.dp(64)));
+        if (b != null) art.setImageBitmap(b); else art.setImageBitmap(Icons.darkNoteTile(Ui.dp(64)));
         play.set(host.playing() ? Glyphs.PAUSE : Glyphs.PLAY);
         wave.set(host.playing());
         wave.setVisibility(t == null || t.length() == 0 ? View.INVISIBLE : View.VISIBLE);

@@ -981,6 +981,7 @@ public class MainActivity extends Activity {
         RouteHub.restore(this);             // a route picked in "Where to?" survives Glass Home being closed by the unit
         Ui.density = Fit.apply(this);      // fit any head-unit screen (designed on 1280 x 720)
         Ui.fonts(this);
+        Icons.loadPlaceholder(this);
         Theme.init(this);
         Window w = getWindow();
         w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
@@ -3466,7 +3467,7 @@ public class MainActivity extends Activity {
             else ArtCache.want(this, k, nowArtUri, ka[0], ka.length > 1 ? ka[1] : "", artReady);
         }
         list.add(nowItem != null ? nowItem
-                : new CoverFlow.Item("none", "", Icons.glyphTile(Glyphs.MUSIC, 0xFFFF375F, Ui.dp(200)), -1, false));
+                : new CoverFlow.Item("none", "", Icons.darkNoteTile(Ui.dp(200)), -1, false));
         if (!upcoming.isEmpty()) {
             int n = 0;
             for (MediaSession.QueueItem q : upcoming) {
@@ -5054,26 +5055,17 @@ public class MainActivity extends Activity {
         if (rainGL != null && rainGL.getVisibility() == View.VISIBLE) rainGL.background(target);
     }
 
-    /** Cover shown when a song has no artwork: the Apple Music app's own icon for Bluetooth songs if it's installed. */
+    /** Cover shown when a song has no artwork: the bundled music-placeholder.png. */
     private String phKey;
     private Bitmap phBmp;
 
     /** Remembers the last one made: the same song asks for its cover many times a minute. */
     private Bitmap placeholder(String title, int size, String source) {
-        String k = title + "|" + size + "|" + source;
+        String k = size + "|ph";
         if (k.equals(phKey) && phBmp != null && !phBmp.isRecycled()) return phBmp;
-        phBmp = makePlaceholder(title, size, source);
+        phBmp = Icons.darkNoteTile(size);
         phKey = k;
         return phBmp;
-    }
-
-    private Bitmap makePlaceholder(String title, int size, String source) {
-        if (title == null) return Icons.glyphTile(Glyphs.MUSIC, 0xFFFF375F, size);
-        if ("Bluetooth".equals(source)) {
-            App am = find("com.apple.android.music");
-            if (am != null) return Icons.get(this, am.cn, size);
-        }
-        return MusicUi.art(title, size);
     }
 
     /** Sends a new volume only when the step actually changes, not on every finger movement. */
