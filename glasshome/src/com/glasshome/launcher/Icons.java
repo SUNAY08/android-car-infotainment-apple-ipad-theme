@@ -4,11 +4,16 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.BlurMaskFilter;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
@@ -19,6 +24,9 @@ import java.util.Locale;
 /** iOS-style rounded-square icons: the app's own art for normal apps, a gradient tile with a white glyph for the unit's built-in apps. */
 final class Icons {
     private static final HashMap<String, Bitmap> CACHE = new HashMap<>();
+    /** Bundled fallback album art (square PNG). Loaded once from assets. */
+    private static Bitmap PLACEHOLDER_SRC;
+    private static final HashMap<Integer, Bitmap> PLACEHOLDER_SIZES = new HashMap<>();
 
     private Icons() {}
 
@@ -72,7 +80,7 @@ final class Icons {
     }
 
     /** Low on memory: forget cached icons (screens keep the ones they show; the rest are made again on demand). */
-    static void trim() { CACHE.clear(); }
+    static void trim() { CACHE.clear(); PLACEHOLDER_SIZES.clear(); }
 
     static Bitmap get(Context ctx, ComponentName cn, int size) {
         boolean dark = Theme.dark;
@@ -102,6 +110,85 @@ final class Icons {
         c.drawPath(squircle(0, 0, size), bg);
         float g = size * 0.54f;
         Glyphs.draw(c, glyph, (size - g) / 2f, (size - g) / 2f, g, 0xFFFFFFFF, color);
+        return b;
+    }
+
+    /** Loads the fallback album artwork from assets. Call once at startup. */
+    static void loadPlaceholder(Context ctx) {
+        if (PLACEHOLDER_SRC != null && !PLACEHOLDER_SRC.isRecycled()) return;
+        try {
+            java.io.InputStream in = ctx.getAssets().open("music-placeholder.png");
+            try {
+                PLACEHOLDER_SRC = BitmapFactory.decodeStream(in);
+            } finally {
+                in.close();
+            }
+            PLACEHOLDER_SIZES.clear();
+        } catch (Exception ignored) {
+            PLACEHOLDER_SRC = null;
+        }
+    }
+
+    /**
+     * Stand-in cover when a song has no artwork: the bundled music-placeholder.png,
+     * scaled uniformly into a size×size bitmap (no stretch or crop).
+     */
+    static Bitmap darkNoteTile(int size) {
+        if (size <= 0) size = 1;
+        Bitmap hit = PLACEHOLDER_SIZES.get(size);
+        if (hit != null && !hit.isRecycled()) return hit;
+        if (PLACEHOLDER_SRC != null && !PLACEHOLDER_SRC.isRecycled()) {
+            Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(b);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            // Square source into square dest: uniform scale, full image visible, centred.
+            c.drawBitmap(PLACEHOLDER_SRC, null, new Rect(0, 0, size, size), p);
+            PLACEHOLDER_SIZES.put(size, b);
+            return b;
+        }
+        // No picture bundled (the shared build never has one): the theme's own drawn tile.
+        Bitmap b = drawnNoteTile(size);
+        PLACEHOLDER_SIZES.put(size, b);
+        return b;
+    }
+
+    /** The theme's own stand-in cover: a dark tile, its note in a pink-to-red glow with a white sheen on top. */
+    private static Bitmap drawnNoteTile(int size) {
+        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Path tile = squircle(0, 0, size);
+        p.setShader(new LinearGradient(0, 0, 0, size, 0xFF323236, 0xFF0E0E10, Shader.TileMode.CLAMP));
+        c.drawPath(tile, p);
+        p.setStyle(Paint.Style.STROKE);                 // a thin light rim along the tile's edge
+        p.setStrokeWidth(Math.max(1f, size * 0.008f));
+        p.setShader(new LinearGradient(0, 0, 0, size, 0x40FFFFFF, 0x08FFFFFF, Shader.TileMode.CLAMP));
+        c.drawPath(tile, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+
+        float g = size * 0.6f, o = (size - g) / 2f;
+        Bitmap note = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas n = new Canvas(note);
+        Glyphs.draw(n, Glyphs.MUSIC, o, o + size * 0.01f, g, 0xFFFFFFFF, 0x00000000);
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+        fill.setShader(new LinearGradient(0, o, 0, o + g, 0xFFFF4F8E, 0xFFE8113A, Shader.TileMode.CLAMP));
+        n.drawRect(0, 0, size, size, fill);
+        fill.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP));
+        fill.setShader(new LinearGradient(0, o, 0, o + g * 0.45f, 0x8CFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+        n.drawRect(0, 0, size, size, fill);           // the white sheen across the top of the note
+
+        Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        glow.setMaskFilter(new BlurMaskFilter(size * 0.05f, BlurMaskFilter.Blur.NORMAL));
+        int[] at = new int[2];
+        Bitmap halo = note.extractAlpha(glow, at);
+        glow.setMaskFilter(null);
+        glow.setColor(0x99FF2D55);
+        c.drawBitmap(halo, at[0], at[1] + size * 0.012f, glow);
+        halo.recycle();
+        c.drawBitmap(note, 0, 0, null);
+        note.recycle();
         return b;
     }
 

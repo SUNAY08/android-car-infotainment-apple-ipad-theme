@@ -8,6 +8,10 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## 1.9.1
+
+- Songs without a cover show a new dark tile with a glowing pink note.
+
 ## 1.9
 
 - Music page fills the screen: big lyrics when nothing is up next, or the whole album cover, large and sharp.

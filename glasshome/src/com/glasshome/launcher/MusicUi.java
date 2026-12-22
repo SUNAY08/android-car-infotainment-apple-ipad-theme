@@ -55,18 +55,17 @@ final class MusicUi {
         return PALETTE[Math.abs((seed == null ? "" : seed).hashCode()) % PALETTE.length];
     }
 
-    /** A cover for songs that come without artwork: gradient, record grooves and a note, coloured per song. */
     /** Made covers are remembered (up to ~2 MB): a song change used to draw one per Up Next row, 70 at a time. */
     private static final android.util.LruCache<String, Bitmap> ARTS = new android.util.LruCache<String, Bitmap>(2 * 1024 * 1024) {
         @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
     };
 
-    /** The one stand-in for songs without a cover, whichever app plays them. */
+    /** The one stand-in for songs without a cover: the bundled music-placeholder.png, whichever app plays them. */
     static Bitmap art(String seed, int size) {
         String key = "none|" + size;
         Bitmap hit = ARTS.get(key);
         if (hit != null && !hit.isRecycled()) return hit;
-        hit = Icons.glyphTile(Glyphs.MUSIC, 0xFFFF375F, size);
+        hit = Icons.darkNoteTile(size);
         ARTS.put(key, hit);
         return hit;
     }

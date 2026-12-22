@@ -156,7 +156,7 @@ final class HomeWidgets {
                 title.setText(none ? "Not playing" : d.songTitle());
                 artist.setText(none ? "Tap to open Music" : d.songArtist());
                 Bitmap b = none ? null : d.songArt();
-                art.setImageBitmap(b != null ? b : Icons.musicTile(Ui.dp(96), Theme.dark));
+                art.setImageBitmap(b != null ? b : Icons.darkNoteTile(Ui.dp(96)));
                 play.set(d.playing() ? Glyphs.PAUSE : Glyphs.PLAY);
             }
         });
@@ -186,7 +186,7 @@ final class HomeWidgets {
 
     private static Bitmap art(StandBy.Data d) {
         Bitmap b = d.songTitle().isEmpty() ? null : d.songArt();
-        return b != null ? b : Icons.musicTile(Ui.dp(96), Theme.dark);
+        return b != null ? b : Icons.darkNoteTile(Ui.dp(96));
     }
 
     private View cover(boolean big) {
