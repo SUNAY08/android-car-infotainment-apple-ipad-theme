@@ -59,7 +59,7 @@ def flow(d, api):
         time.sleep(4)
     tap("Check for updates")
     locate("iPad Theme .* MB")
-    tap("^Update$")
+    tap("^Update( Now)?$")  # the sheet button reads "Update Now" since v1.7
     if int(api) >= 26:
         tap("^Settings$")
         locate("Allow from this source|Allow installs|switch_widget")
