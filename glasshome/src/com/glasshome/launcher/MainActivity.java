@@ -1856,8 +1856,8 @@ public class MainActivity extends Activity {
         if (updateBadgeView != null) updateBadgeView.setVisibility(waiting ? View.VISIBLE : View.GONE);
     }
     void showUpdates() {
-        if (updates != null && updates.ready()) updates.open();
-        else android.widget.Toast.makeText(this, "Updates come in the shared version from GitHub.", android.widget.Toast.LENGTH_LONG).show();
+        if (updates == null) return;
+        if (updates.ready()) updates.open(); else updates.openSoon();          // (tapped in the first moments after a start)
     }
     boolean updateHome() { return home.isShown() && !overlayOpen() && !gallery.showing(); }
 

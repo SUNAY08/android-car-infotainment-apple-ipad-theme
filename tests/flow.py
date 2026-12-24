@@ -88,6 +88,7 @@ def flow(d, api):
         time.sleep(0.8)
         point = ("970", "558")
         shell("input", "tap", *point)
+        time.sleep(0.6)                      # since 1.9.3 a second tap within 0.4 s is a bouncing finger, not a yes
         shell("input", "tap", *point)
         time.sleep(2)
         def disabled():

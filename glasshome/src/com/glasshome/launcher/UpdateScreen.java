@@ -289,6 +289,7 @@ final class UpdateScreen {
         if (showing()) return;
         if (!a.updateSafe()) {
             appearance.updateUnavailable();
+            android.widget.Toast.makeText(a, "Updates open while the car is parked and no call is running.", android.widget.Toast.LENGTH_LONG).show();
             return;
         }
         paintedMeta = paintedBody = paintedStatus = paintedCancel = "";
