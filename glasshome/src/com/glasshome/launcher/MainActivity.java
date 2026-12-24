@@ -1743,6 +1743,7 @@ public class MainActivity extends Activity {
     private void testScreen(final String sc, Intent i) {
         if ("control-center".equals(sc)) controlCenter().show();
         else if ("equalizer".equals(sc)) eqSheet().show();
+        else if ("music-drive".equals(sc)) { show(musicView); setDriveView(true, false); }
         else if ("wifi".equals(sc)) connectSheet().show(ConnectSheet.WIFI);
         else if ("bluetooth".equals(sc)) connectSheet().show(ConnectSheet.BT);
         else if ("updates".equals(sc)) {
@@ -2788,7 +2789,7 @@ public class MainActivity extends Activity {
             @Override public void btSheet() { connectSheet().show(ConnectSheet.BT); }
             @Override public void standBy() { gallery.start(StandBy.defaultStyle()); }
             @Override public void eqSheet() { MainActivity.this.eqSheet().show(); }
-            @Override public void lyrics() { showMusicScreen(); if (musicView != null && listenerAllowed) setMusicView(2); }
+            @Override public void lyrics() { showMusicScreen(); if (musicView != null && listenerAllowed) { setDriveView(false, false); setMusicView(2); } }
             @Override public void settings() { showAppearance(); }
             @Override public void nav() { if (navScreen != null) show(navScreen.view); }
             @Override public void exitTheme() { ThemeMode.exit(MainActivity.this); }
@@ -3235,7 +3236,7 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams eql = new FrameLayout.LayoutParams(Ui.dp(84), Ui.dp(54), Gravity.LEFT | Gravity.CENTER_VERTICAL);
         eql.leftMargin = Ui.dp(162);
         left.addView(eqBtn, eql);
-        head.addView(left, sized(250, 54));
+        head.addView(left, sized(278, 54));                     // as wide as the buttons on the right: the player's name stays centred
         head.addView(srcRow, lp(0, -2, 1));
         head.addView(viewSwitch(), sized(150, 54));             // two big targets, easy to hit while driving
         // refresh: if the cover, lyrics or name don't match the song playing, fetch it all again
@@ -3253,6 +3254,16 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams rbl = sized(54, 54);
         rbl.leftMargin = Ui.dp(10);
         head.addView(refreshBtn, rbl);
+        Ui.GlyphView driveBtn = new Ui.GlyphView(this, Glyphs.CAR, WHITE);      // large controls on the driver's side
+        driveBtn.scale = 0.56f;
+        driveBtn.setBackground(new Ui.Glass(Ui.dp(27), 0x26FFFFFF));
+        driveBtn.setContentDescription("Drive view");
+        driveBtn.setClickable(true);
+        Ui.pressable(driveBtn);
+        driveBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { setDriveView(true, true); } });
+        LinearLayout.LayoutParams dbl = sized(54, 54);
+        dbl.leftMargin = Ui.dp(10);
+        head.addView(driveBtn, dbl);
         col.addView(head, new LinearLayout.LayoutParams(-1, -2));
 
         FrameLayout stage = new FrameLayout(this);
@@ -3358,9 +3369,41 @@ public class MainActivity extends Activity {
         musicLay = 0;
         arrangeMusic();
         setMusicView(3);                                // always opens on everything together: cover, lyrics and Up Next
+        musicBody = body;
+        v.addView(buildDriveView(), lp(-1, 0, 1));
+        setDriveView(getSharedPreferences("music", MODE_PRIVATE).getBoolean("drive", false), false);
         v.addView(pageDots(true), new LinearLayout.LayoutParams(-1, Ui.dp(12)));
         addDock(v, 2);
         return v;
+    }
+
+    // ---- Drive view: the same page with only the cover and large controls (DriveMusic)
+
+    private DriveMusic drive;
+    private View musicBody;
+    private boolean driveView;
+
+    private View buildDriveView() {
+        drive = new DriveMusic(this, new DriveMusic.Host() {
+            @Override public void media(int which) { MainActivity.this.media(which); }
+            @Override public void seek(float f) { seekFraction(f); }
+            @Override public void volume(float f) { setVolume(f); volume.set(f); }
+            @Override public void volumeDone() { lastVolStep = -1; ui.postDelayed(new Runnable() { @Override public void run() { readVolume(); } }, 250); }
+            @Override public void exit() { setDriveView(false, true); }
+        }, coverTouch);
+        volume.addFollower(drive.volume);
+        drive.volume.set(volume.level());
+        drive.time(0, NO_POS, NO_LENGTH, false);
+        return drive;
+    }
+
+    /** keep: the driver chose it, so the music page opens like this from now on. */
+    private void setDriveView(boolean on, boolean keep) {
+        driveView = on;
+        if (keep) getSharedPreferences("music", MODE_PRIVATE).edit().putBoolean("drive", on).apply();
+        musicBody.setVisibility(on ? View.GONE : View.VISIBLE);
+        drive.setVisibility(on ? View.VISIBLE : View.GONE);
+        showHero();                                      // the page-wide cover belongs to the full page only
     }
 
     private static final String NO_POS = "0:00", NO_LENGTH = "--:--";
@@ -3510,7 +3553,7 @@ public class MainActivity extends Activity {
     /** No lyrics and nothing up next: the cover fills the page behind the buttons. Without a real cover it stays a card. */
     private void showHero() {
         if (musicBg == null || heroTouch == null) return;
-        boolean full = musicLay == LAY_ART && realArt != null;
+        boolean full = !driveView && musicLay == LAY_ART && realArt != null;
         heroTouch.setVisibility(full ? View.VISIBLE : View.GONE);
         artView2.setVisibility(full ? View.GONE : View.VISIBLE);
         allRow.setGravity(musicLay == LAY_ART ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
@@ -5459,6 +5502,7 @@ public class MainActivity extends Activity {
             boolean ask = title == null && playing;            // the phone plays, no name yet
             artistTv2.setText(ask ? "Tap here to get the song name" : sub);
             for (TextView x : new TextView[]{titleTv2, artistTv2}) { x.setOnClickListener(ask ? askPhoneAgain : null); x.setClickable(ask); }
+            drive.song(main, ask ? "Tap here to get the song name" : sub, shown, playing, ask ? askPhoneAgain : null);
             if (musicBg != null && !wait) { musicBg.mesh.setArt(title == null ? null : art != null ? art : nowArt); musicBg.invalidateSelf(); }
             artView2.setImageBitmap(shown);
             if (artView3 != null) artView3.setImageBitmap(shown);
@@ -5485,7 +5529,7 @@ public class MainActivity extends Activity {
                 else try { src = String.valueOf(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(p, 0))); } catch (Exception ignored) {}
             }
             sourceTv2.setText(title == null ? "Now Playing" : (src.isEmpty() ? "Now Playing" : src));
-            if (title == null) { progress2.set(0); progress2.setEnabled(false); elapsed2.setText(NO_POS); total2.setText(NO_LENGTH); }
+            if (title == null) { progress2.set(0); progress2.setEnabled(false); elapsed2.setText(NO_POS); total2.setText(NO_LENGTH); drive.time(0, NO_POS, NO_LENGTH, false); }
         }
     }
 
@@ -5580,6 +5624,7 @@ public class MainActivity extends Activity {
                 elapsed2.setText(show || clock ? MusicUi.time(pos) : NO_POS);
                 total2.setText(show ? "-" + MusicUi.time(dur - pos) : NO_LENGTH);
                 progress2.setEnabled(show);                 // nothing to jump in without a length
+                drive.time(fr, elapsed2.getText().toString(), total2.getText().toString(), show);
             }
             if (!gone) ui.postDelayed(this, 1000);
         }
@@ -5735,6 +5780,7 @@ public class MainActivity extends Activity {
         interface Seek { void to(float f); }
         Seek seek;
         boolean saverStyle;
+        boolean big;                                // Drive view: a thick line with a large grip (with saverStyle)
         float insetL, insetR;                       // saverStyle: dp left free beside the track
         View zoomView;                              // what grows while dragged (the glass capsule around it); null = the line itself
         private boolean dragging, drawn;
@@ -5776,7 +5822,8 @@ public class MainActivity extends Activity {
             if (more) postInvalidateOnAnimation();
             float l = Ui.dp(insetL), w = getWidth() - l - Ui.dp(insetR), cy, t;
             if (saverStyle) {
-                cy = MusicUi.track(rect, l, l + w, getHeight(), Ui.dp(6.5f), Ui.dp(9.5f), grow.v);
+                cy = MusicUi.track(rect, l, l + w, getHeight(), Ui.dp(big ? MusicUi.VolumeSlider.BIG_THIN : 6.5f),
+                        Ui.dp(big ? MusicUi.VolumeSlider.BIG_THICK : 9.5f), grow.v);
                 bg.setColor(0x40FFFFFF);
                 fg.setColor(Motion.mix(0xF2FFFFFF, 0xFFFFFFFF, grow.v));
             } else {
