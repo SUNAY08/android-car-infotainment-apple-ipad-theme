@@ -255,6 +255,9 @@ final class MusicUi {
         boolean saverStyle;
         /** saverStyle: dp beside the track, where the speakers stand (the seek bar next to it uses the same). */
         static final float SAVER_LEFT = 56f, SAVER_RIGHT = 66f;
+        /** Drive view: a thick line with a large grip, and this many dp beside it on both ends. */
+        boolean big;
+        static final float BIG_EDGE = 92f, BIG_THIN = 16f, BIG_THICK = 22f;
         int glyph = Glyphs.SPEAKER;                 // SUN for the brightness slider
         int tint;                                   // Control Center: the symbol's own colour (yellow sun, blue speaker); 0 = grey/white
         View zoomView;                              // what grows while dragged (the glass capsule around it); null = the slider itself
@@ -281,8 +284,8 @@ final class MusicUi {
         }
         boolean isDragging() { return dragging; }
         float level() { return level; }
-        private float barLeft() { return horizontal && saverStyle ? Ui.dp(SAVER_LEFT) : getHeight() * 1.1f; }
-        private float barRight() { return horizontal && saverStyle ? getWidth() - Ui.dp(SAVER_RIGHT) : getWidth() - getHeight() * 1.2f; }
+        private float barLeft() { return horizontal && big ? Ui.dp(BIG_EDGE) : horizontal && saverStyle ? Ui.dp(SAVER_LEFT) : getHeight() * 1.1f; }
+        private float barRight() { return horizontal && big ? getWidth() - Ui.dp(BIG_EDGE) : horizontal && saverStyle ? getWidth() - Ui.dp(SAVER_RIGHT) : getWidth() - getHeight() * 1.2f; }
         private static float clamp(float f) { return Math.max(0f, Math.min(1f, f)); }
 
         /** The user's own change: tells the listener once per step. */
@@ -337,7 +340,10 @@ final class MusicUi {
 
         private void line(Canvas c) {
             float h = getHeight(), l = barLeft(), r = barRight(), s1, s2, gap1, gap2, thin, thick;
-            if (saverStyle) {
+            if (big) {
+                thin = Ui.dp(BIG_THIN); thick = Ui.dp(BIG_THICK);
+                s1 = Ui.dp(30); s2 = Ui.dp(38); gap1 = Ui.dp(32); gap2 = gap1;
+            } else if (saverStyle) {
                 thin = Ui.dp(6.5f); thick = Ui.dp(9.5f);
                 s1 = Ui.dp(23.04f); s2 = Ui.dp(34.56f); gap1 = Ui.dp(14f); gap2 = gap1;
             } else {
@@ -352,7 +358,7 @@ final class MusicUi {
                 box.right = Math.max(l + t, x);
                 c.drawRoundRect(box, t / 2f, t / 2f, fill);
             }
-            if (saverStyle) thumb(c, fill, x, cy, t);
+            if (saverStyle || big) thumb(c, fill, x, cy, t);
             Glyphs.draw(c, glyph, l - gap1 - s1, cy - s1 / 2f, s1, 0x99FFFFFF);
             Glyphs.draw(c, glyph, r + gap2, cy - s2 / 2f, s2, 0x99FFFFFF);
         }
