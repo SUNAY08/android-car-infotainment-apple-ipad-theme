@@ -30,8 +30,7 @@ final class EqSheet {
     private LinearLayout chips;
     private HorizontalScrollView chipScroll;
     private Graph graph;
-    private View toggle;
-    private float togglePos = -1f;
+    private Toggle toggle;
     private long lastPush;
 
     EqSheet(MainActivity a, FrameLayout root) {
@@ -76,6 +75,8 @@ final class EqSheet {
         TextView reset = Ui.text(a, 16, BLUE, Ui.MED);
         reset.setText("Reset");
         reset.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(10));
+        reset.setClickable(true);
+        Ui.pressable(reset, 0.93f);
         reset.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 AudioFx.usePreset(0);
@@ -87,11 +88,16 @@ final class EqSheet {
         head.addView(reset);
         toggle = bigToggle();
         head.addView(toggle);
-        TextView done = Ui.text(a, 18, BLUE, Ui.SEMI);
+        TextView done = Ui.text(a, 18, Ui.WHITE, Ui.SEMI);
         done.setText("Done");
-        done.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(4), Ui.dp(10));
+        done.setGravity(Gravity.CENTER);
+        done.setBackground(new Ui.Glass(Ui.dp(25), 0xFF0A84FF));
+        done.setClickable(true);
+        Ui.pressable(done, 0.93f);
         done.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { close(); } });
-        head.addView(done);
+        LinearLayout.LayoutParams dl = MainActivity.sized(110, 50);
+        dl.leftMargin = Ui.dp(8);
+        head.addView(done, dl);
         panel.addView(head, new LinearLayout.LayoutParams(-1, -2));
 
         // presets
@@ -185,7 +191,7 @@ final class EqSheet {
         if (index >= 0) c.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 AudioFx.usePreset(index);
-                if (!AudioFx.on) { AudioFx.on = true; toggle.invalidate(); }   // picking a preset means you want to hear it
+                if (!AudioFx.on) { AudioFx.on = true; toggle.set(true); }   // picking a preset means you want to hear it
                 changed(true);
                 buildChips();
             }
@@ -196,43 +202,17 @@ final class EqSheet {
 
     // ------------------------------------------------------------ On switch
 
-    private View bigToggle() {
-        View v = new View(a) {
-            final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            @Override protected void onDraw(Canvas c) {
-                float target = AudioFx.on ? 1f : 0f;
-                if (togglePos < 0) togglePos = target;
-                if (Math.abs(togglePos - target) > 0.01f) { togglePos += (target - togglePos) * 0.28f; postInvalidateOnAnimation(); }
-                else togglePos = target;
-                float l = getPaddingLeft(), t = getPaddingTop();
-                float w = getWidth() - l - getPaddingRight(), h = getHeight() - t - getPaddingBottom(), r = h / 2f, k = togglePos;
-                p.setColor(mix(0xFF39393D, 0xFF34C759, k));
-                c.drawRoundRect(l, t, l + w, t + h, r, r, p);
-                float cx = l + r + k * (w - 2 * r), cy = t + r;
-                p.setColor(0x40000000);
-                c.drawCircle(cx, cy + Ui.dp(1.5f), r - Ui.dp(3), p);
-                p.setColor(0xFFFFFFFF);
-                c.drawCircle(cx, cy, r - Ui.dp(3.5f), p);
-            }
-        };
-        v.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));   // switch 84x48, finger area 104x68
-        v.setLayoutParams(MainActivity.sized(104, 68));
-        v.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View x) {
-                AudioFx.setOn(!AudioFx.on);
-                x.invalidate();
+    private Toggle bigToggle() {
+        Toggle v = new Toggle(a, AudioFx.on, "Equalizer").onChange(new Toggle.Changed() {
+            @Override public void to(boolean on) {
+                AudioFx.setOn(on);
                 Dock.refreshAll();
                 refreshStatus();
             }
         });
+        v.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));   // switch 84x48, finger area 104x68
+        v.setLayoutParams(MainActivity.sized(104, 68));
         return v;
-    }
-
-    private static int mix(int c0, int c1, float t) {
-        int a0 = c0 >>> 24, r0 = (c0 >> 16) & 255, g0 = (c0 >> 8) & 255, b0 = c0 & 255;
-        int a1 = c1 >>> 24, r1 = (c1 >> 16) & 255, g1 = (c1 >> 8) & 255, b1 = c1 & 255;
-        return ((int) (a0 + (a1 - a0) * t) << 24) | ((int) (r0 + (r1 - r0) * t) << 16)
-                | ((int) (g0 + (g1 - g0) * t) << 8) | (int) (b0 + (b1 - b0) * t);
     }
 
     // ------------------------------------------------------------ Bass / Vocal / Surround
@@ -256,11 +236,13 @@ final class EqSheet {
         private final int which;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), tp = new Paint(Paint.ANTI_ALIAS_FLAG);
         private boolean dragging;
+        private final Motion.Ease shown = new Motion.Ease(), grow = new Motion.Ease();
 
         HSlider(String name, int which) {
             super(a);
             this.name = name;
             this.which = which;
+            shown.snap(get());
             setMinimumHeight(Ui.dp(84));
             tp.setTypeface(Ui.MED);
         }
@@ -274,7 +256,12 @@ final class EqSheet {
         }
 
         @Override protected void onDraw(Canvas c) {
-            float w = getWidth(), h = getHeight();
+            shown.to = get();
+            grow.to = dragging ? 1f : 0f;
+            boolean more = shown.step(dragging ? 38f : 13f);
+            more |= grow.step(20f);
+            if (more) postInvalidateOnAnimation();
+            float w = getWidth(), h = getHeight(), k = grow.v;
             p.setColor(CARD);
             c.drawRoundRect(0, 0, w, h, Ui.dp(18), Ui.dp(18), p);
             tp.setTextSize(Ui.dp(16));
@@ -284,13 +271,24 @@ final class EqSheet {
             tp.setColor(get() > 0.005f ? BLUE : SUB);
             tp.setTextAlign(Paint.Align.RIGHT);
             c.drawText(get() > 0.005f ? Math.round(get() * 100) + "%" : "Off", w - Ui.dp(18), Ui.dp(28), tp);
-            float l = Ui.dp(22), r = w - Ui.dp(22), y = h - Ui.dp(26), th = Ui.dp(8);
-            p.setColor(0x40FFFFFF);
+            if (k > 0f) {                                        // lifted glass card while the slider is held
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Ui.dp(1.5f));
+                p.setColor(Math.round(0x40 * k) << 24 | 0xFFFFFF);
+                c.drawRoundRect(Ui.dp(1), Ui.dp(1), w - Ui.dp(1), h - Ui.dp(1), Ui.dp(17), Ui.dp(17), p);
+                p.setStyle(Paint.Style.FILL);
+            }
+            float l = Ui.dp(22), r = w - Ui.dp(22), y = h - Ui.dp(26), th = Ui.dp(8) + (Ui.dp(11) - Ui.dp(8)) * k;
+            p.setColor(Motion.mix(0x40FFFFFF, 0x66FFFFFF, k));
             c.drawRoundRect(l, y - th / 2, r, y + th / 2, th / 2, th / 2, p);
-            float x = l + (r - l) * get();
+            float x = l + (r - l) * shown.v;
             p.setColor(BLUE);
             c.drawRoundRect(l, y - th / 2, Math.max(l + th, x), y + th / 2, th / 2, th / 2, p);
-            float kr = dragging ? Ui.dp(15) : Ui.dp(13);
+            float kr = Ui.dp(13) + (Ui.dp(16) - Ui.dp(13)) * k;
+            if (k > 0f) {
+                p.setColor(0x330A84FF);
+                c.drawCircle(x, y, kr + Ui.dp(8) * k, p);
+            }
             p.setColor(0x55000000);
             c.drawCircle(x, y + Ui.dp(1.5f), kr, p);
             p.setColor(0xFFFFFFFF);
@@ -326,7 +324,8 @@ final class EqSheet {
 
     private final class Graph extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), tp = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private int active = -2;            // -1 = preamp, 0..9 = bands
+        private int active = -2, last = -2; // -1 = preamp, 0..9 = bands; the one that was held before
+        private final Motion.Ease grow = new Motion.Ease();
         private long lastTap;
         private int lastTapCol = -3;
         private final float[] cx = new float[11];
@@ -356,6 +355,9 @@ final class EqSheet {
 
         @Override protected void onDraw(Canvas c) {
             layoutCols();
+            if (active != -2) last = active;
+            grow.to = active != -2 ? 1f : 0f;
+            if (grow.step(20f)) postInvalidateOnAnimation();
             float w = getWidth(), h = getHeight();
             p.setStyle(Paint.Style.FILL);
             p.setColor(CARD);
@@ -407,7 +409,11 @@ final class EqSheet {
                 p.setColor(col < 0 ? 0xFFFF9F0A : BLUE);
                 c.drawRect(x - tw / 2, Math.min(y, zero), x + tw / 2, Math.max(y, zero), p);
                 boolean act = col == active;
-                float kr = act ? Ui.dp(16) : Ui.dp(13);
+                float k = col == last ? grow.v : 0f, kr = Ui.dp(13) + (Ui.dp(16) - Ui.dp(13)) * k;
+                if (k > 0f) {
+                    p.setColor(0x33FFFFFF);
+                    c.drawCircle(x, y, kr + Ui.dp(8) * k, p);
+                }
                 p.setColor(0x66000000);
                 c.drawCircle(x, y + Ui.dp(2), kr, p);
                 p.setColor(0xFFFFFFFF);

@@ -348,7 +348,14 @@ final class HomeGrid extends ViewGroup {
         RectF f = c.face();
         float cx = x - c.getTranslationX(), cy = y - c.getTranslationY(), reach = Math.min(Ui.dp(34), f.width() * 0.45f);
         doing = MOVE;
-        if (!moveOnly && Math.abs(cx - f.left) < reach && Math.abs(cy - f.top) < reach) { doing = REMOVE; return; }
+        if (!moveOnly && Math.abs(cx - f.left) < reach && Math.abs(cy - f.top) < reach) {
+            doing = REMOVE;
+            held = c;
+            c.bringToFront();
+            c.animate().scaleX(0.92f).scaleY(0.92f).alpha(0.82f).setDuration(90).start();   // minus press squeeze
+            c.invalidate();
+            return;
+        }
         if (!moveOnly && host.sizes(c.key).length > 1 && Math.abs(cx - f.right) < reach && Math.abs(cy - f.bottom) < reach) doing = SIZE;
         held = c;
         before = HomeLayout.copy(items);
@@ -462,16 +469,22 @@ final class HomeGrid extends ViewGroup {
 
     private static final Paint BADGE = new Paint(Paint.ANTI_ALIAS_FLAG), LINE = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    /** The round minus that removes a thing (also on the Dock's icons). */
-    static void minus(Canvas c, float x, float y) {
-        float k = Ui.dp(6);
-        BADGE.setColor(0xF2E5E5EA);
-        c.drawCircle(x, y, Ui.dp(14), BADGE);
+    /** The round minus that removes a thing (also on the Dock's icons); k = press strength (0 idle, 1 held). */
+    static void minus(Canvas c, float x, float y) { minus(c, x, y, 0f); }
+
+    static void minus(Canvas c, float x, float y, float k) {
+        float d = Ui.dp(6) * (1f + 0.18f * k), rad = Ui.dp(14) * (1f - 0.08f * k);
+        if (k > 0.01f) {                                        // soft halo + bright white cap makes the press obvious
+            BADGE.setColor(0xFFFFFF | (Math.round(0x59 * k) << 24));
+            c.drawCircle(x, y, Ui.dp(14) + Ui.dp(5) * k, BADGE);
+        }
+        BADGE.setColor(k > 0.01f ? 0xFFFFFFFF : 0xF2E5E5EA);
+        c.drawCircle(x, y, rad, BADGE);
         LINE.setStyle(Paint.Style.STROKE);
         LINE.setStrokeCap(Paint.Cap.ROUND);
-        LINE.setStrokeWidth(Ui.dp(3));
+        LINE.setStrokeWidth(Ui.dp(3) * (1f + 0.15f * k));
         LINE.setColor(0xFF1C1C1E);
-        c.drawLine(x - k, y, x + k, y, LINE);
+        c.drawLine(x - d, y, x + d, y, LINE);
     }
 
     private final class Cell extends FrameLayout {
@@ -523,7 +536,8 @@ final class HomeGrid extends ViewGroup {
             super.dispatchDraw(c);
             if (!editing) return;
             RectF f = face();
-            if (!Dock.UPDATES.equals(key)) minus(c, f.left + Ui.dp(4), f.top + Ui.dp(4));
+            if (!Dock.UPDATES.equals(key)) minus(c, f.left + Ui.dp(4), f.top + Ui.dp(4),
+                    doing == REMOVE && held == this ? 1f : 0f);
             // a thick arc round the bottom right corner: pull it to resize
             if (host.sizes(key).length < 2) return;
             float q = Ui.dp(20);

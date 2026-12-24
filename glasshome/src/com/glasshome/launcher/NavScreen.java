@@ -30,6 +30,7 @@ final class NavScreen {
     private final LaneStrip lanes;
     private final TextView limit;
     private final TextView dist, road, speed, title, artist, sumTitle, sumSub, endBtn, whereBtn;
+    private TextView idleNone, idleHow;
     private final MusicUi.PlayButton play;
     private boolean navigating;
     private String googleEta, googleRest;
@@ -97,6 +98,8 @@ final class NavScreen {
         LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-2, -2);
         wl.leftMargin = Ui.dp(10);
         top.addView(whereBtn, wl);
+        summary.setClickable(true);
+        Ui.pressable(summary, 0.975f);
         summary.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { where().show(); } });
 
         // bottom: speed (left), Google Maps (right)
@@ -179,16 +182,16 @@ final class NavScreen {
         idle.setOrientation(LinearLayout.VERTICAL);
         idle.setGravity(Gravity.CENTER);
         turnCard.addView(idle, new LinearLayout.LayoutParams(-1, -1));
-        TextView none = Ui.text(a, 26, Ui.WHITE, Ui.SEMI);
-        none.setText("No Route");
-        idle.addView(none);
-        TextView how = Ui.text(a, 16, Ui.DIM, Ui.REG);
-        how.setSingleLine(false);
-        how.setGravity(Gravity.CENTER);
-        how.setText("Tap \u201CWhere to?\u201D on the map,\nor start a route in Google Maps.");
+        idleNone = Ui.text(a, 26, Ui.WHITE, Ui.SEMI);
+        idleNone.setText("No Route");
+        idle.addView(idleNone);
+        idleHow = Ui.text(a, 16, Ui.DIM, Ui.REG);
+        idleHow.setSingleLine(false);
+        idleHow.setGravity(Gravity.CENTER);
+        idleHow.setText("Tap \u201CWhere to?\u201D on the map,\nor start a route in Google Maps.");
         LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(-2, -2);
         hl.topMargin = Ui.dp(8);
-        idle.addView(how, hl);
+        idle.addView(idleHow, hl);
 
         LinearLayout mus = a.card(LinearLayout.HORIZONTAL, 16);
         mus.setGravity(Gravity.CENTER_VERTICAL);
@@ -196,11 +199,18 @@ final class NavScreen {
         ml.topMargin = Ui.dp(14);
         right.addView(mus, ml);
         art = new ImageView(a);
+        art.setContentDescription("Now Playing");
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
         art.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), Ui.dp(10)); }
         });
         art.setClipToOutline(true);
+        android.graphics.drawable.GradientDrawable artPress = new android.graphics.drawable.GradientDrawable();
+        artPress.setColor(0);
+        artPress.setCornerRadius(Ui.dp(10));
+        art.setBackground(artPress);
+        art.setClickable(true);
+        Ui.pressable(art);
         art.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.showMusicScreen(); } });
         mus.addView(art, MainActivity.sized(64, 64));
         LinearLayout tx = new LinearLayout(a);
@@ -438,10 +448,7 @@ final class NavScreen {
         t.setGravity(Gravity.CENTER);
         t.setText(label);
         t.setPadding(Ui.dp(18), Ui.dp(10), Ui.dp(18), Ui.dp(10));
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(Ui.dp(22));
-        t.setBackground(g);
+        t.setBackground(new Ui.Glass(Ui.dp(22), color));
         t.setClickable(true);
         Ui.pressable(t);
         return t;
@@ -475,6 +482,25 @@ final class NavScreen {
         } else {
             summary.setVisibility(View.INVISIBLE);
             whereBtn.setVisibility(View.VISIBLE);
+        }
+        refreshIdle();
+    }
+
+    /** The right-hand card when Glass Home's own guidance isn't leading: explains planning or a failed route. */
+    private void refreshIdle() {
+        if (idleNone == null || idleHow == null) return;
+        if (RouteHub.dest == null) {
+            idleNone.setText("No Route");
+            idleHow.setText("Tap \u201CWhere to?\u201D on the map,\nor start a route in Google Maps.");
+        } else if (RouteHub.active()) {
+            idleNone.setText("Route Ready");
+            idleHow.setText("Follow the blue route to " + RouteHub.dest.name + ".");
+        } else if (RouteHub.busy || RouteHub.problem == null) {
+            idleNone.setText(RouteHub.busy ? "Planning route\u2026" : "Destination Selected");
+            idleHow.setText("Finding the best route to\n" + RouteHub.dest.name + "\u2026");
+        } else {
+            idleNone.setText("Route Unavailable");
+            idleHow.setText(RouteHub.problem + "\nTrying again shortly, or tap \u201CWhere to?\u201D to pick another place.");
         }
     }
 

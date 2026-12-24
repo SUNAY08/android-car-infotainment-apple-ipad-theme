@@ -95,7 +95,7 @@ final class SetupScreen {
             }
             void fix() { if (!open(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))) details(); }
         });
-        steps.add(new Step(Glyphs.MOON, "Night brightness", "Modify system settings - dims the screen after sunset") {
+        steps.add(new Step(Glyphs.MOON, "Screen brightness", "Modify system settings - brightness controls and night dimming") {
             boolean ok() { return Build.VERSION.SDK_INT < 23 || Settings.System.canWrite(a); }
             void fix() {
                 if (!open(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + a.getPackageName())))) details();
@@ -257,7 +257,7 @@ final class SetupScreen {
             info.setText(help ? "Switch greyed out? Press Unblock, pick iPad Theme, then ⋮ at the top right and "
                     + "“Allow restricted settings”. Come back and press Turn On again." : detail);
             action.setText(on ? "✓  On" : help ? "Unblock" : "Turn On");
-            action.setBackground(new Ui.Glass(Ui.dp(22), on ? 0x3334C759 : 0xFF0A84FF));
+            Ui.fill(action, Ui.dp(22), on ? 0x3334C759 : 0xFF0A84FF);
             action.setTextColor(on ? 0xFF34C759 : 0xFFFFFFFF);
             action.setClickable(!on);
         }

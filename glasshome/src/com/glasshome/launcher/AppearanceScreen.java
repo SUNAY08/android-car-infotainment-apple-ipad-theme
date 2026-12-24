@@ -119,7 +119,7 @@ final class AppearanceScreen {
         dimRow.addView(dimStep("\u2212", -5), dimStepLp());
         dimLevel = Ui.text(a, 17, Ui.WHITE, Ui.MED);
         dimLevel.setGravity(Gravity.CENTER);
-        dimRow.addView(dimLevel, MainActivity.sized(64, -2));
+        dimRow.addView(dimLevel, MainActivity.sized(78, -2));
         dimRow.addView(dimStep("+", 5), MainActivity.sized(40, 40));
         LinearLayout.LayoutParams drl = new LinearLayout.LayoutParams(-1, -2);
         drl.topMargin = Ui.dp(16);
@@ -166,55 +166,90 @@ final class AppearanceScreen {
         wrl.topMargin = Ui.dp(14);
         left.addView(wallRow, wrl);
 
-        // ---- right: Automatic settings
+        // ---- right: Automatic settings, headlight brightness and Start Screen (compact: must fit 720p without clipping)
         autoCard = a.card(LinearLayout.VERTICAL, 26);
+        autoCard.setPadding(Ui.dp(24), Ui.dp(20), Ui.dp(24), Ui.dp(16));
         LinearLayout.LayoutParams acl = MainActivity.lp(0, -1, 1);
         acl.leftMargin = Ui.dp(20);
         body.addView(autoCard, acl);
-        TextView ah = Ui.text(a, 22, Ui.WHITE, Ui.MED);
+        LinearLayout autoHead = new LinearLayout(a);
+        autoHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView ah = Ui.text(a, 21, Ui.WHITE, Ui.MED);
         ah.setText("Automatic");
-        autoCard.addView(ah);
-        autoNote = Ui.text(a, 15, Ui.DIM, Ui.REG);
+        autoHead.addView(ah, MainActivity.lp(0, -2, 1));
+        autoNote = Ui.text(a, 13, Ui.DIM, Ui.REG);
         autoNote.setText("Choose Automatic to use these settings");
-        LinearLayout.LayoutParams anl = new LinearLayout.LayoutParams(-1, -2);
-        anl.topMargin = Ui.dp(4);
-        autoCard.addView(autoNote, anl);
+        autoNote.setGravity(Gravity.RIGHT);
+        autoHead.addView(autoNote, new LinearLayout.LayoutParams(-2, -2));
+        autoCard.addView(autoHead);
 
-        LinearLayout seg = new LinearLayout(a);
-        seg.setBackground(new Ui.Glass(Ui.dp(14), 0x1FFFFFFF));
-        seg.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(4));
+        autoSeg = new LinearLayout(a);
+        autoSeg.setBackground(new Ui.Glass(Ui.dp(14), 0x1FFFFFFF));
+        autoSeg.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(4));
         segSun = segment("Sunset to Sunrise", Theme.SRC_SUN);
         segCustom = segment("Custom Schedule", Theme.SRC_SCHEDULE);
-        seg.addView(segSun, MainActivity.lp(0, Ui.dp(44), 1));
-        seg.addView(segCustom, MainActivity.lp(0, Ui.dp(44), 1));
+        autoSeg.addView(segSun, MainActivity.lp(0, Ui.dp(42), 1));
+        autoSeg.addView(segCustom, MainActivity.lp(0, Ui.dp(42), 1));
         LinearLayout.LayoutParams sgl = new LinearLayout.LayoutParams(-1, -2);
-        sgl.topMargin = Ui.dp(18);
-        autoCard.addView(seg, sgl);
+        sgl.topMargin = Ui.dp(10);
+        autoCard.addView(autoSeg, sgl);
 
-        info = Ui.text(a, 15, Ui.DIM, Ui.REG);
+        info = Ui.text(a, 14, Ui.DIM, Ui.REG);
         info.setSingleLine(false);
-        info.setMaxLines(3);
+        info.setMaxLines(2);
         LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(-1, -2);
-        il.topMargin = Ui.dp(14);
+        il.topMargin = Ui.dp(8);
         autoCard.addView(info, il);
 
-        scheduleHead = Ui.text(a, 14, Ui.DIM, Ui.MED);
+        scheduleHead = Ui.text(a, 13, Ui.DIM, Ui.MED);
         scheduleHead.setLetterSpacing(0.06f);
         LinearLayout.LayoutParams shl = new LinearLayout.LayoutParams(-1, -2);
-        shl.topMargin = Ui.dp(20);
+        shl.topMargin = Ui.dp(12);
         autoCard.addView(scheduleHead, shl);
         darkTime = timeRow(autoCard, "Dark Mode starts", true);
         lightTime = timeRow(autoCard, "Light Mode starts", false);
 
+        // ---- real vehicle headlight signal (Topway MCU -> com.tw.service.xt); never clock or light-sensor faked
+        LinearLayout hlHead = new LinearLayout(a);
+        hlHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView hlTitle = Ui.text(a, 14, Ui.DIM, Ui.MED);
+        hlTitle.setLetterSpacing(0.06f);
+        hlTitle.setText("HEADLIGHT BRIGHTNESS");
+        hlHead.addView(hlTitle, MainActivity.lp(0, -2, 1));
+        hlToggle = Ui.text(a, 15, Ui.WHITE, Ui.MED);
+        hlToggle.setGravity(Gravity.CENTER);
+        hlToggle.setClickable(true);
+        Ui.pressable(hlToggle);
+        hlToggle.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                NightDim n = NightDim.get(a);
+                if (!n.headlightAvailable() && !n.headlightEnabled()) return;
+                n.setHeadlightEnabled(!n.headlightEnabled());
+                refresh();
+            }
+        });
+        hlHead.addView(hlToggle, MainActivity.sized(68, 36));
+        LinearLayout.LayoutParams hhl = new LinearLayout.LayoutParams(-1, -2);
+        hhl.topMargin = Ui.dp(14);
+        autoCard.addView(hlHead, hhl);
+        hlNote = Ui.text(a, 13, Ui.DIM, Ui.REG);
+        hlNote.setSingleLine(true);
+        hlNote.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams hnl = new LinearLayout.LayoutParams(-1, -2);
+        hnl.topMargin = Ui.dp(3);
+        autoCard.addView(hlNote, hnl);
+        hlDayLevel = levelRow(autoCard, "Day brightness", false, 6);
+        hlNightLevel = levelRow(autoCard, "Night brightness", true, 4);
+
         // ---- the start video: your own car's, from the "GlassHome/Startup Video" folder or picked here
         autoCard.addView(new View(a), new LinearLayout.LayoutParams(-1, 0, 1));
-        TextView vh = Ui.text(a, 14, Ui.DIM, Ui.MED);
+        TextView vh = Ui.text(a, 13, Ui.DIM, Ui.MED);
         vh.setLetterSpacing(0.06f);
         vh.setText("START SCREEN");
         autoCard.addView(vh);
         LinearLayout vr = new LinearLayout(a);
         vr.setGravity(Gravity.CENTER_VERTICAL);
-        videoState = Ui.text(a, 16, Ui.WHITE, Ui.REG);
+        videoState = Ui.text(a, 15, Ui.WHITE, Ui.REG);
         videoState.setSingleLine(true);
         videoState.setEllipsize(android.text.TextUtils.TruncateAt.END);
         vr.addView(videoState, MainActivity.lp(0, -2, 1));
@@ -222,9 +257,9 @@ final class AppearanceScreen {
         change.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
             CarPick.show(a, new Runnable() { @Override public void run() { refresh(); } }, true);
         } });
-        vr.addView(change, MainActivity.sized(112, 40));
+        vr.addView(change, MainActivity.sized(104, 36));
         LinearLayout.LayoutParams vrl = new LinearLayout.LayoutParams(-1, -2);
-        vrl.topMargin = Ui.dp(8);
+        vrl.topMargin = Ui.dp(6);
         autoCard.addView(vr, vrl);
 
         a.addDock(view, -1);
@@ -232,6 +267,8 @@ final class AppearanceScreen {
     }
 
     private TextView dimToggle, dimLevel, videoState;
+    private TextView hlToggle, hlNote, hlDayLevel, hlNightLevel;
+    private LinearLayout autoSeg;
 
     void updates(String version, boolean waiting) {
         updates.setText((waiting ? "●  " : "") + "Updates · " + version);
@@ -315,7 +352,43 @@ final class AppearanceScreen {
         b.setClickable(true);
         Ui.pressable(b);
         b.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { NightDim n = NightDim.get(a); n.setLevel(n.level() - delta); refresh(); }
+            @Override public void onClick(View v) { NightDim n = NightDim.get(a); n.setNightBrightness(n.nightBrightness() + delta); refresh(); }
+        });
+        return b;
+    }
+
+    /** One logical brightness level row (day or night) with -/+ buttons, stepped by 5%. */
+    private TextView levelRow(LinearLayout parent, String label, final boolean night, int topDp) {
+        LinearLayout r = new LinearLayout(a);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        TextView l = Ui.text(a, 16, Ui.WHITE, Ui.REG);
+        l.setText(label);
+        r.addView(l, MainActivity.lp(0, -2, 1));
+        r.addView(levelStep("\u2212", night, -5), MainActivity.sized(36, 36));
+        TextView val = Ui.text(a, 16, Ui.WHITE, Ui.MED);
+        val.setGravity(Gravity.CENTER);
+        r.addView(val, MainActivity.sized(78, -2));
+        r.addView(levelStep("+", night, 5), MainActivity.sized(36, 36));
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+        rl.topMargin = Ui.dp(topDp);
+        parent.addView(r, rl);
+        return val;
+    }
+
+    private TextView levelStep(String s, final boolean night, final int delta) {
+        TextView b = Ui.text(a, 20, Ui.WHITE, Ui.REG);
+        b.setGravity(Gravity.CENTER);
+        b.setText(s);
+        b.setBackground(new Ui.Glass(Ui.dp(18), 0x40FFFFFF));
+        b.setClickable(true);
+        Ui.pressable(b);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                NightDim n = NightDim.get(a);
+                if (night) n.setNightBrightness(n.nightBrightness() + delta);
+                else n.setDayBrightness(n.dayBrightness() + delta);
+                refresh();
+            }
         });
         return b;
     }
@@ -325,6 +398,7 @@ final class AppearanceScreen {
         t.setGravity(Gravity.CENTER);
         t.setText(label);
         t.setClickable(true);
+        Ui.pressable(t, 0.96f);
         t.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { if (Theme.mode == Theme.AUTO) { Theme.setSource(src); refresh(); } }
         });
@@ -335,17 +409,17 @@ final class AppearanceScreen {
     private TextView timeRow(LinearLayout parent, String label, final boolean darkRow) {
         LinearLayout r = new LinearLayout(a);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        TextView l = Ui.text(a, 18, Ui.WHITE, Ui.REG);
+        TextView l = Ui.text(a, 16, Ui.WHITE, Ui.REG);
         l.setText(label);
         r.addView(l, MainActivity.lp(0, -2, 1));
         TextView minus = stepButton("\u2212", darkRow, -15);
-        r.addView(minus, MainActivity.sized(46, 46));
-        TextView val = Ui.text(a, 18, Ui.WHITE, Ui.MED);
+        r.addView(minus, MainActivity.sized(40, 40));
+        TextView val = Ui.text(a, 17, Ui.WHITE, Ui.MED);
         val.setGravity(Gravity.CENTER);
-        r.addView(val, MainActivity.sized(110, -2));
-        r.addView(stepButton("+", darkRow, 15), MainActivity.sized(46, 46));
+        r.addView(val, MainActivity.sized(96, -2));
+        r.addView(stepButton("+", darkRow, 15), MainActivity.sized(40, 40));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.topMargin = Ui.dp(12);
+        p.topMargin = Ui.dp(6);
         parent.addView(r, p);
         return val;
     }
@@ -391,9 +465,23 @@ final class AppearanceScreen {
             NightDim n = NightDim.get(a);
             boolean on = n.enabled();
             dimToggle.setText(on ? "On" : "Off");
-            dimToggle.setBackground(new Ui.Glass(Ui.dp(20), on ? 0xFF34C759 : 0x40FFFFFF));
-            dimLevel.setText((100 - n.level()) + "%");         // night brightness
+            Ui.fill(dimToggle, Ui.dp(20), on ? 0xFF34C759 : 0x40FFFFFF);
+            dimLevel.setText(NightDim.label(n.nightBrightness()));      // night brightness
             if (!n.canWrite()) dimLevel.setText("—");
+            if (hlToggle != null) {
+                boolean avail = n.headlightAvailable(), hlOn = n.headlightEnabled();
+                hlToggle.setText(hlOn ? "On" : "Off");
+                Ui.fill(hlToggle, Ui.dp(20), hlOn ? 0xFF34C759 : 0x40FFFFFF);
+                Ui.enable(hlToggle, avail || hlOn);
+                if (!avail) hlNote.setText("No vehicle headlight signal on this unit");
+                else if (!hlOn) hlNote.setText("Lights " + (n.headlightNight() ? "ON (parking)" : "OFF (daytime)")
+                        + " \u00B7 turn on to follow the vehicle lights");
+                else hlNote.setText("Lights " + (n.headlightNight() ? "ON \u00B7 using night brightness" : "OFF \u00B7 using day brightness"));
+                String dw = n.canWrite() ? NightDim.label(n.dayBrightness()) : "—";
+                String nw = n.canWrite() ? NightDim.label(n.nightBrightness()) : "—";
+                hlDayLevel.setText(dw);
+                hlNightLevel.setText(nw);
+            }
         }
         long now = System.currentTimeMillis();
         for (Option o : options) o.set(o.mode == Theme.mode);
@@ -404,15 +492,23 @@ final class AppearanceScreen {
         else status.setText((Theme.dark ? "Dark until " : "Light until ") + clock(Theme.nextAutoChange(now)));
         back.setVisibility(Theme.overriding() ? View.VISIBLE : View.GONE);
 
-        autoCard.setAlpha(auto ? 1f : 0.45f);
+        // Only the automatic schedule is disabled outside Automatic; headlight controls and the Start Screen row
+        // below stay fully visible and usable, and the card itself never fades.
+        autoCard.setAlpha(1f);
+        float autoAlpha = auto ? 1f : 0.45f;
+        autoSeg.setAlpha(autoAlpha);
+        info.setAlpha(autoAlpha);
+        scheduleHead.setAlpha(autoAlpha);
+        darkTime.setAlpha(autoAlpha);
+        lightTime.setAlpha(autoAlpha);
         autoNote.setVisibility(auto ? View.GONE : View.VISIBLE);
         boolean sun = Theme.source == Theme.SRC_SUN;
-        segSun.setBackground(sun ? new Ui.Glass(Ui.dp(11), 0x4DFFFFFF) : null);
-        segCustom.setBackground(sun ? null : new Ui.Glass(Ui.dp(11), 0x4DFFFFFF));
+        Ui.fill(segSun, Ui.dp(11), sun ? 0x4DFFFFFF : 0);
+        Ui.fill(segCustom, Ui.dp(11), sun ? 0 : 0x4DFFFFFF);
         long[] st = Theme.todaySun();
-        if (sun && st != null) info.setText("Today: sunrise " + clock(st[0]) + ", sunset " + clock(st[1]) + ". Based on your location.");
-        else if (sun) info.setText("Location isn't available yet, so the schedule below is used until it is.");
-        else info.setText("Dark from " + minutes(Theme.darkStart) + " to " + minutes(Theme.lightStart) + " every day.");
+        if (sun && st != null) info.setText("Sunrise " + clock(st[0]) + " \u00B7 Sunset " + clock(st[1]));
+        else if (sun) info.setText("Location unavailable \u2014 using the schedule below");
+        else info.setText("Dark " + minutes(Theme.darkStart) + " to " + minutes(Theme.lightStart) + " every day");
         scheduleHead.setText(sun ? "SCHEDULE WITHOUT LOCATION" : "SCHEDULE");
         darkTime.setText(minutes(Theme.darkStart));
         lightTime.setText(minutes(Theme.lightStart));

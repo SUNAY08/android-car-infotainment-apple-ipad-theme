@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -17,7 +18,10 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -83,7 +87,8 @@ final class RouteHub {
         } catch (Throwable ignored) {}
     }
     private static final Handler UI = new Handler(Looper.getMainLooper());
-    private static final ExecutorService NET = Executors.newSingleThreadExecutor();
+    private static final ExecutorService NET = Executors.newSingleThreadExecutor();      // route fetch / save
+    private static final ExecutorService SEARCH = Executors.newFixedThreadPool(3);       // search never waits behind routing
     private static int offCount;
     private static long lastFetch;
 
@@ -213,10 +218,14 @@ final class RouteHub {
             UI.postDelayed(new Runnable() {
                 @Override public void run() {
                     try {
+                        // Bring the singleTask launcher back over Google Maps. Start from the application context
+                        // (no Activity caller token): from the stopped Activity itself Android only queues a pending
+                        // new intent into its background task instead of moving that task to the foreground.
                         Intent back = new Intent(c, MainActivity.class);
-                        back.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                        back.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                         back.putExtra("screen", "nav");
-                        c.startActivity(back);
+                        Context appCtx = c.getApplicationContext();
+                        (appCtx != null ? appCtx : c).startActivity(back);
                     } catch (Throwable ignored) {}
                 }
             }, 3500);
@@ -251,13 +260,13 @@ final class RouteHub {
                     boolean withBearing = attempt % 2 == 0;
                     if (withBearing && facing < 0) continue;
                     found.clear(); err = null;
+                    boolean anno = !noAnno;
                     try {
-                        boolean anno = !noAnno;
                         String url = server + coords
                                 + "?overview=full&geometries=geojson&steps=true&alternatives=" + (via1 == null)
                                 + (anno ? "&annotations=maxspeed" : "")
                                 + (withBearing ? "&bearings=" + facing + ",60;" + more + "&radiuses=60;" + (via1 != null ? "unlimited;" : "") + "unlimited" : "");
-                        JSONObject o = new JSONObject(get(url));
+                        JSONObject o = new JSONObject(get(url, 14_000));
                         String code = o.optString("code");
                         if (anno && code.startsWith("Invalid")) { noAnno = true; attempt--; continue; }   // no speed limits here: ask without
                         JSONArray rs = o.optJSONArray("routes");
@@ -266,9 +275,22 @@ final class RouteHub {
                         for (int ri = 1; ri < found.size(); ri++) found.get(ri).label = apart(found.get(ri), found.get(0));
                         break;
                     } catch (Throwable t) {
+                        if (t instanceof HttpError) {
+                            HttpError he = (HttpError) t;
+                            if (he.code == 400 && anno && (he.body.contains("InvalidQuery") || he.body.toLowerCase(java.util.Locale.ROOT).contains("annotations"))) {
+                                noAnno = true;                                 // this server doesn't offer speed-limit annotations
+                                Log.i("GlassRoute", "routing has no maxspeed annotations, asking without");
+                                attempt--;
+                                continue;
+                            }
+                        }
                         String why = t.getClass().getSimpleName() + (t.getMessage() == null ? "" : ": " + t.getMessage());
-                        err = "Route server not answering (" + (why.length() > 40 ? why.substring(0, 40) : why) + ") \u2014 trying again";
-                        android.util.Log.w("GlassRoute", "route failed at " + server + ": " + t);
+                        Log.w("GlassRoute", "route failed at " + server + ": " + why);
+                        if (t instanceof HttpError) err = "Route server error (" + ((HttpError) t).code + ") \u2014 retrying";
+                        else if (t instanceof javax.net.ssl.SSLException) err = "Secure connection failed \u2014 retrying";
+                        else if (t instanceof java.net.UnknownHostException) err = "No internet connection \u2014 retrying";
+                        else if (t instanceof java.net.SocketTimeoutException) err = "Route server timed out \u2014 retrying";
+                        else err = "Route server not responding \u2014 retrying";
                     }
                 }
                 final List<Route> ff = found;
@@ -413,7 +435,7 @@ final class RouteHub {
     static void follow(Location l) {
         if (l == null) return;
         // a destination without a route yet (no GPS / no internet when it was picked): plan it now
-        if (dest != null && !active() && !busy && SystemClock.elapsedRealtime() - lastFetch > 8_000) { fetch(l); return; }
+        if (dest != null && !active() && !busy && SystemClock.elapsedRealtime() - lastFetch > 20_000) { fetch(l); return; }
         if (!active()) return;
         double[] me = {l.getLatitude(), l.getLongitude()};
         if (meters(me, new double[]{dest.lat, dest.lon}) < 40) { end(); return; }     // arrived
@@ -561,79 +583,182 @@ final class RouteHub {
 
     interface Found { void onFound(List<Place> places, String error); }
 
-    private static int suggestSeq;
+    private static volatile int suggestSeq;
 
-    /** Suggestions while typing (newest only). */
+    private static String firstNonEmpty(String... vals) {
+        for (String s : vals) if (s != null && !s.trim().isEmpty()) return s.trim();
+        return "";
+    }
+
+    private static void addUnique(List<Place> out, Place p) {
+        if (p == null || p.name == null || p.name.trim().isEmpty() || Double.isNaN(p.lat) || Double.isNaN(p.lon)) return;
+        for (Place x : out) {
+            if (x.name.equalsIgnoreCase(p.name) && meters(new double[]{x.lat, x.lon}, new double[]{p.lat, p.lon}) < 40) return;
+        }
+        out.add(p);
+    }
+
+    /** Suggestions while typing (newest only). Photon first; OpenStreetMap Nominatim if needed. */
     static void suggest(final String q, final Found cb) {
         final int my = ++suggestSeq;
         final Location near = LiveMap.lastLocation();
-        NET.execute(new Runnable() {
+        SEARCH.execute(new Runnable() {
             @Override public void run() {
-                if (my != suggestSeq) return;                     // typed more meanwhile
+                if (my != suggestSeq) return;
                 final List<Place> out = new ArrayList<>();
-                try { photon(q, near, out); } catch (Throwable ignored) {}
-                UI.post(new Runnable() { @Override public void run() { if (my == suggestSeq) cb.onFound(out, null); } });
+                boolean anyOk = false;
+                Throwable last = null;
+                try { photon(q, near, 6, out); anyOk = true; }
+                catch (Throwable t) { last = t; android.util.Log.w("GlassRoute", "photon suggest failed: " + t); }
+                if (out.isEmpty() && my == suggestSeq) {
+                    try { nominatim(q, near, 6, out); anyOk = true; }
+                    catch (Throwable t) { last = t; android.util.Log.w("GlassRoute", "nominatim suggest failed: " + t); }
+                }
+                if (my != suggestSeq) return;
+                rankPlaces(out, q, near);
+                final List<Place> f = out;
+                final String err = !f.isEmpty() ? null : anyOk ? "No matches" : "Couldn't load suggestions \u2014 check the internet";
+                if (last != null && anyOk) android.util.Log.i("GlassRoute", "suggest '" + q + "': fallback had " + f.size());
+                UI.post(new Runnable() { @Override public void run() { if (my == suggestSeq) cb.onFound(f, err); } });
             }
         });
     }
 
-    private static void photon(String q, Location near, List<Place> out) throws Exception {
-        String bias = near == null ? "" : "&lat=" + near.getLatitude() + "&lon=" + near.getLongitude();
-        JSONArray fs = new JSONObject(get("https://photon.komoot.io/api/?limit=8&q=" + Uri.encode(q) + bias)).optJSONArray("features");
+    private static void photon(String q, Location near, int limit, List<Place> out) throws Exception {
+        String base = "https://photon.komoot.io/api/?limit=" + limit + "&q=" + Uri.encode(q);
+        Exception err = null;
+        // 1) the whole map: Photon's own importance ranking puts the real landmark ("India Gate", Delhi) first
+        try { addPhoton(new JSONObject(get(base, 9_000)), out); }
+        catch (Exception t) { err = t; Log.w("GlassRoute", "photon global failed: " + t); }
+        // 2) gently biased to the car: local shops and streets still show up, without drowning global exact names
+        if (near != null) {
+            try {
+                String bias = "&lat=" + near.getLatitude() + "&lon=" + near.getLongitude() + "&zoom=8&location_bias_scale=0.2";
+                addPhoton(new JSONObject(get(base + bias, 9_000)), out);
+                err = null;
+            } catch (Exception t) { Log.w("GlassRoute", "photon local failed: " + t); }
+        }
+        if (out.isEmpty() && err != null) throw err;
+    }
+
+    private static void addPhoton(JSONObject root, List<Place> out) throws Exception {
+        JSONArray fs = root.optJSONArray("features");
         for (int i = 0; fs != null && i < fs.length(); i++) {
-            JSONObject f = fs.getJSONObject(i), p = f.getJSONObject("properties");
-            JSONArray c = f.getJSONObject("geometry").getJSONArray("coordinates");
-            String name = p.optString("name", p.optString("street", ""));
+            JSONObject f = fs.optJSONObject(i);
+            if (f == null) continue;
+            JSONObject p = f.optJSONObject("properties");
+            JSONObject geo = f.optJSONObject("geometry");
+            if (p == null || geo == null) continue;
+            JSONArray c = geo.optJSONArray("coordinates");
+            if (c == null || c.length() < 2) continue;
+            String name = firstNonEmpty(p.optString("name", ""), p.optString("street", ""),
+                    p.optString("city", ""), p.optString("district", ""));
             if (name.isEmpty()) continue;
             StringBuilder d = new StringBuilder();
-            for (String k : new String[]{"street", "district", "city", "state"}) {
-                String v = p.optString(k, "");
-                if (!v.isEmpty() && !v.equals(name) && d.indexOf(v) < 0) { if (d.length() > 0) d.append(", "); d.append(v); }
+            String house = p.optString("housenumber", ""), street = p.optString("street", "");
+            if (!street.isEmpty()) {
+                String line = house.isEmpty() ? street : house + " " + street;
+                if (!line.equalsIgnoreCase(name)) d.append(line);
             }
-            out.add(new Place(name, d.toString(), c.getDouble(1), c.getDouble(0)));
+            for (String k : new String[]{"district", "city", "state"}) {
+                String v = p.optString(k, "");
+                if (!v.isEmpty() && !v.equalsIgnoreCase(name) && d.indexOf(v) < 0) {
+                    if (d.length() > 0) d.append(", ");
+                    d.append(v);
+                }
+            }
+            addUnique(out, new Place(name, d.toString(), c.getDouble(1), c.getDouble(0)));
         }
     }
 
+    private static int matchScore(Place p, String q, String[] tokens) {
+        String name = p.name == null ? "" : p.name.toLowerCase(Locale.ROOT).trim();
+        String detail = p.detail == null ? "" : p.detail.toLowerCase(Locale.ROOT);
+        if (name.equals(q)) return 0;
+        if (name.startsWith(q)) return 1;
+        if (name.contains(q)) return 2;
+        int inName = 0, inAny = 0;
+        for (String t : tokens) {
+            if (t.isEmpty()) continue;
+            if (name.contains(t)) inName++;
+            if (name.contains(t) || detail.contains(t)) inAny++;
+        }
+        int n = Math.max(1, tokens.length);
+        if (inName == n) return 3;
+        if (inAny == n) return 4;
+        return 5 + Math.round(4f * (n - inAny) / n);
+    }
+
+    /** Best name match first (exact, prefix, contains, all query words); proximity to the car breaks ties. */
+    private static void rankPlaces(List<Place> out, String q, final Location near) {
+        if (out == null || out.size() < 2) return;
+        final String nq = q == null ? "" : q.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        final String[] tokens = nq.split(" ");
+        Collections.sort(out, new Comparator<Place>() {
+            @Override public int compare(Place a, Place b) {
+                int sa = matchScore(a, nq, tokens), sb = matchScore(b, nq, tokens);
+                if (sa != sb) return sa - sb;
+                // Exact / prefix / contained-name matches keep the server's importance order (the monument before
+                // a same-named restaurant); partial word matches prefer whichever is nearer to the car.
+                if (sa >= 4 && near != null) {
+                    double da = meters(new double[]{near.getLatitude(), near.getLongitude()}, new double[]{a.lat, a.lon});
+                    double db = meters(new double[]{near.getLatitude(), near.getLongitude()}, new double[]{b.lat, b.lon});
+                    if (Math.abs(da - db) > 50) return da < db ? -1 : 1;
+                }
+                return 0;
+            }
+        });
+    }
+
+    private static void nominatim(String q, Location near, int limit, List<Place> out) throws Exception {
+        String base = "https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&accept-language=en&dedupe=1&limit="
+                + limit + "&q=" + Uri.encode(q);
+        if (near != null) {
+            // prefer results near the car; if nothing is in that box, search the whole map
+            String vb = "&viewbox=" + (near.getLongitude() - 1.5) + "," + (near.getLatitude() + 1.5) + ","
+                    + (near.getLongitude() + 1.5) + "," + (near.getLatitude() - 1.5) + "&bounded=1";
+            JSONArray local = new JSONArray(get(base + vb, 10_000));
+            parseNominatim(local, out);
+            if (!out.isEmpty()) return;
+        }
+        parseNominatim(new JSONArray(get(base, 10_000)), out);
+    }
+
+    private static void parseNominatim(JSONArray rs, List<Place> out) {
+        for (int i = 0; i < rs.length(); i++) {
+            JSONObject r = rs.optJSONObject(i);
+            if (r == null) continue;
+            String full = r.optString("display_name", "");
+            if (full.isEmpty()) continue;
+            String[] parts = full.split(",\\s*", 2);
+            String name = firstNonEmpty(r.optString("name", ""), parts[0]);
+            String detail = parts.length > 1 ? parts[1] : "";
+            double lat = r.optDouble("lat", Double.NaN), lon = r.optDouble("lon", Double.NaN);
+            addUnique(out, new Place(name, detail, lat, lon));
+        }
+    }
+
+    /** Explicit search (Search key): Photon and Nominatim together, deduplicated, for the best address coverage. */
     static void search(final String q, final Found cb) {
-        ++suggestSeq;                                             // a real search wins over pending suggestions
+        final int my = ++suggestSeq;                              // a real search wins over pending suggestions
         final Location near = LiveMap.lastLocation();
-        NET.execute(new Runnable() {
+        SEARCH.execute(new Runnable() {
             @Override public void run() {
                 List<Place> out = new ArrayList<>();
-                String err = null;
-                try {
-                    String bias = near == null ? "" : "&lat=" + near.getLatitude() + "&lon=" + near.getLongitude();
-                    JSONArray fs = new JSONObject(get("https://photon.komoot.io/api/?limit=8&q=" + Uri.encode(q) + bias)).optJSONArray("features");
-                    for (int i = 0; fs != null && i < fs.length(); i++) {
-                        JSONObject f = fs.getJSONObject(i), p = f.getJSONObject("properties");
-                        JSONArray c = f.getJSONObject("geometry").getJSONArray("coordinates");
-                        String name = p.optString("name", p.optString("street", ""));
-                        if (name.isEmpty()) continue;
-                        StringBuilder d = new StringBuilder();
-                        for (String k : new String[]{"street", "district", "city", "state"}) {
-                            String v = p.optString(k, "");
-                            if (!v.isEmpty() && !v.equals(name) && d.indexOf(v) < 0) { if (d.length() > 0) d.append(", "); d.append(v); }
-                        }
-                        out.add(new Place(name, d.toString(), c.getDouble(1), c.getDouble(0)));
-                    }
-                } catch (Throwable t) { err = "search"; }
-                if (out.isEmpty()) {
-                    try {                                           // OpenStreetMap's own search as a second try
-                        String vb = near == null ? "" : "&viewbox=" + (near.getLongitude() - 1) + "," + (near.getLatitude() + 1) + ","
-                                + (near.getLongitude() + 1) + "," + (near.getLatitude() - 1);
-                        JSONArray rs = new JSONArray(get("https://nominatim.openstreetmap.org/search?format=json&limit=8&q=" + Uri.encode(q) + vb));
-                        for (int i = 0; i < rs.length(); i++) {
-                            JSONObject r = rs.getJSONObject(i);
-                            String full = r.optString("display_name", "");
-                            String[] parts = full.split(",\\s*", 2);
-                            out.add(new Place(parts[0], parts.length > 1 ? parts[1] : "", r.getDouble("lat"), r.getDouble("lon")));
-                        }
-                        err = null;
-                    } catch (Throwable t) { if (err == null) err = "search"; }
-                }
+                boolean anyOk = false;
+                Throwable last = null;
+                try { photon(q, near, 8, out); anyOk = true; }
+                catch (Throwable t) { last = t; android.util.Log.w("GlassRoute", "photon search failed: " + t); }
+                if (my != suggestSeq) return;
+                try { nominatim(q, near, 8, out); anyOk = true; }
+                catch (Throwable t) { last = t; android.util.Log.w("GlassRoute", "nominatim search failed: " + t); }
+                if (my != suggestSeq) return;
+                rankPlaces(out, q, near);
                 final List<Place> f = out;
-                final String e = out.isEmpty() ? (err != null ? "Couldn't search \u2014 check the internet" : "Nothing found") : null;
-                UI.post(new Runnable() { @Override public void run() { cb.onFound(f, e); } });
+                final String e = !f.isEmpty() ? null : anyOk ? "No places found" : "Couldn't search \u2014 check the internet";
+                android.util.Log.i("GlassRoute", "search '" + q + "': " + f.size() + " places"
+                        + (last != null ? ", last error " + last : ""));
+                UI.post(new Runnable() { @Override public void run() { if (my == suggestSeq) cb.onFound(f, e); } });
             }
         });
     }
@@ -654,7 +779,7 @@ final class RouteHub {
             {"\u26A1  EV charge", "[amenity=charging_station]"},
     };
     private static final ExecutorService NEAR = Executors.newSingleThreadExecutor();
-    private static int nearSeq;
+    private static volatile int nearSeq;
 
     /**
      * Places of a kind like Google's "Search along route": on a trip, the ones within ~600 m of the next 40 km of your
@@ -685,10 +810,11 @@ final class RouteHub {
                     around.append(")");
                 } else around.append(String.format(java.util.Locale.US, "(around:5000,%.5f,%.5f)", me.getLatitude(), me.getLongitude()));
                 String q = "[out:json][timeout:20];nwr" + NEARBY[kind][1] + around + ";out center 60;";
-                String[] hosts = {"https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"};
+                String[] hosts = {"https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter",
+                        "https://overpass.private.coffee/api/interpreter"};
                 JSONArray els = null;
                 for (String h : hosts) {
-                    try { els = new JSONObject(get(h + "?data=" + Uri.encode(q))).optJSONArray("elements"); break; }
+                    try { els = new JSONObject(get(h + "?data=" + Uri.encode(q), 16_000)).optJSONArray("elements"); break; }
                     catch (Throwable t) { err = t.getClass().getSimpleName(); android.util.Log.w("GlassRoute", "nearby failed at " + h + ": " + t); }
                 }
                 String label = NEARBY[kind][0].replaceAll("^\\S+\\s+", "");
@@ -725,7 +851,7 @@ final class RouteHub {
                 });
                 if (out.size() > 25) out = new ArrayList<>(out.subList(0, 25));
                 final List<Place> f = out;
-                final String e = els == null ? "Couldn't search \u2014 check the internet" : out.isEmpty()
+                final String e = els == null ? "Nearby search isn't available right now" : out.isEmpty()
                         ? (along ? "None near the next 40 km of your route" : "None within 5 km") : null;
                 UI.post(new Runnable() { @Override public void run() { if (my == nearSeq) cb.onFound(f, e); } });
             }
@@ -765,33 +891,87 @@ final class RouteHub {
 
     // ------------------------------------------------------------ http
 
-    /**
-     * The unit's Android 8.1 can't do the secure handshake some of these servers now ask for ("SSLHandshakeException").
-     * Then the same address is asked over plain http (only map positions and place names travel, nothing private).
-     */
-    static String get(String url) throws Exception {
-        try {
-            return get1(url);
-        } catch (javax.net.ssl.SSLException e) {
-            if (!url.startsWith("https://")) throw e;
-            android.util.Log.w("GlassRoute", "secure connection refused, trying http: " + url);
-            return get1("http://" + url.substring(8));
+    static final class HttpError extends java.io.IOException {
+        final int code;
+        final String body;
+        HttpError(int code, String body) {
+            super("http " + code);
+            this.code = code;
+            this.body = body == null ? "" : body;
         }
     }
 
-    private static String get1(String url) throws Exception {
+    /** Hosts whose TLS chain this Android 8.1 unit doesn't accept: once known, use plain http directly. */
+    private static final java.util.Set<String> PLAIN = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+
+    static String get(String url) throws Exception { return get(url, 12_000); }
+
+    /**
+     * Some of these servers present certificates Android 8.1 can't validate on this unit. Then the same address is
+     * asked over plain http (only map positions and place names travel, nothing private).
+     */
+    static String get(String url, int timeoutMs) throws Exception {
+        boolean https = url.startsWith("https://");
+        String host = null;
+        try { host = new URL(url).getHost(); } catch (Exception ignored) {}
+        if (https && host != null && PLAIN.contains(host)) {
+            try {
+                return get1("http://" + url.substring(8), timeoutMs);
+            } catch (Exception e) {
+                PLAIN.remove(host);                            // plain didn't work after all: try https again
+            }
+        }
+        try {
+            return get1(url, timeoutMs);
+        } catch (javax.net.ssl.SSLException e) {
+            if (!https) throw e;
+            Log.w("GlassRoute", "secure connection failed (" + e + "), trying http: " + url);
+            String body;
+            try {
+                body = get1("http://" + url.substring(8), timeoutMs);
+            } catch (Exception e2) {
+                Log.w("GlassRoute", "http fallback failed too: " + e2);
+                if (e2 instanceof HttpError) throw e2;         // the server answered: let callers see its status
+                throw e;
+            }
+            if (host != null) PLAIN.add(host);                 // only remembered after it actually worked
+            return body;
+        }
+    }
+
+    private static String get1(String url, int timeoutMs) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setInstanceFollowRedirects(true);
-        c.setConnectTimeout(10_000);
-        c.setReadTimeout(10_000);
+        c.setConnectTimeout(Math.max(3_000, Math.min(15_000, timeoutMs)));
+        c.setReadTimeout(Math.max(3_000, timeoutMs));
+        c.setUseCaches(false);
         c.setRequestProperty("User-Agent", "GlassHome/1.0 (car head unit launcher; personal use)");
-        if (c.getResponseCode() != 200) throw new java.io.IOException("http " + c.getResponseCode());
-        InputStream in = c.getInputStream();
-        ByteArrayOutputStream b = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        for (int n; (n = in.read(buf)) > 0; ) b.write(buf, 0, n);
-        in.close();
-        return b.toString("UTF-8");
+        c.setRequestProperty("Accept", "application/json");
+        try {
+            int code = c.getResponseCode();
+            if (code != 200) {
+                InputStream es = c.getErrorStream();
+                String body = es == null ? "" : read(es, 8192);
+                throw new HttpError(code, body);
+            }
+            return read(c.getInputStream(), 2 * 1024 * 1024);
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static String read(InputStream in, int max) throws Exception {
+        try {
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0; ) {
+                b.write(buf, 0, n);
+                if (b.size() >= max) break;
+            }
+            return b.toString("UTF-8");
+        } finally {
+            try { in.close(); } catch (Exception ignored) {}
+        }
     }
 
     private RouteHub() {}

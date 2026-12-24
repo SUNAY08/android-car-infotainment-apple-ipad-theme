@@ -8,6 +8,12 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## 1.9.3
+
+- Live weather over your own wallpaper: rain, snow, clouds, stars and lightning, on Home and the Screen Savers.
+- Screen Savers can be locked, so a touch no longer changes them.
+- Bigger covers on the music Screen Savers, smoother buttons, and small fixes.
+
 ## 1.9.1
 
 - Songs without a cover show a pink music-note picture on every music screen.

@@ -15,7 +15,7 @@ import android.view.View;
 import java.util.Random;
 
 /**
- * Live weather over the wallpaper, like iOS: a warm sun glow when it's sunny, falling rain, drifting clouds,
+ * Live weather over the wallpaper, like iOS: falling rain, drifting clouds,
  * stars on a clear night, haze in fog. Light on the CPU: few elements, low frame rate, and it stops whenever
  * the home screen isn't on show.
  */
@@ -46,39 +46,41 @@ final class WeatherLayer extends View {
         }
     }
 
-    /** From an Open-Meteo weather code and whether the sun is up. */
-    void set(int code, boolean isDay) {
-        night = !isDay;
-        partly = code == 1 || code == 2;
-        int m;
-        if (code <= 2) m = isDay ? SUN : CLEAR_NIGHT;
+    /** Applies the shared live weather: mode, automatic intensity and thunderstorm power (also lights the rain). */
+    void set(WeatherNow.State s) {
+        boolean wasNight = night;
+        night = !s.day;
+        partly = s.code == 1 || s.code == 2;
+        int code = s.code, m;
+        if (s.kind == WeatherNow.RAIN) {
+            if (s.storm()) m = STORM;
+            else if (s.grade == WeatherNow.G_DRIZZLE) m = DRIZZLE;
+            else m = RAIN;
+        } else if (s.kind == WeatherNow.SNOW) m = SNOW;
+        else if (code <= 2) m = s.day ? SUN : CLEAR_NIGHT;
         else if (code == 3) m = CLOUDS;
         else if (code == 45 || code == 48) m = FOG;
-        else if (code >= 95) m = STORM;
-        else if (code >= 51 && code <= 57) m = DRIZZLE;
-        else if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) m = RAIN;
-        else if ((code >= 71 && code <= 77) || code == 85 || code == 86) m = SNOW;
         else m = CLOUDS;
         hail = code == 96 || code == 99;
-        // how hard it comes down, from the weather code itself: light / moderate / heavy (Open-Meteo's own grades)
-        float lv;
-        switch (code) {
-            case 51: case 56: case 61: case 71: case 80: case 85: case 77: lv = 0.4f; break;
-            case 53: case 63: case 73: case 81: case 95: lv = 0.7f; break;
-            case 55: case 57: case 65: case 67: case 75: case 82: case 86: case 96: case 99: lv = 1f; break;
-            default: lv = 0.7f;
-        }
-        boolean changed = m != mode || lv != level;
+        // automatic intensity straight from the weather: drizzle ~0.15 .. heavy ~0.92, thunderstorm ~0.84-1
+        float lv = s.strength;
+        boolean changed = m != mode || lv != level || wasNight != night;
         level = lv;
-        if (changed) mode = m;
+        mode = m;
+        bolt.setStorm(s.storm() ? s.stormPower : 0f);                      // clear sky / rain / snow: no lightning
         invalidate();
         if (changed && front != null) front.changed();
         if (mood != null) mood.run();                   // the wallpaper takes on the weather's light
     }
 
+    /** From an Open-Meteo weather code and whether the sun is up; also shown as the shared weather until the next real reading. */
+    void set(int code, boolean isDay) {
+        set(WeatherNow.preview(new WeatherNow.Sample(code, isDay)));
+    }
+
     Runnable mood;
     private float level = 0.7f;
-    /** 0.4 light, 0.7 moderate, 1 heavy. */
+    /** Automatic precipitation strength 0..1 (drizzle very light .. heavy, thunderstorm dense). */
     float level() { return level; }
     int mode() { return mode; }
     boolean night() { return night; }
@@ -96,6 +98,10 @@ final class WeatherLayer extends View {
         return DEMO_NAMES[demo];
     }
 
+    /** The live sky behind the window ({@link RainGL}) shows all of this already: nothing to draw here. */
+    private boolean glassSky;
+    void glassSky(boolean on) { if (on != glassSky) { glassSky = on; lastFrame = 0; invalidate(); } }
+
     /** Stop drawing while something covers the whole screen (the screensaver). */
     void setPaused(boolean pause) { paused = pause; if (!pause) invalidate(); }
 
@@ -103,14 +109,14 @@ final class WeatherLayer extends View {
 
     @Override protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight();
-        if (w <= 0 || mode == NONE || paused) return;
+        if (w <= 0 || mode == NONE || paused || glassSky) return;
         long now = SystemClock.uptimeMillis();
         float dt = lastFrame == 0 ? 0.03f : Math.min(0.1f, (now - lastFrame) / 1000f);
         lastFrame = now;
         double t = now / 1000.0;
         long frame;
         switch (mode) {
-            case SUN: sun(c, w, h, t); if (partly) clouds(c, w, h, dt, 0x2EFFFFFF); frame = 33; break;
+            case SUN: if (partly) clouds(c, w, h, dt, 0x2EFFFFFF); frame = partly ? 33 : 0; break;      // (no sun on the wallpaper)
             case CLEAR_NIGHT: stars(c, w, h, t); moon(c, w, h, 1f); boolean streak = shooting(c, w, h); if (partly) clouds(c, w, h, dt, 0x1AFFFFFF);
                 frame = streak ? 16 : 50; break;          // twinkling needs 20 fps; full rate only while a star falls
             case CLOUDS: if (night) moon(c, w, h, 0.85f); clouds(c, w, h, dt, night ? 0x26FFFFFF : 0x4DFFFFFF); frame = 33; break;
@@ -126,7 +132,7 @@ final class WeatherLayer extends View {
     }
 
     // ---- everything soft is drawn once and reused: no new gradients per frame (they were what made it stutter)
-    private Shader sunShader, nightGlow, fogShader;
+    private Shader nightGlow, fogShader;
     private float shaderW, shaderH;
     private Bitmap halo, puff;
     private final RectF dst = new RectF();
@@ -136,10 +142,8 @@ final class WeatherLayer extends View {
     private android.graphics.ColorFilter puffFilter;
 
     private void shaders(float w, float h) {
-        if (w == shaderW && h == shaderH && sunShader != null) return;
+        if (w == shaderW && h == shaderH && nightGlow != null) return;
         shaderW = w; shaderH = h;
-        sunShader = new RadialGradient(w * 0.86f, -h * 0.08f, h * 1.05f,
-                new int[]{0x70FFE7A6, 0x2AFFB347, 0x00FF9F0A}, new float[]{0f, 0.38f, 1f}, Shader.TileMode.CLAMP);
         nightGlow = new RadialGradient(w * 0.86f, -h * 0.05f, h * 0.7f, 0x2EC8D6FF, 0x00C8D6FF, Shader.TileMode.CLAMP);
         fogShader = new LinearGradient(0, h * 0.35f, 0, h, 0x00D8DCE0, 0x40D8DCE0, Shader.TileMode.CLAMP);
     }
@@ -152,16 +156,6 @@ final class WeatherLayer extends View {
                 new float[]{0f, core, 1f}, Shader.TileMode.CLAMP));
         new Canvas(b).drawCircle(size / 2f, size / 2f, size / 2f, q);
         return b;
-    }
-
-    private void sun(Canvas c, float w, float h, double t) {
-        float breathe = 0.88f + 0.12f * (float) Math.sin(t * 2 * Math.PI / 7);
-        shaders(w, h);
-        p.setShader(sunShader);
-        p.setAlpha(Math.round(255 * breathe));
-        c.drawRect(0, 0, w, h, p);
-        p.setShader(null);
-        p.setAlpha(255);
     }
 
     private void stars(Canvas c, float w, float h, double t) {

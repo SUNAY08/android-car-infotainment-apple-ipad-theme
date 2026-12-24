@@ -40,6 +40,10 @@ import java.util.Random;
  * the launcher redraw (a TextureView redrew the whole screen 30 times a second), and the display hardware
  * scales the small 640x360 picture up to the screen for free. It sits behind the window: the wallpaper view is
  * hidden while it shows (see onFirstFrame).
+ *
+ * With scene = true (the home screen and the Screen Savers, see {@link SaverWeather}) the weather itself is laid over the
+ * wallpaper: moon, stars, clouds, fog, frost and lightning are drawn small into a see-through picture, and the
+ * wallpaper under it stays as sharp as it is. Only rain puts wet glass in front of both, which then fades in and out.
  */
 final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
 
@@ -57,28 +61,177 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
         float collisionRadius = 0.45f, collisionRadiusIncrease = 0.0002f;
         float dropFallMultiplier = 1, collisionBoostMultiplier = 0.05f, collisionBoost = 1;
         boolean autoShrink = true;
-        float flashChance = 0;
         float deltaR() { return maxR - minR; }
     }
 
-    /** The weather (Codrops' presets): light/moderate rain, heavy rain, drizzle, storm. */
-    void intensity(float level, boolean drizzle, boolean storm) {
-        Opts o = new Opts();
-        if (drizzle) {                                   // "drizzle"
-            o.minR = 10; o.maxR = 40; o.rainChance = 0.15f; o.rainLimit = 2; o.dropletsRate = 10;
-            o.dropletsMin = 3.5f; o.dropletsMax = 6;
-        } else if (storm) {                              // "storm"
-            o.maxR = 55; o.rainChance = 0.4f; o.dropletsRate = 80; o.trailRate = 2.5f; o.trailMin = 0.25f; o.trailMax = 0.4f;
-            o.flashChance = 0.1f;
-        } else if (level < 0.5f) {                       // light rain: between drizzle and rain
-            o.minR = 15; o.maxR = 45; o.rainChance = 0.22f; o.rainLimit = 3; o.dropletsRate = 30;
-        }                                                // otherwise "rain"
-        opts = o;
+    /**
+     * The weather, mapped to the wet-glass presets: drizzle is barely there, light rain gentle, moderate steady,
+     * heavy dense and fast, and a thunderstorm is the heaviest with lightning. The GL thread blends every number
+     * toward the new preset, so a weather change eases in instead of jumping.
+     */
+    void intensity(float strength, boolean drizzle, boolean storm) {
+        preset(strength, drizzle, storm, false);
     }
 
-    private volatile Opts opts = new Opts();
-    /** For a storm: the lightning that flashes the glass. */
+    /** The Screen Saver rain scene: the real rain when it is raining, else gentle rain (never a thunderstorm). */
+    void setupScene(float strength, boolean drizzle, boolean storm) {
+        preset(strength, drizzle, storm, true);
+    }
+
+    private void preset(float s, boolean drizzle, boolean storm, boolean scene) {
+        s = Math.max(0.04f, Math.min(1f, s));
+        Opts o = new Opts();
+        float sa;
+        if (drizzle) {                                   // "drizzle": fine drops, mist and a few slow runs
+            o.minR = 10; o.maxR = 34 + 14 * s; o.rainLimit = 2;
+            o.rainChance = 0.07f + 0.34f * s; o.dropletsRate = 5 + 30 * s; o.dropletsMin = 3.4f; o.dropletsMax = 5.8f;
+            o.trailRate = 0.8f + 0.4f * s;
+            sa = 0.40f + 0.55f * s;
+        } else if (storm) {                              // "storm": dense, fast, windblown runs (scaled a little by the storm's power)
+            float k = clamp((s - 0.84f) / 0.16f);
+            o.minR = 20; o.maxR = 58; o.rainLimit = 8;
+            o.dropletsRate = 74 + 14 * k; o.dropletsMin = 3f; o.dropletsMax = 5.5f;
+            o.rainChance = 0.40f + 0.03f * k; o.trailRate = 2.2f + 0.3f * k; o.trailMin = 0.25f; o.trailMax = 0.4f;
+            sa = 1.24f + 0.10f * k;
+        } else if (s < 0.32f) {                          // very light / light drizzle
+            float k = clamp((s - 0.10f) / 0.22f);
+            o.minR = 12; o.maxR = 40; o.rainLimit = 2;
+            o.rainChance = 0.10f + 0.14f * k; o.dropletsRate = 10 + 20 * k; o.dropletsMin = 3.5f; o.dropletsMax = 6f;
+            o.trailRate = 1.0f; sa = 0.52f + 0.20f * k;
+        } else if (s < 0.52f) {                          // light rain: gentle, a few slow drops and runs
+            float k = clamp((s - 0.32f) / 0.20f);
+            o.minR = 15; o.maxR = 44 + 4 * k; o.rainLimit = 3;
+            o.rainChance = 0.20f + 0.07f * k; o.dropletsRate = 26 + 14 * k; o.dropletsMin = 3.5f; o.dropletsMax = 5.8f;
+            o.trailRate = 1.0f + 0.25f * k; sa = 0.72f + 0.14f * k;
+        } else if (s < 0.78f) {                          // moderate rain
+            float k = clamp((s - 0.52f) / 0.26f);
+            o.minR = 18; o.maxR = 50 + 3 * k; o.rainLimit = 5;
+            o.rainChance = 0.28f + 0.08f * k; o.dropletsRate = 42 + 22 * k; o.dropletsMin = 3.2f; o.dropletsMax = 5.8f;
+            o.trailRate = 1.4f + 0.6f * k; sa = 0.92f + 0.16f * k;
+        } else {                                         // heavy rain: dense and fast
+            float k = clamp((s - 0.78f) / 0.22f);
+            o.minR = 19; o.maxR = 55 + 2 * k; o.rainLimit = 7;
+            o.rainChance = 0.36f + 0.05f * k; o.dropletsRate = 62 + 16 * k; o.dropletsMin = 3f; o.dropletsMax = 5.5f;
+            o.trailRate = 1.9f + 0.4f * k; sa = 1.10f + 0.16f * k;
+        }
+        if (scene) { o.rainLimit = Math.max(o.rainLimit, 4); o.dropletsRate *= 1.12f; o.trailRate *= 1.08f; }
+        target = o;
+        targetStreak = sa;
+    }
+
+    private static float clamp(float v) { return v < 0f ? 0f : v > 1f ? 1f : v; }
+
+    /** Scene: it isn't raining. No new drops; those on the glass run off or dry up, and the glass is clean again. */
+    void dry() {
+        Opts o = new Opts();
+        o.raining = false;
+        target = o;
+        targetStreak = 0f;
+    }
+
+    // ------------------------------------------------------------ the living sky (scene only)
+
+    /** What the sky and the glass look like; every number is eased toward the latest one, so weather flows. */
+    static final class Sky {
+        /** Cloud cover and how solid clouds are, stars, moon glow, fog, night (1) or day (0), rain-grey clouds. */
+        float cover, clouds, star, moon, haze, night, grey;
+        /** Thunderclouds (0..1), and how fast the clouds go (1 = a calm drift). */
+        float storm, speed = 1f;
+        /** The glass: how misted over (1 = as in the rain) and how far the frost has grown in from the edges. */
+        float mist = 1f, frost;
+
+        void toward(Sky t, float k, float kFrost) {
+            cover += (t.cover - cover) * k; clouds += (t.clouds - clouds) * k;
+            star += (t.star - star) * k; moon += (t.moon - moon) * k; haze += (t.haze - haze) * k;
+            night += (t.night - night) * k; grey += (t.grey - grey) * k;
+            storm += (t.storm - storm) * k; speed += (t.speed - speed) * k;
+            mist += (t.mist - mist) * k; frost += (t.frost - frost) * kFrost;
+        }
+
+        /** A clear day: nothing at all to lay over the wallpaper. */
+        boolean empty() {
+            return clouds < 0.01f && star < 0.01f && moon < 0.01f && haze < 0.01f && grey < 0.01f && storm < 0.01f && frost < 0.01f;
+        }
+    }
+
+    private final boolean scene;
+    private volatile Sky targetSky = new Sky();
+    private final Sky sky = new Sky();              // GL thread only
+    private boolean skyReady;
+    private volatile Bitmap pendingArt, lastArt;
+    private volatile boolean saving, still;
+    private int texArtA, texArtB, texNoise, texMoon;    // the wallpaper (and the one it fades to), cloud noise, tonight's moon
+    private float artMix;                           // 0 .. 1 while fading from wallpaper A to wallpaper B
+    /** The weather over the wallpaper; both together for the wet glass to blur and bend; the wet glass itself. */
+    private int[] skyT, sceneT, wetT;
+    private float wet, enter;                       // how much of the wet glass shows; the weather coming up over the bare wallpaper
+    private volatile float base = 1f;
+    /** How bright the wallpaper is under the weather (dark mode, a face that needs it dimmer); the weather dims less. */
+    void base(float b) { base = b; }
+    /** The surface, and the size everything but the last pass is drawn at. */
+    private int rw, rh;
+    private final SkyLife life = new SkyLife();
+    private float c1, c2, c3, skyDt;                // how far each layer of cloud has drifted; time since the last sky picture
+    private float skyT0, skyAcc = 1f, dryFor;       // sky clock (s), time since the sky was last drawn, time without any drops
+    private boolean glassDry;
+
+    void look(Sky s) { targetSky = s; }
+
+    /** Another wallpaper: the first one is there at once, later ones fade in over a second. */
+    void scene(Bitmap b) { if (b != null && !b.isRecycled()) { lastArt = b; pendingArt = b; } }
+
+    /** Battery saver: fewer frames. Reduced motion: the picture stands still. */
+    void pace(boolean saving, boolean still) { this.saving = saving; this.still = still; }
+
+    /** Nothing in the sky, nothing on the glass and no fade running: only the wallpaper is left, and it doesn't move. */
+    private volatile boolean settled;
+    boolean settled() { return settled; }
+    /** Called on the UI thread when that becomes so. */
+    Runnable onSettled;
+    private float[] seenTint;                       // (GL thread) what the last frame was drawn with
+    private float seenBase = -1f;
+    private long movedAt;
+
+    /** GL thread: true while the picture on the screen can simply stay there; a standing picture costs nothing. */
+    private boolean rest(long now) {
+        if (!scene || !shown) return false;
+        if (colorMatrix != seenTint || base != seenBase) { seenTint = colorMatrix; seenBase = base; movedAt = now; }
+        boolean calm = glassDry && wet <= 0f && enter >= 1f && artMix <= 0f && pendingArt == null && !struck
+                && targetSky.empty() && sky.empty() && now - movedAt > 400;
+        if (calm && !settled) {
+            android.util.Log.i(TAG, "rain effect: clear, resting");
+            final Runnable r = onSettled;
+            if (r != null) post(r);
+        }
+        settled = calm;
+        return calm;
+    }
+
+    private volatile Opts target = new Opts();
+    private volatile float targetStreak = 1f;
+    private Opts opts = new Opts();             // what the simulation runs with right now (GL thread only)
+    private float streakAmt = 1f;               // blended toward targetStreak (GL thread only)
+    /** For a storm: the lightning that flashes the wet glass and the scene behind it. */
     volatile LiveWeather.Bolt bolt;
+
+    /** Eases the simulation toward the latest weather preset; one short exp() a frame. */
+    private void blend(float dt) {
+        Opts t = target;
+        if (t == null) return;
+        float k = 1f - (float) Math.exp(-Math.min(0.12f, dt) * 1.7f);
+        opts.minR += (t.minR - opts.minR) * k;
+        opts.maxR += (t.maxR - opts.maxR) * k;
+        opts.rainChance += (t.rainChance - opts.rainChance) * k;
+        opts.rainLimit += (t.rainLimit - opts.rainLimit) * k;
+        opts.dropletsRate += (t.dropletsRate - opts.dropletsRate) * k;
+        opts.dropletsMin += (t.dropletsMin - opts.dropletsMin) * k;
+        opts.dropletsMax += (t.dropletsMax - opts.dropletsMax) * k;
+        opts.trailRate += (t.trailRate - opts.trailRate) * k;
+        opts.trailMin += (t.trailMin - opts.trailMin) * k;
+        opts.trailMax += (t.trailMax - opts.trailMax) * k;
+        opts.raining = t.raining;
+        streakAmt += (targetStreak - streakAmt) * k;
+    }
 
     // ------------------------------------------------------------ the simulation (raindrops.js)
 
@@ -185,6 +338,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
                 drop.momentum += random((drop.r / o.maxR) * 4);
             // clean small drops
             if (o.autoShrink && drop.r <= o.minR && chance(0.05f * ts)) drop.shrink += 0.01f;
+            if (!o.raining && chance(0.04f * ts)) drop.shrink += 0.02f;          // the rain stopped: every drop dries up
             drop.r -= drop.shrink * ts;
             if (drop.r <= 0) drop.killed = true;
             // trails
@@ -294,9 +448,14 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
     /** How white the water looks (0: just the scene through it, as in the original). */
     private static final float WHITE = 0f;     // 0 = exactly as the original
 
-    RainGL(Context c) {
+    RainGL(Context c) { this(c, false); }
+
+    RainGL(Context c, boolean scene) {
         super(c);
         ctx = c;
+        this.scene = scene;
+        if (scene) { setClickable(false); setFocusable(false); }
+        DimLayout.seeThrough(this);
         getHolder().addCallback(this);
         getHolder().setFormat(PixelFormat.RGBA_8888);
     }
@@ -317,14 +476,21 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
     void rain(boolean on) {
         if (!on) shown = false;
         if (on && getVisibility() != VISIBLE) cleaning = 50;
-        setVisibility(on ? VISIBLE : GONE);
+        if (on != (getVisibility() == VISIBLE)) {
+            setVisibility(on ? VISIBLE : GONE);
+            DimLayout d = DimLayout.around(this);
+            if (d != null) d.invalidate();
+        }
         if (on) start(); else stop();
     }
+
+    /** With the wallpaper itself in the picture it has the screen's own size (up to 1280 wide); wet glass alone is soft anyway. */
+    private float scale(int w) { return scene ? Math.min(1f, 1280f / w) : SCALE; }
 
     @Override protected void onSizeChanged(int w, int hh, int ow, int oh) {
         super.onSizeChanged(w, hh, ow, oh);
         if (w > 0 && hh > 0)                                   // drawn small; the display scales it up
-            getHolder().setFixedSize(Math.max(16, Math.round(w * SCALE)), Math.max(16, Math.round(hh * SCALE)));
+            getHolder().setFixedSize(Math.max(16, Math.round(w * scale(w))), Math.max(16, Math.round(hh * scale(w))));
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {}
@@ -380,21 +546,33 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
     private boolean warm;
     private int frameMs = 33;
     private float busy;
+    private float streakQ = 1f;                 // 1 = all four falling layers, less when the unit is busy
+    private float timeAcc;                      // seconds of falling-rain animation
 
     private void loop(Surface st) {
         try {
             if (!eglUp(st)) { fail("egl 0x" + Integer.toHexString(EGL14.eglGetError()), null); return; }
             setup();
-            android.util.Log.i(TAG, "rain effect: ready " + sw + "x" + sh + " on " + GLES20.glGetString(GLES20.GL_RENDERER));
+            android.util.Log.i(TAG, "rain effect: ready " + sw + "x" + sh + (scene ? " over the wallpaper" : "") + " on " + GLES20.glGetString(GLES20.GL_RENDERER));
+            opts = target;
+            streakAmt = targetStreak;
             long last = SystemClock.uptimeMillis();
             statAt = last;
             while (running) {
                 long now = SystemClock.uptimeMillis();
                 float dt = Math.min(0.1f, (now - last) / 1000f);
                 last = now;
-                if (resized) { resized = false; sizeTargets(); }
+                blend(dt);
+                if (resized) { resized = false; sizeTargets(); movedAt = now; }
                 Bitmap b = pendingBg;
                 if (b != null) { pendingBg = null; loadBackground(b); }
+                if (scene) stepSky(dt);
+                if (rest(now)) {
+                    frames = 0; simNs = drawNs = swapNs = 0; statAt = now;
+                    SystemClock.sleep(80);
+                    continue;
+                }
+                if (bgReady && !warm && !opts.raining) warm = true;           // (starts dry)
                 if (bgReady && !warm) {                                // shown already wet
                     warm = true;
                     for (int i = 0; i < 240; i++) {
@@ -407,7 +585,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
                     // Codrops steps in 60ths of a second (at most 1.1 per step); we draw 30 a second: two steps each
                     float ts = Math.min(2.2f, dt * 60f);
                     int steps = ts > 1.1f ? 2 : 1;
-                    for (int i = 0; i < steps; i++) updateDrops(ts / steps);
+                    if (!glassDry && !still) for (int i = 0; i < steps; i++) updateDrops(ts / steps);
                     lastDt = dt;
                     long t1 = System.nanoTime();
                     frame(true);
@@ -437,9 +615,25 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
                 }
                 long spent = SystemClock.uptimeMillis() - now;
                 busy = busy * 0.95f + spent * 0.05f;                  // if the unit can't keep 30, settle at 24
-                if (busy > 30 && frameMs == 33) { frameMs = 42; android.util.Log.i(TAG, "rain effect: busy, 24 fps"); }
-                else if (busy < 18 && frameMs == 42) frameMs = 33;
-                long sleep = (uiBusy ? Math.max(frameMs, 42) : frameMs) - spent;
+                if (busy > 30 && frameMs == 33) {
+                    frameMs = 42; streakQ = 0.6f;
+                    android.util.Log.i(TAG, "rain effect: busy, 24 fps, 2 streak layers");
+                } else if (busy > 36 && frameMs == 42 && streakQ > 0.25f) {
+                    streakQ = 0.2f;
+                    android.util.Log.i(TAG, "rain effect: busy, 1 streak layer");
+                } else if (busy < 18 && frameMs == 42 && streakQ <= 0.25f) {
+                    streakQ = 0.6f;
+                } else if (busy < 18 && frameMs == 42) {
+                    frameMs = 33; streakQ = 1f;
+                    android.util.Log.i(TAG, "rain effect: recovered, 30 fps");
+                }
+                int every = uiBusy ? Math.max(frameMs, 42) : frameMs;
+                if (scene) {
+                    if (glassDry) every = Math.max(every, frameMs == 33 ? 42 : 66);   // clouds and stars: 24 fps, less on a busy unit
+                    if (saving) every = Math.max(every, 66);
+                    if (still && artMix <= 0f) every = 400;
+                }
+                long sleep = every - spent;
                 if (sleep > 0) SystemClock.sleep(sleep);
             }
         } catch (Throwable t) {
@@ -479,6 +673,15 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
         dpy = null; win = null; egl = null;
         droplets = liquid = blurA = blurB = fgT = mistT = null;
         texScene = 0;
+        texArtA = texArtB = texNoise = 0;
+        skyT = sceneT = wetT = null;
+        texMoon = 0;
+        wet = enter = 0f;
+        artMix = 0f;
+        glassDry = false;
+        dryFor = 0f;
+        skyAcc = 1f;
+        if (lastArt != null && pendingArt == null) pendingArt = lastArt;
         locs.clear();
         checks = 0;
         warm = false;
@@ -522,36 +725,170 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
             " gl_FragColor = vec4(c, 1.0); }";
     // water.frag (no parallax, no shine, no shadow: as the weather demo uses it); the liquid map is stored
     // premultiplied here, so it is unpremultiplied first; the scene textures are bottom-up like the screen
+    // Frost on the glass (scene only): ice grows in from the edges in crystals.
+    private static final String GLSL_FROST =
+            "vec2 frost(vec2 tc){\n" +                                             // x = how thick, y = its crystals
+            " vec2 q = tc * vec2(uAspect, 1.0);\n" +
+            " vec2 e = min(tc, 1.0 - tc) * vec2(uAspect, 1.0);\n" +
+            " float edge = e.x * e.y / (e.x + e.y + 0.001) * 1.25;\n" +          // (deeper in the corners)
+            " float n = texture2D(uNoise, q * 0.53 + 0.11).r * 0.50 + texture2D(uNoise, q.yx * vec2(1.7, 1.9) + 0.37).r * 0.30 + texture2D(uNoise, q * vec2(6.1, 5.3)).r * 0.20;\n" +
+            " return vec2(smoothstep(0.0, 0.24, 0.20 * uFrost * (0.45 + 1.1 * n) - edge + 0.03) * smoothstep(0.0, 0.10, uFrost),\n" +
+            "  smoothstep(0.30, 0.62, texture2D(uNoise, vec2(q.x * 2.9 + q.y * 1.3, q.y * 3.1 - q.x * 0.7) + n * 0.6).r * texture2D(uNoise, vec2(q.y * 5.3 + q.x * 1.7, q.x * 4.9)).r * 1.6)); }\n";
+
+    private static final String HIGHP =
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n";
+
+    // The last pass (scene only): the wallpaper as it is, the weather over it, and in rain the wet glass in front of both.
+    private static final String FS_OUT = HIGHP +
+            "varying vec2 vUV; uniform sampler2D uA, uB, uOver, uWetT; uniform float uMix, uWet, uEnter, uBase;\n" +
+            "uniform mat4 uCM; uniform vec3 uCO;\n" +
+            "void main(){\n" +
+            " vec2 a = vec2(vUV.x, 1.0 - vUV.y);\n" +                        // (the picture's top row is first)
+            " vec3 col = texture2D(uA, a).rgb;\n" +
+            " if (uMix > 0.0) col = mix(col, texture2D(uB, a).rgb, uMix);\n" +
+            " vec4 o = texture2D(uOver, vUV) * uEnter;\n" +
+            " col = col * uBase * (1.0 - o.a) + o.rgb * mix(uBase, 1.0, 0.55);\n" +
+            " if (uWet > 0.0) col = mix(col, texture2D(uWetT, vUV).rgb, uWet);\n" +
+            " col = (uCM * vec4(col, 1.0)).rgb + uCO;\n" +
+            " gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0); }";
+
+    // The weather (scene only) as a see-through picture: l = the light it adds, 1 - t = how much of the wallpaper it hides. y runs up.
+    private static final String FS_SKY = HIGHP + SkyLife.GLSL_CLOUD +
+            "varying vec2 vUV; uniform sampler2D uA, uMoonT; uniform vec2 uMoonP; uniform vec3 uBolt;\n" +
+            "uniform float uStar, uMoon, uHaze, uNight, uGrey, uStorm, uFrost;\n" + GLSL_FROST +
+            "vec3 l; float t;\n" +
+            "void over(vec3 c, float m){ l = mix(l, c, m); t *= 1.0 - m; }\n" +
+            "void main(){\n" +
+            " vec2 q = vec2(vUV.x * uAspect, vUV.y);\n" +
+            " float up = smoothstep(0.05, 0.45, vUV.y);\n" +
+            " vec3 cl = cloud(vUV);\n" +
+            " l = vec3(0.0);\n" +
+            " t = 1.0 - 0.34 * uStar - 0.08 * uGrey;\n" +                       // a clear night is dark enough for its stars, rain greys the light
+            " if (uStar > 0.01) {\n" +                                              // the Milky Way: a faint, patchy band across the night
+            "  vec2 b = vec2(q.x * 0.80 + q.y * 0.60, q.y * 0.80 - q.x * 0.60);\n" +
+            "  float band = exp(-pow((b.y + 0.22 + 0.05 * sin(b.x * 3.0)) * 5.2, 2.0));\n" +
+            "  float dust = texture2D(uNoise, b * vec2(0.55, 1.3)).r * 0.65 + texture2D(uNoise, b * vec2(1.9, 3.3) + 0.4).r * 0.35;\n" +
+            "  l += mix(vec3(0.26, 0.32, 0.50), vec3(0.46, 0.40, 0.44), dust) * band * smoothstep(0.30, 0.85, dust) * 0.40 * uStar * up;\n" +
+            " }\n" +
+            " if (uMoon > 0.01) {\n" +
+            "  vec2 mp = (q - uMoonP * vec2(uAspect, 1.0)) / 0.312;\n" +       // (the picture is six moon radii wide)
+            "  if (max(abs(mp.x), abs(mp.y)) < 0.5) { vec4 m = texture2D(uMoonT, vec2(mp.x + 0.5, 0.5 - mp.y)) * uMoon; l = l * (1.0 - m.a) + m.rgb; t *= 1.0 - m.a; }\n" +
+            "  float md = length(mp) * 0.312;\n" +
+            "  l += vec3(0.52, 0.63, 0.88) * (exp(-md * 5.0) * 0.13 + exp(-md * 3.0) * cl.x * 0.30) * uMoon;\n" +   // (clouds near it catch its light)
+            " }\n" +
+            // clouds: white where the light falls on them, grey underneath; darker the thicker, the wetter, the stormier
+            " float dark = max(uGrey * 0.55, uStorm);\n" +
+            " vec3 top = mix(mix(vec3(0.94, 0.95, 0.98), vec3(0.36, 0.42, 0.53), uNight), mix(vec3(0.60, 0.64, 0.70), vec3(0.22, 0.26, 0.33), uNight), dark);\n" +
+            " vec3 under = mix(mix(vec3(0.52, 0.57, 0.65), vec3(0.12, 0.15, 0.21), uNight), mix(vec3(0.20, 0.23, 0.28), vec3(0.045, 0.055, 0.08), uNight), dark);\n" +
+            " vec3 cc = mix(top, under, clamp(cl.z * (0.35 + 0.55 * uCover) + (0.5 - cl.y) * 1.1 + 0.12, 0.0, 1.0));\n" +
+            " over(cc, cl.x * mix(0.56, 0.70, max(uCover, dark)) * (1.0 - 0.42 * uGrey));\n" +          // (the wallpaper still shows through)
+            " l *= 1.0 - 0.36 * uStorm; t *= 1.0 - 0.36 * uStorm;\n" +           // a thunderstorm turns the day to dusk
+            // lightning: the cloud it comes from glows from inside, its folds stand out, the rest of the sky answers faintly
+            " if (uBolt.z > 0.004) {\n" +
+            "  float bd = length((q - vec2(uBolt.x * uAspect, uBolt.y)) * vec2(1.0, 1.5));\n" +
+            "  float core = exp(-bd * bd * 9.0), wide = exp(-bd * 1.7);\n" +
+            "  float fold = 0.35 + 1.05 * cl.y;\n" +
+            "  l += uBolt.z * (vec3(0.42, 0.46, 0.62) * core * (0.25 + 0.75 * cl.x) * fold + vec3(0.30, 0.34, 0.52) * wide * fold * up + vec3(0.055, 0.062, 0.095));\n" +
+            " }\n" +
+            // fog: slow banks over everything
+            " if (uHaze > 0.01) {\n" +
+            "  float hn = texture2D(uNoise, q * vec2(0.30, 0.62) + uC1 * 2.0 + 0.2).r;\n" +
+            "  over(mix(vec3(0.66, 0.70, 0.74), vec3(0.24, 0.27, 0.31), uNight), uHaze * (0.26 + 0.44 * hn));\n" +
+            " }\n" +
+            // frost: its ice takes on the light that is behind it
+            " if (uFrost > 0.004) {\n" +
+            "  vec2 f = frost(vUV);\n" +
+            "  float lum = dot(texture2D(uA, vec2(vUV.x, 1.0 - vUV.y)).rgb * t + l, vec3(0.30, 0.59, 0.11));\n" +
+            "  over(vec3(0.80, 0.89, 1.0) * (0.30 + 0.62 * lum + 0.16 * f.y), f.x * (0.48 + 0.34 * f.y));\n" +
+            " }\n" +
+            " gl_FragColor = vec4(clamp(l, 0.0, 1.0), 1.0 - t); }";
+
+    // (compiled with SCENE for the weather over a wallpaper, where the rain falls on a layer of its own in front of the clock)
     private static final String FS_WATER =
-            "precision mediump float;\n" +
             "uniform sampler2D uWaterMap, uFg, uBg, uSharp, uMist; uniform vec2 uResolution;\n" +
             "uniform float uMinRefraction, uRefractionDelta, uBrightness, uAlphaMultiply, uAlphaSubtract;\n" +
-            "uniform float uWhite, uFlash; uniform mat4 uCM; uniform vec3 uCO;\n" +
+            "uniform float uWhite, uFlash, uTime, uWind, uStreakQ, uStreakAmt, uAspect, uSpec, uMistK, uBoltX, uMilk;\n" +
+            "uniform mat4 uCM; uniform vec3 uCO;\n" +
             "vec4 blend(vec4 bg, vec4 fg){ vec3 bgm = bg.rgb * bg.a; vec3 fgm = fg.rgb * fg.a; float ia = 1.0 - fg.a;\n" +
             " float a = fg.a + bg.a * ia; vec3 rgb = a != 0.0 ? (fgm + bgm * ia) / a : vec3(0.0); return vec4(rgb, a); }\n" +
+            "float rh21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }\n" +
+            // one depth layer of falling rain in front of the window: thin far to wide near, leaning with the wind,
+            // a bright leading head at the bottom and a tail fading upward (p is y-down, aspect-scaled)
+            "float sLayer(vec2 p, float cols, float rows, float speed, float len, float wpx, float alpha, float seed){\n" +
+            " float slant = uWind * (0.30 + speed * 0.55);\n" +
+            " float x = p.x - slant * (p.y - 0.5) - uWind * uTime * 0.22;\n" +
+            " float gx = x * cols;\n" +
+            " float ci = floor(gx);\n" +
+            " float fx = fract(gx) - 0.5;\n" +
+            " float h1 = rh21(vec2(ci, seed));\n" +
+            " float h2 = rh21(vec2(ci + 17.0, seed + 3.1));\n" +
+            " float dx = abs(fx - (h1 - 0.5) * 0.64);\n" +
+            " float w = max(0.75, wpx * (0.55 + 0.65 * h2)) * cols / uResolution.x;\n" +
+            " float yy = p.y * rows - uTime * speed * rows * (0.80 + 0.40 * h2) + h1 * 11.0;\n" +
+            " float f = fract(yy);\n" +
+            " float lenS = clamp(len * rows, 0.05, 0.75);\n" +
+            " float a = 1.0 - clamp((1.0 - f) / lenS, 0.0, 1.0);\n" +
+            " a = a * (0.50 + 0.50 * a);\n" +
+            " return alpha * (1.0 - smoothstep(0.0, w, dx)) * a * (0.45 + 0.55 * h2);\n" +
+            "}\n" +
+            "float streaks(vec2 tc){\n" +
+            " vec2 p = vec2(tc.x * uAspect, 1.0 - tc.y);\n" +
+            " float s = sLayer(p, 20.0, 1.7, 0.85, 0.11, 0.75, 0.34, 1.0);\n" +
+            " if (uStreakQ > 0.25) s += sLayer(p, 13.0, 2.1, 1.15, 0.10, 0.95, 0.42, 2.0);\n" +
+            " if (uStreakQ > 0.55) s += sLayer(p, 8.0, 2.5, 1.50, 0.095, 1.20, 0.48, 3.0);\n" +
+            " if (uStreakQ > 0.85) s += sLayer(p, 5.0, 2.9, 1.90, 0.090, 1.50, 0.42, 4.0);\n" +
+            " return min(s * uStreakAmt, 1.4);\n" +
+            "}\n" +
             "void main(){\n" +
             " vec2 px = vec2(1.0) / uResolution;\n" +
             " vec2 tc = gl_FragCoord.xy / uResolution;\n" +              // bottom-up
             // the glass is misted over: the wallpaper blurred and a little milky; where drops ran, it's wiped clear
             " float mist = texture2D(uMist, tc).a;\n" +
+            "#ifdef SCENE\n" +
+            " mist *= uMistK;\n" +
+            " vec3 fogged = mix(texture2D(uBg, tc).rgb, vec3(0.80, 0.84, 0.88) * uMilk, 0.2 * uMistK);\n" +
+            " vec3 clearV = texture2D(uSharp, tc).rgb;\n" +
+            "#else\n" +
             " vec3 fogged = mix(texture2D(uBg, tc).rgb, vec3(0.80, 0.84, 0.88), 0.2);\n" +
             " vec3 clearV = texture2D(uSharp, vec2(tc.x, 1.0 - tc.y)).rgb;\n" +
+            "#endif\n" +
             " vec4 bg = vec4(mix(clearV, fogged, mist), 1.0);\n" +
             " vec4 cur = texture2D(uWaterMap, tc);\n" +
-            " if (cur.a > 0.0) cur.rgb /= cur.a;\n" +
-            " float d = cur.b; float x = cur.g; float y = cur.r;\n" +
-            " float a = clamp(cur.a * uAlphaMultiply - uAlphaSubtract, 0.0, 1.0);\n" +
-            " vec2 refraction = (vec2(x, y) - 0.5) * 2.0;\n" +
-            " refraction.y = -refraction.y;\n" +                           // (the original's y runs down the screen)
-            " vec2 pos = tc + px * refraction * (uMinRefraction + d * uRefractionDelta);\n" +
-            " vec4 tex = texture2D(uFg, pos);\n" +
-            " tex.rgb += (vec3(1.0) - tex.rgb) * uWhite * smoothstep(0.0, 0.5, d);\n" +   // water lit up: lighter, still clear
-            " vec4 fg = vec4(tex.rgb * uBrightness, a);\n" +
-            " vec3 col = blend(bg, fg).rgb + uFlash * vec3(0.55, 0.6, 0.7);\n" +
+            " float spec = 0.0;\n" +
+            " vec4 fg = vec4(0.0);\n" +
+            " if (cur.a > 0.0) {\n" +
+            "  cur.rgb /= cur.a;\n" +
+            "  float d = cur.b; float x = cur.g; float y = cur.r;\n" +
+            "  float a = clamp(cur.a * uAlphaMultiply - uAlphaSubtract, 0.0, 1.0);\n" +
+            "  vec2 refraction = (vec2(x, y) - 0.5) * 2.0;\n" +
+            "  refraction.y = -refraction.y;\n" +                           // (the original's y runs down the screen)
+            "  vec2 pos = tc + px * refraction * (uMinRefraction + d * uRefractionDelta);\n" +
+            "  vec4 tex = texture2D(uFg, pos);\n" +
+            "  tex.rgb += (vec3(1.0) - tex.rgb) * uWhite * smoothstep(0.0, 0.5, d);\n" +   // water lit up: lighter, still clear
+            "  fg = vec4(tex.rgb * uBrightness, a);\n" +
+            // wet highlights: drop edges catch a cool rim, and a crisp glint sits up and left of the rounded centre
+            "  float rl = length(refraction);\n" +
+            "  float rim = smoothstep(0.35, 0.98, rl) * a;\n" +
+            "  vec2 nl = refraction / max(rl, 0.0001);\n" +
+            "  float glint = pow(max(0.0, dot(nl, vec2(-0.55, 0.83))), 10.0) * (1.0 - smoothstep(0.55, 0.95, rl)) * a;\n" +
+            "  spec = (rim * 0.16 + glint * 0.55) * smoothstep(0.0, 0.35, d) * uSpec;\n" +
+            " }\n" +
+            " vec3 col = blend(bg, fg).rgb;\n" +
+            // wet highlights catch the flash and glint brighter; falling streaks light up with it too
+            " col += vec3(0.68, 0.80, 1.0) * spec * (1.0 + 1.4 * uFlash);\n" +
+            // falling rain in front of the glass: depth layers give the scene air between the window and the wallpaper
+            "#ifndef SCENE\n" +
+            " if (uStreakQ > 0.05) col += vec3(0.66, 0.78, 0.98) * streaks(tc) * 0.55 * (1.0 + 0.9 * uFlash);\n#endif\n" +
+            // a thunderstorm's sky glow comes from the top; the whole scene below catches a softer wash
+            " float skyGlow = smoothstep(0.18, 1.0, tc.y);\n" +
+            "#ifdef SCENE\n" +                                             // (the lit clouds are in the picture behind: only the glass itself catches a little)
+            " col += uFlash * (vec3(0.030, 0.036, 0.050) + vec3(0.16, 0.18, 0.25) * skyGlow * exp(-1.6 * abs(tc.x - uBoltX) * uAspect));\n" +
+            "#else\n" +
+            " col += uFlash * mix(vec3(0.040, 0.050, 0.065), vec3(0.56, 0.62, 0.78), skyGlow);\n#endif\n" +
             " col = (uCM * vec4(col, 1.0)).rgb + uCO;\n" +
             " gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0); }";
 
-    private int pDrop, pClear, pWipe, pFill, pCopy, pBlur, pWater;
+    private int pDrop, pClear, pWipe, pFill, pCopy, pBlur, pWater, pSky, pOut;
     private int texColor, texAlpha, texScene;
     private int quadBuf, quadFlipBuf;
     private FloatBuffer sprites;
@@ -570,7 +907,13 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
         pFill = program(VS_QUAD, FS_FILL);
         pCopy = program(VS_QUAD, FS_COPY);
         pBlur = program(VS_QUAD, FS_BLUR);
-        pWater = program(VS_QUAD, FS_WATER);
+        pWater = program(VS_QUAD, (scene ? "#define SCENE\n" + HIGHP : "precision mediump float;\n") + FS_WATER);
+        if (scene) {
+            pSky = program(VS_QUAD, FS_SKY);
+            life.setup();
+            pOut = program(VS_QUAD, FS_OUT);
+            texNoise = noiseTexture();
+        }
         quadBuf = buffer(new float[]{-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1});
         quadFlipBuf = buffer(new float[]{-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0});
         sprites = floats(FLOATS * 6 * MAX_SPRITES);
@@ -603,25 +946,221 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
     private void sizeTargets() {
         free(droplets); free(liquid); free(mistT);
         h = W * sh / (float) sw;
-        droplets = target(sw, sh);
-        liquid = target(sw, sh);
-        mistT = target(Math.max(8, sw / 2), Math.max(8, sh / 2));   // mist is soft: half size is plenty
+        rw = scene ? Math.max(16, sw / 2) : sw;                       // all but the last pass: 640x360 is plenty for this GPU
+        rh = scene ? Math.max(16, sh / 2) : sh;
+        droplets = target(rw, rh);
+        liquid = target(rw, rh);
+        mistT = target(Math.max(8, rw / 2), Math.max(8, rh / 2));   // mist is soft: half size is plenty
         clear(droplets);
         bind(mistT);                                                  // the glass starts fogged
         GLES20.glClearColor(0, 0, 0, 1);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-        if (texScene != 0) sceneTextures();
+        if (scene) {
+            free(skyT); free(sceneT); free(wetT);
+            skyT = target(rw, rh);
+            sceneT = target(rw, rh);
+            wetT = target(rw, rh);
+            texScene = sceneT[0];
+            blurTargets();
+            skyAcc = 1f;                                              // draw it before the next frame
+        } else if (texScene != 0) sceneTextures();
     }
 
-    private void loadBackground(Bitmap b) {
-        if (b.isRecycled()) return;
-        if (texScene != 0) GLES20.glDeleteTextures(1, new int[]{texScene}, 0);
+    // ---- the living sky
+
+    /** Everything about the scene behind the glass, once per frame: eases it, loads new art, redraws the sky when due. */
+    private void stepSky(float dt) {
+        Bitmap art = artMix <= 0f ? pendingArt : null;                // (a running fade finishes first)
+        if (art != null) {
+            pendingArt = null;
+            int t = texture(art);
+            if (texArtA == 0) texArtA = texArtB = t;
+            else { texArtB = t; artMix = 0.0001f; }
+        }
+        if (texArtA == 0) return;
+        if (!skyReady || still) { sky.toward(targetSky, 1f, 1f); skyReady = true; }
+        else sky.toward(targetSky, ease(dt, 0.8f), ease(dt, targetSky.frost > sky.frost ? 0.09f : 0.25f));   // frost creeps in over half a minute
+        if (artMix > 0f) {
+            artMix += dt / 1.1f;
+            if (artMix >= 1f) {
+                GLES20.glDeleteTextures(1, new int[]{texArtA}, 0);
+                texArtA = texArtB;
+                artMix = 0f;
+                skyAcc = 1f;
+            }
+        }
+        if (!still) {
+            skyT0 = (skyT0 + dt) % 3600f;
+            skyDt += dt;
+            float go = dt * sky.speed;                                // near clouds pass faster than the fine, high ones
+            c1 = (c1 + go * 0.0062f) % 1f; c2 = (c2 + go * 0.0135f) % 1f; c3 = (c3 + go * 0.031f) % 1f;
+        }
+        LiveWeather.Bolt b = bolt;
+        boolean strike = false;
+        if (b != null && targetSky.storm > 0f && !still) {
+            b.pump(0, 0, 1280, 720);                                  // (nobody else draws the lightning of this scene)
+            long age = b.age();
+            strike = age >= 0 && (age < LiveWeather.Bolt.LEADER_MS + 60 || b.level() > 0.01f);
+        }
+        if (strike != struck) { struck = strike; skyAcc = 1f; }
+        // once the last drop has dried up, the water isn't drawn at all until it rains again
+        dryFor = !opts.raining && drops.isEmpty() ? dryFor + dt : 0f;
+        if (enter == 0f && !opts.raining && drops.isEmpty()) glassDry = true;      // (starts dry: no wet glass at all)
+        if (dryFor > 6f && !glassDry) { glassDry = true; clear(droplets); streakAmt = 0f; }
+        else if (opts.raining && glassDry) glassDry = false;
+        wet = clamp(wet + (glassDry ? -dt : dt) / 1.6f);
+        if (enter < 1f) enter = Math.min(1f, enter + dt / 1.1f);
+        skyAcc += dt;
+        if (bgReady && skyAcc < (strike || wet < 1f || artMix > 0f ? 0f : 0.10f)) return;   // behind wet glass 10 times a second is enough
+        skyAcc = 0f;
+        drawSky();
+        bgReady = true;
+    }
+
+    private boolean struck;
+    private final SkyLife.Clouds clouds = new SkyLife.Clouds() {
+        @Override public void set(int prog) { clouds(prog, 0); }
+    };
+
+    private void clouds(int prog, int unit) {
+        tex(prog, "uNoise", unit, texNoise);
+        GLES20.glUniform2f(loc(prog, "uC1"), c1, 0f);
+        GLES20.glUniform2f(loc(prog, "uC2"), c2, 0.31f);
+        GLES20.glUniform2f(loc(prog, "uC3"), c3, 0.67f);
+        GLES20.glUniform1f(loc(prog, "uCover"), sky.cover);
+        GLES20.glUniform1f(loc(prog, "uClouds"), sky.clouds);
+        GLES20.glUniform1f(loc(prog, "uAspect"), sw / (float) Math.max(1, sh));
+    }
+
+    private static float ease(float dt, float rate) { return 1f - (float) Math.exp(-dt * rate); }
+
+    private void drawSky() {
+        Sky s = sky;
+        float asp = sw / (float) Math.max(1, sh);
+        if (struck && bolt != null) life.look(bolt, asp);
+        if (s.moon > 0.01f && texMoon == 0) moonTexture();
+        GLES20.glDisable(GLES20.GL_BLEND);
+        bind(skyT);
+        GLES20.glUseProgram(pSky);
+        clouds(pSky, 0);
+        tex(pSky, "uA", 1, texArtA);
+        tex(pSky, "uMoonT", 2, texMoon == 0 ? texNoise : texMoon);
+        LiveWeather.Bolt bo = bolt;
+        GLES20.glUniform3f(loc(pSky, "uBolt"), life.boltX, life.boltY, struck && bo != null ? Math.min(1.2f, bo.level()) : 0f);
+        GLES20.glUniform1f(loc(pSky, "uStorm"), s.storm);
+        GLES20.glUniform1f(loc(pSky, "uStar"), s.star);
+        GLES20.glUniform1f(loc(pSky, "uMoon"), texMoon == 0 ? 0f : s.moon);
+        GLES20.glUniform2f(loc(pSky, "uMoonP"), 0.74f, 0.82f);
+        GLES20.glUniform1f(loc(pSky, "uHaze"), s.haze);
+        GLES20.glUniform1f(loc(pSky, "uNight"), s.night);
+        GLES20.glUniform1f(loc(pSky, "uGrey"), s.grey);
+        GLES20.glUniform1f(loc(pSky, "uFrost"), s.frost);
+        drawQuad(quadBuf, true);
+        GLES20.glEnable(GLES20.GL_BLEND);
+        life.night(s.star, skyT0, skyDt, asp, clouds);
+        if (struck) life.lightning(bo, asp, 1f, clouds);
+        GLES20.glDisable(GLES20.GL_BLEND);
+        skyDt = 0f;
+        if (glassDry && wet <= 0f) return;                             // nobody looks through wet glass now
+        bind(sceneT);
+        out(null, 0f);
+        blurScene(false);
+    }
+
+    /** Tonight's moon in its real phase, once per start (nothing at new moon). */
+    private void moonTexture() {
+        long now = System.currentTimeMillis();
+        float lit = WeatherLayer.moonFraction(now);
+        if (lit < 0.02f) return;
+        texMoon = texture(WeatherLayer.drawMoon(38, lit, WeatherLayer.moonAge(now) < 29.530588853 / 2));
+    }
+
+    /** The wallpaper with the weather over it, and wet: that much of the wet glass in front. */
+    private void out(float[] matrix, float wet) {
+        GLES20.glUseProgram(pOut);
+        tex(pOut, "uA", 0, texArtA);
+        tex(pOut, "uB", 1, texArtB);
+        tex(pOut, "uOver", 2, skyT[0]);
+        tex(pOut, "uWetT", 3, wetT[0]);
+        GLES20.glUniform1f(loc(pOut, "uMix"), artMix * artMix * (3f - 2f * artMix));
+        GLES20.glUniform1f(loc(pOut, "uWet"), wet * wet * (3f - 2f * wet));
+        GLES20.glUniform1f(loc(pOut, "uEnter"), enter * enter * (3f - 2f * enter));
+        GLES20.glUniform1f(loc(pOut, "uBase"), base);
+        colours(pOut, matrix);
+        drawQuad(quadBuf, true);
+    }
+
+    /** The last pass, onto the screen. */
+    private void finish() {
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+        GLES20.glViewport(0, 0, sw, sh);
+        GLES20.glDisable(GLES20.GL_BLEND);
+        out(colorMatrix, wet);
+        if (struck && wet > 0f) {                                    // through the misted glass a bolt would be a mere glow: some of it stays crisp
+            GLES20.glEnable(GLES20.GL_BLEND);
+            life.lightning(bolt, sw / (float) Math.max(1, sh), 0.60f * boltDim() * wet, clouds);
+            GLES20.glDisable(GLES20.GL_BLEND);
+        }
+    }
+
+    private int texture(Bitmap b) {
         int[] t = new int[1];
         GLES20.glGenTextures(1, t, 0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0]);
         params();
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0);
-        texScene = t[0];
+        return t[0];
+    }
+
+    private static final int NOISE = 256;
+    private static byte[] noise;
+
+    /** Soft cloud noise that repeats seamlessly: five octaves of value noise, stretched to the full range. */
+    private static synchronized byte[] noise() {
+        if (noise != null) return noise;
+        Random r = new Random(77);
+        float[] sum = new float[NOISE * NOISE];
+        float amp = 1f;
+        for (int cells = 4; cells <= 64; cells *= 2, amp *= 0.52f) {
+            float[] grid = new float[cells * cells];
+            for (int i = 0; i < grid.length; i++) grid[i] = r.nextFloat();
+            for (int y = 0; y < NOISE; y++) for (int x = 0; x < NOISE; x++) {
+                float gx = x * cells / (float) NOISE, gy = y * cells / (float) NOISE;
+                int ix = (int) gx, iy = (int) gy, jx = (ix + 1) % cells, jy = (iy + 1) % cells;
+                float fx = gx - ix, fy = gy - iy;
+                fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+                float a = grid[iy * cells + ix] * (1 - fx) + grid[iy * cells + jx] * fx;
+                float b = grid[jy * cells + ix] * (1 - fx) + grid[jy * cells + jx] * fx;
+                sum[y * NOISE + x] += amp * (a * (1 - fy) + b * fy);
+            }
+        }
+        float lo = Float.MAX_VALUE, hi = -Float.MAX_VALUE;
+        for (float v : sum) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+        byte[] n = new byte[sum.length];
+        for (int i = 0; i < n.length; i++) n[i] = (byte) Math.round(255 * (sum[i] - lo) / (hi - lo));
+        return noise = n;
+    }
+
+    static int noiseTexture() {
+        byte[] n = noise();
+        ByteBuffer px = ByteBuffer.allocateDirect(n.length);
+        px.put(n).position(0);
+        int[] t = new int[1];
+        GLES20.glGenTextures(1, t, 0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0]);
+        params();
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, NOISE, NOISE, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, px);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+        return t[0];
+    }
+
+    private void loadBackground(Bitmap b) {
+        if (b.isRecycled()) return;
+        if (texScene != 0) GLES20.glDeleteTextures(1, new int[]{texScene}, 0);
+        texScene = texture(b);
         sceneTextures();
         bgReady = true;
     }
@@ -631,18 +1170,27 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
      * foreground seen through the drops (a small soft copy, 96 wide in the demo). Here both from the wallpaper.
      */
     private void sceneTextures() {
+        blurTargets();
+        blurScene(true);                                       // (turned bottom-up)
+    }
+
+    private void blurTargets() {
         free(blurA); free(blurB); free(fgT);
-        int bw = Math.max(8, sw / 3), bh = Math.max(8, sh / 3);
+        int bw = Math.max(8, rw / 3), bh = Math.max(8, rh / 3);
         blurA = target(bw, bh);
         blurB = target(bw, bh);
-        fgT = target(Math.max(8, sw / 6), Math.max(8, sh / 6));
+        fgT = target(Math.max(8, rw / 6), Math.max(8, rh / 6));
+    }
+
+    private void blurScene(boolean flip) {
+        int bw = blurA[2], bh = blurA[3];
         GLES20.glDisable(GLES20.GL_BLEND);
-        pass(texScene, blurA, 0, 0, true);                     // (turned bottom-up)
+        pass(texScene, blurA, 0, 0, flip);
         for (int k = 0; k < 2; k++) {
             pass(blurA[0], blurB, 1f / bw, 0, false);
             pass(blurB[0], blurA, 0, 1f / bh, false);
         }
-        pass(texScene, fgT, 0, 0, true);
+        pass(texScene, fgT, 0, 0, flip);
     }
 
     private void pass(int src, int[] dst, float sx, float sy, boolean flip) {
@@ -655,18 +1203,18 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
 
     private final float[] cmBuf = new float[16], coBuf = new float[3];
     private float mistAcc, lastDt = 1f / 30f;
-    private long flashUntil;
-    private float flashV;
 
     private void frame(boolean show) {
         Opts o = opts;
+        if (show) timeAcc += lastDt;
         GLES20.glDisable(GLES20.GL_DEPTH_TEST);
+        if (glassDry) { if (show) finish(); return; }
         GLES20.glEnable(GLES20.GL_BLEND);
         // the droplets canvas: new droplets (source-over), wiped where drops moved (destination-out)
         bind(droplets);
-        if (cleaning > 0) {                                        // clearTexture(): fade them out
+        if (cleaning > 0 || scene && !o.raining) {                 // clearTexture(): fade them out (also when the rain has stopped)
             GLES20.glBlendFunc(GLES20.GL_ZERO, GLES20.GL_ONE_MINUS_SRC_ALPHA);
-            fill(0, 0, 0, 0.05f);
+            fill(0, 0, 0, cleaning > 0 ? 0.05f : 0.012f);
         }
         if (nNewDroplets > 0) {
             sprites.clear();
@@ -737,8 +1285,11 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
         }
         if (n > 0) drawDrops(n);
         // the window (water.frag)
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-        GLES20.glViewport(0, 0, sw, sh);
+        if (scene) bind(wetT);
+        else {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            GLES20.glViewport(0, 0, sw, sh);
+        }
         GLES20.glDisable(GLES20.GL_BLEND);
         GLES20.glUseProgram(pWater);
         tex(pWater, "uWaterMap", 0, liquid[0]);
@@ -746,16 +1297,38 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
         tex(pWater, "uBg", 2, blurA[0]);
         tex(pWater, "uSharp", 3, texScene);
         tex(pWater, "uMist", 4, mistT[0]);
-        GLES20.glUniform2f(loc(pWater, "uResolution"), sw, sh);
-        float k = sw / W;                                            // refraction is in pixels of a 1280 window
+        GLES20.glUniform2f(loc(pWater, "uResolution"), rw, rh);
+        float k = rw / W;                                            // refraction is in pixels of a 1280 window
         GLES20.glUniform1f(loc(pWater, "uMinRefraction"), 256 * k);
         GLES20.glUniform1f(loc(pWater, "uRefractionDelta"), 256 * k);
         GLES20.glUniform1f(loc(pWater, "uBrightness"), 1.04f);
         GLES20.glUniform1f(loc(pWater, "uAlphaMultiply"), 6);
         GLES20.glUniform1f(loc(pWater, "uAlphaSubtract"), 3);
         GLES20.glUniform1f(loc(pWater, "uWhite"), WHITE);
-        GLES20.glUniform1f(loc(pWater, "uFlash"), flash(o));
-        float[] cm = colorMatrix, m4 = cmBuf, co = coBuf;
+        GLES20.glUniform1f(loc(pWater, "uFlash"), flash());
+        float wind = 0.20f + 0.06f * (float) Math.sin(timeAcc * 0.21f) + 0.03f * (float) Math.sin(timeAcc * 0.57f + 1.1f);
+        GLES20.glUniform1f(loc(pWater, "uTime"), timeAcc);
+        GLES20.glUniform1f(loc(pWater, "uWind"), wind);
+        GLES20.glUniform1f(loc(pWater, "uStreakQ"), streakQ);
+        GLES20.glUniform1f(loc(pWater, "uStreakAmt"), streakAmt);
+        GLES20.glUniform1f(loc(pWater, "uAspect"), sw / (float) Math.max(1, sh));
+        GLES20.glUniform1f(loc(pWater, "uSpec"), 1f);
+        if (scene) {
+            GLES20.glUniform1f(loc(pWater, "uMistK"), sky.mist);
+            GLES20.glUniform1f(loc(pWater, "uBoltX"), life.boltX);
+            GLES20.glUniform1f(loc(pWater, "uMilk"), (1f - 0.45f * sky.storm) * (0.25f + 0.75f * base) * (1f - 0.35f * sky.night));
+        }
+        colours(pWater, scene ? null : colorMatrix);                   // (the scene gets its colours in the last pass)
+        drawQuad(quadBuf, false);
+        if (scene) finish();
+    }
+
+    /** How much the colour matrix dims (the crisp bolt is drawn after it). */
+    private float boltDim() { float[] m = colorMatrix; return m == null ? 1f : Math.max(0f, Math.min(1f, m[0] + m[1] + m[2])); }
+
+    /** The colour matrix (dark mode, weather mood). */
+    private void colours(int prog, float[] cm) {
+        float[] m4 = cmBuf, co = coBuf;
         java.util.Arrays.fill(m4, 0f);
         java.util.Arrays.fill(co, 0f);
         if (cm == null) { m4[0] = m4[5] = m4[10] = m4[15] = 1; }
@@ -763,23 +1336,18 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
             for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) m4[c * 4 + r] = cm[r * 5 + c];
             co[0] = cm[4] / 255f; co[1] = cm[9] / 255f; co[2] = cm[14] / 255f;
         }
-        GLES20.glUniformMatrix4fv(loc(pWater, "uCM"), 1, false, m4, 0);
-        GLES20.glUniform3f(loc(pWater, "uCO"), co[0], co[1], co[2]);
-        drawQuad(quadBuf, false);
+        GLES20.glUniformMatrix4fv(loc(prog, "uCM"), 1, false, m4, 0);
+        GLES20.glUniform3f(loc(prog, "uCO"), co[0], co[1], co[2]);
     }
 
-    /** Storm: the weather's own lightning if it's on screen, else the demo's flashes (a chance every half second). */
-    private long flashCheck;
-
-    private float flash(Opts o) {
-        if (o.flashChance <= 0) return 0;
+    /**
+     * Storm: only the real lightning lights the wet glass and the scene behind it (the bolt's brightness from the
+     * thunderstorm state). Never a made-up flash: a clear sky, rain, drizzle or snow stays completely dark.
+     */
+    private float flash() {
         LiveWeather.Bolt b = bolt;
-        float lv = b == null ? 0 : b.level();
-        long now = SystemClock.uptimeMillis();
-        if (now - flashCheck > 500) { flashCheck = now; if (lv == 0 && chance(o.flashChance)) flashUntil = now + 1100; }
-        if (now < flashUntil) flashV = (flashUntil - now) / 1100f * (0.4f + 0.6f * random());
-        else flashV = 0;
-        return Math.max(lv, flashV) * 0.35f;
+        if (b == null) return 0f;
+        return Math.min(1.3f, b.level());
     }
 
     // ---- sprites (canvas coordinates: y down; the pictures' top row at the top)

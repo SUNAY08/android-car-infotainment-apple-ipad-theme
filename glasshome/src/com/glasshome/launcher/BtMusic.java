@@ -20,6 +20,8 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Bluetooth music helpers:
@@ -35,6 +37,7 @@ final class BtMusic {
     private Object sink;    // android.bluetooth.BluetoothA2dpSink (hidden class): the phone's sound coming in
 
     void start(Context c) {
+        stopped = false;
         try {
             BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
             if (a == null) return;
@@ -54,6 +57,7 @@ final class BtMusic {
     /** The screen is gone: let go of the Bluetooth service, or every rebuilt screen would keep two more links open. */
     void stop() {
         stopped = true;
+        try { look.shutdownNow(); } catch (Throwable ignored) {}
         release(12, avrcp);
         release(11, sink);
         avrcp = null;
@@ -103,12 +107,11 @@ final class BtMusic {
         Object p = avrcp;
         if (p == null) return false;
         try {
-            @SuppressWarnings("unchecked")
-            List<BluetoothDevice> devs = (List<BluetoothDevice>) p.getClass().getMethod("getConnectedDevices").invoke(p);
-            if (devs == null || devs.isEmpty()) return false;
+            BluetoothDevice d = phone(p);
+            if (d == null) return false;
             java.lang.reflect.Method m = p.getClass().getMethod("sendPassThroughCmd", BluetoothDevice.class, int.class, int.class);
-            m.invoke(p, devs.get(0), key, 0);   // pressed
-            m.invoke(p, devs.get(0), key, 1);   // released
+            m.invoke(p, d, key, 0);   // pressed
+            m.invoke(p, d, key, 1);   // released
             return true;
         } catch (Exception e) {
             Log.w(TAG, "avrcp press", e);
@@ -120,21 +123,24 @@ final class BtMusic {
 
     interface ArtListener { void onArt(String forTitle, Bitmap art, long durationMs); }
 
-    private static final java.util.concurrent.ExecutorService LOOK = java.util.concurrent.Executors.newSingleThreadExecutor();
+    /** One lookup worker per Bluetooth helper: stop() cancels it so a rebuilt screen never waits behind an old search. */
+    private final ExecutorService look = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
-    /** The song wanted now. Read by the worker, so songs skipped past are not looked up at all. */
-    private volatile String lastQuery;
+    /** The song and search term wanted now. Read by the worker, so songs skipped past are not looked up at all. */
+    private volatile String lastQuery, lastTitle;
     private volatile long retryAt;
 
     void lookup(final String title, final String term, final String fallbackTerm, final int size, final ArtListener l) {
-        if (term == null || term.trim().isEmpty()) return;
+        if (stopped || term == null || term.trim().isEmpty()) return;
         long now = System.currentTimeMillis();
-        if (term.equals(lastQuery) && now < retryAt) return;
+        if (term.equals(lastQuery) && title != null && title.equals(lastTitle) && now < retryAt) return;
         lastQuery = term;
+        lastTitle = title == null ? "" : title;
         retryAt = now + 60_000L;                             // no internet: again after a minute
-        LOOK.execute(new Runnable() {
+        try {
+            look.execute(new Runnable() {
             @Override public void run() {
-                if (!term.equals(lastQuery)) return;           // skipped past already: don't keep the new song waiting
+                if (stopped || !term.equals(lastQuery) || title == null || !title.equals(lastTitle)) return;   // skipped past already
                 Bitmap art = null;
                 long dur = 0;
                 boolean trouble = false;
@@ -175,28 +181,41 @@ final class BtMusic {
                     trouble = true;
                     Log.w(TAG, "itunes lookup: " + e);
                 }
+                if (stopped || !term.equals(lastQuery) || title == null || !title.equals(lastTitle)) return;
                 if (dur == 0 || art == null) {                                    // not on iTunes: Deezer
-                    String[] dz = ArtCache.deezer(fallbackTerm != null ? fallbackTerm : title, term.replace(fallbackTerm == null ? "" : fallbackTerm, "").trim());
-                    if (dz != null) {
-                        if (dur == 0) try { dur = Long.parseLong(dz[1]); } catch (Exception ignored) {}
-                        if (art == null && dz[0] != null && !dz[0].isEmpty()) try {
-                            HttpURLConnection c = (HttpURLConnection) new URL(dz[0]).openConnection();
-                            c.setConnectTimeout(8000);
-                            c.setReadTimeout(8000);
-                            InputStream in = c.getInputStream();
-                            Bitmap raw = BitmapFactory.decodeStream(in);
-                            in.close();
-                            if (raw != null) art = Bitmap.createScaledBitmap(raw, size, size, true);
-                        } catch (Exception ignored) {}
+                    try {
+                        String[] dz = ArtCache.deezerStrict(fallbackTerm != null ? fallbackTerm : title, term.replace(fallbackTerm == null ? "" : fallbackTerm, "").trim());
+                        if (dz != null) {
+                            if (dur == 0) try { dur = Long.parseLong(dz[1]); } catch (Exception ignored) {}
+                            if (art == null && dz[0] != null && !dz[0].isEmpty()) try {
+                                HttpURLConnection c = (HttpURLConnection) new URL(dz[0]).openConnection();
+                                c.setConnectTimeout(8000);
+                                c.setReadTimeout(8000);
+                                InputStream in = c.getInputStream();
+                                Bitmap raw = BitmapFactory.decodeStream(in);
+                                in.close();
+                                if (raw != null) art = Bitmap.createScaledBitmap(raw, size, size, true);
+                            } catch (Exception ignored) {}
+                        }
+                    } catch (Exception e) {
+                        trouble = true;
+                        Log.w(TAG, "deezer lookup: " + e);
                     }
                 }
-                // found, or the catalogues answered that they don't have it: no need to ask again soon
-                if ((dur > 0 || !trouble) && term.equals(lastQuery)) retryAt = System.currentTimeMillis() + 3_600_000L;
+                if (stopped || !term.equals(lastQuery) || title == null || !title.equals(lastTitle)) return;
+                // Found, network trouble, or the catalogues answered that they don't have it: hold off retries.
+                long hold = trouble ? 60_000L : (dur > 0 && art != null) ? 3_600_000L : (dur > 0 || art != null) ? 5 * 60_000L : 3_600_000L;
+                retryAt = System.currentTimeMillis() + hold;
                 final Bitmap fa = art;
                 final long fd = dur;
-                ui.post(new Runnable() { @Override public void run() { l.onArt(title, fa, fd); } });
+                final String ft = title;
+                ui.post(new Runnable() { @Override public void run() {
+                    if (stopped || !term.equals(lastQuery) || lastTitle == null || !lastTitle.equals(ft)) return;
+                    l.onArt(ft, fa, fd);
+                } });
             }
-        });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {}
     }
 
     private static String get(String url) throws Exception {

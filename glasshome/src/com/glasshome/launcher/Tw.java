@@ -51,6 +51,7 @@ final class Tw {
     private final Listener listener;
     private IBinder service;
     private long linkedAt;
+    private volatile boolean stopped;
     private final SharedPreferences prefs;
 
     Tw(Context c, Listener l) {
@@ -72,18 +73,18 @@ final class Tw {
                     Log.i(TAG, "tw call status " + st + " " + num + " " + name);
                     final String n1 = num, n2 = name;
                     new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
-                        @Override public void run() { listener.onCallName(n1, n2); }
+                        @Override public void run() { if (!stopped) listener.onCallName(n1, n2); }
                     });
                 } else if (code == 1) {                // onSystemVolume(int)
                     final int vol = data.readInt();
                     new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
-                        @Override public void run() { listener.onVolume(vol); }
+                        @Override public void run() { if (!stopped) listener.onVolume(vol); }
                     });
                 } else if (code == 6) {                // onReverseStatus(int)
                     final int r = data.readInt();
                     Log.i(TAG, "tw reverse " + r);
                     new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
-                        @Override public void run() { listener.onReverse(r != 0); }
+                        @Override public void run() { if (!stopped) listener.onReverse(r != 0); }
                     });
                 } else if (code == 8) {                // onExtendedInterface(Bundle)
                     final android.os.Bundle b = data.readInt() == 0 ? null : android.os.Bundle.CREATOR.createFromParcel(data);
@@ -91,14 +92,14 @@ final class Tw {
                         final String t = b.getString("songName"), ar = b.getString("artistName");
                         Log.i(TAG, "tw bt song: " + t + " | " + ar + " | link " + b.getInt("connectstate", -1));
                         new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
-                            @Override public void run() { listener.onBtSong(t == null ? "" : t.trim(), ar == null ? "" : ar.trim()); }
+                            @Override public void run() { if (!stopped) listener.onBtSong(t == null ? "" : t.trim(), ar == null ? "" : ar.trim()); }
                         });
                     }
                 } else if (code == 5) {                // onBtConnectedStatus(int)
                     final int on = data.readInt();
                     Log.i(TAG, "tw bt connected " + on);
                     if (on == 0) new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
-                        @Override public void run() { listener.onPhoneConnected(false); }
+                        @Override public void run() { if (!stopped) listener.onPhoneConnected(false); }
                     });
                 }
                 if (reply != null) reply.writeNoException();
@@ -111,6 +112,7 @@ final class Tw {
 
     private final ServiceConnection conn = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName n, IBinder b) {
+            if (stopped) return;
             service = b;
             linkedAt = android.os.SystemClock.elapsedRealtime();
             transact(T_REGISTER_CB, null, null, callback);
@@ -118,11 +120,12 @@ final class Tw {
             transact(46, null, null, null);            // getVolume -> onSystemVolume
             transact(52, null, null, null);            // getReverseStatus -> onReverseStatus
         }
-        @Override public void onServiceDisconnected(ComponentName n) { service = null; }
+        @Override public void onServiceDisconnected(ComponentName n) { service = null; linkedAt = 0; }
     };
 
     private final BroadcastReceiver rx = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            if (stopped) return;
             if (ACTION_CALL_CHANGED.equals(i.getAction())) {
                 Parcelable call = i.getParcelableExtra("android.bluetooth.headsetclient.extra.CALL");
                 if (call == null) return;
@@ -140,6 +143,7 @@ final class Tw {
     };
 
     void start() {
+        stopped = false;
         try {
             Intent i = new Intent("com.tw.service.xt.CommandService.Bind");
             i.setPackage("com.tw.service.xt");
@@ -154,11 +158,15 @@ final class Tw {
     }
 
     void stop() {
+        stopped = true;
         try { transact(T_UNREGISTER_CB, null, null, callback); } catch (Exception ignored) {}
         try { ctx.unbindService(conn); } catch (Exception ignored) {}
         try { ctx.unregisterReceiver(rx); } catch (Exception ignored) {}
         try { if (hfpProxy != null) BluetoothAdapter.getDefaultAdapter().closeProfileProxy(16, hfpProxy); } catch (Throwable ignored) {}
         hfpProxy = null;
+        service = null;
+        linkedAt = 0;
+        hfpAskedAt = -60_000;
     }
 
     /** Hands-free profile (phone calls) connected to a phone? 16 = BluetoothProfile.HEADSET_CLIENT. */
@@ -208,9 +216,9 @@ final class Tw {
     }
 
     /** Bluetooth music through the unit's own player: 23 play, 24 previous, 25 next. */
-    void btPlay() { transact(23, null, null, null); }
-    void btPrev() { transact(24, null, null, null); }
-    void btNext() { transact(25, null, null, null); }
+    boolean btPlay() { return transact(23, null, null, null); }
+    boolean btPrev() { return transact(24, null, null, null); }
+    boolean btNext() { return transact(25, null, null, null); }
 
     /** Asks the unit's Bluetooth app, which always runs, for the song it last heard from the phone. Answer: onBtSong. */
     boolean askSong() {
@@ -265,6 +273,7 @@ final class Tw {
     private long hfpAskedAt = -60_000;
 
     private void openHfp() {
+        if (stopped) return;
         long now = android.os.SystemClock.elapsedRealtime();
         if (now - hfpAskedAt < 30_000) return;                // one request at a time: each one would add a listener
         hfpAskedAt = now;
@@ -272,10 +281,16 @@ final class Tw {
             BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
             if (a == null) return;
             a.getProfileProxy(ctx, new android.bluetooth.BluetoothProfile.ServiceListener() {
-                @Override public void onServiceConnected(int p, android.bluetooth.BluetoothProfile proxy) { hfpProxy = proxy; }
+                @Override public void onServiceConnected(int p, android.bluetooth.BluetoothProfile proxy) {
+                    if (stopped) { try { BluetoothAdapter.getDefaultAdapter().closeProfileProxy(p, proxy); } catch (Throwable ignored) {} return; }
+                    hfpProxy = proxy;
+                }
                 @Override public void onServiceDisconnected(int p) { hfpProxy = null; }
             }, 16);                                               // BluetoothProfile.HEADSET_CLIENT
-        } catch (Throwable t) { Log.w(TAG, "hfp proxy", t); }
+        } catch (Throwable t) {
+            hfpAskedAt = -60_000;
+            Log.w(TAG, "hfp proxy", t);
+        }
     }
 
     /**

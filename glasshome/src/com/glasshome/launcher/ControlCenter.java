@@ -21,6 +21,7 @@ import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /**
  * iOS 26-style Control Center, pulled down from the top edge of the screen (swipe down; tap the blurred
@@ -76,6 +77,7 @@ final class ControlCenter {
     private TextView title, artist;
     private Ui.GlyphView play;
     private MusicUi.VolumeSlider bright, vol, volLine;
+    private long brightToastAt;
     private MusicUi.EqBars wave;
     private SongLine line;
     private TextView elapsed, remain, outName;
@@ -100,8 +102,13 @@ final class ControlCenter {
         veil.setOnTouchListener(new View.OnTouchListener() {   // swipe up anywhere on the blurred part: close
             float y0;
             @Override public boolean onTouch(View v, MotionEvent e) {
-                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) y0 = e.getRawY();
-                else if (e.getActionMasked() == MotionEvent.ACTION_MOVE && y0 - e.getRawY() > Ui.dp(70)) { hide(); return true; }
+                int a = e.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN) {
+                    y0 = e.getRawY();
+                    v.animate().cancel();
+                    v.animate().alpha(0.92f).setDuration(110).start();      // soft press feedback on the dimmed backdrop
+                } else if (a == MotionEvent.ACTION_MOVE && y0 - e.getRawY() > Ui.dp(70)) { hide(); return true; }
+                else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) v.animate().alpha(1f).setDuration(160).start();
                 return false;
             }
         });
@@ -120,10 +127,11 @@ final class ControlCenter {
         TextView about = Ui.text(ctx, 15, 0xB3FFFFFF, Ui.MED);   // which version is running; tap for Updates
         about.setText("iPad Theme " + version() + "  ·  Updates");
         about.setGravity(Gravity.CENTER);
-        about.setPadding(Ui.dp(18), Ui.dp(8), Ui.dp(18), Ui.dp(8));
+        about.setPadding(Ui.dp(18), Ui.dp(10), Ui.dp(18), Ui.dp(10));
         about.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { hide(); host.settings(); } });
+        Ui.pressable(about);
         FrameLayout.LayoutParams al = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        al.bottomMargin = Ui.dp(10);
+        al.bottomMargin = Ui.dp(8);
         veil.addView(about, al);
         parent.addView(veil, new FrameLayout.LayoutParams(-1, -1));
 
@@ -238,6 +246,10 @@ final class ControlCenter {
     // ------------------------------------------------------------ state
 
     /** Music changed while the Control Center is open. */
+    void brightness(float f) {
+        if (bright != null) bright.set(f);
+    }
+
     void music() {
         if (veil == null) return;
         CharSequence t = host.title(), a = host.artist();
@@ -269,7 +281,7 @@ final class ControlCenter {
         dark.on(Theme.dark);
         night.on(NightDim.get(ctx).enabled());
         eq.on(AudioFx.on);
-        bright.set((NightDim.get(ctx).brightness() - 15) / 85f);
+        bright.set(NightDim.sliderValue(NightDim.get(ctx).brightness()));
         vol.set(host.volume());
         volLine.set(host.volume());
         music();
@@ -294,8 +306,16 @@ final class ControlCenter {
         place(nowPlaying(), 0, 2, 2, 2);
 
         bright = slider(Glyphs.SUN, 0xFFFFC21A, new MusicUi.VolumeSlider.Listener() {
-            @Override public void onLevel(float f) { NightDim.get(ctx).setBrightness(15 + Math.round(f * 85)); }
-            @Override public void onRelease() {}
+            @Override public void onLevel(float f) {
+                if (!NightDim.get(ctx).setBrightness(NightDim.levelFromSlider(f))) {
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (now - brightToastAt > 3000) {
+                        brightToastAt = now;
+                        Toast.makeText(ctx, NightDim.get(ctx).failureMessage(), Toast.LENGTH_LONG).show();
+                    }
+                }
+            }
+            @Override public void onRelease() { bright.set(NightDim.sliderValue(NightDim.get(ctx).brightness())); }
         });
         place(capsule(bright), 0, 4, 1, 2);
         vol = slider(Glyphs.SPEAKER, 0xFF0A84FF, new MusicUi.VolumeSlider.Listener() {
@@ -341,6 +361,7 @@ final class ControlCenter {
         exit.tap(new Runnable() {
             @Override public void run() {
                 long now = android.os.SystemClock.elapsedRealtime();
+                if (armedAt[0] != 0 && now - armedAt[0] < 400) return;      // a bouncing finger isn't the second, confirming tap
                 if (armedAt[0] != 0 && now - armedAt[0] <= EXIT_CONFIRM_MS) {
                     exit.view.removeCallbacks(disarm);
                     hide();
@@ -383,7 +404,8 @@ final class ControlCenter {
      * bright rim that catches the light at the top-left and bottom-right corners. All of it is drawn only when
      * the panel itself is drawn: no per-frame cost.
      */
-    private final class Frost extends android.graphics.drawable.Drawable {
+    private final class Frost extends android.graphics.drawable.Drawable implements Ui.RoundRadius {
+        public float radius() { return r; }
         private final View owner;
         private final float r;
         private final Paint img = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG),
@@ -477,6 +499,7 @@ final class ControlCenter {
         m.setClickable(true);
         m.setClipChildren(false);                       // buttons and lines grow past their rows while touched
         m.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { hide(); host.lyrics(); } });
+        Ui.pressable(m, 0.96f);                         // empty parts of the card tap through to Lyrics with feedback
 
         LinearLayout top = new LinearLayout(ctx);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -567,6 +590,7 @@ final class ControlCenter {
         ol.gravity = Gravity.CENTER_HORIZONTAL;
         ol.topMargin = Ui.dp(6);
         m.addView(out, ol);
+        Ui.reach(out, m, 7);
         return m;
     }
 
@@ -598,7 +622,8 @@ final class ControlCenter {
     /** The song's progress: a thick white line on a faint track; thicker while dragged, seeks on release. */
     private final class SongLine extends View {
         private float f;
-        private boolean drag;
+        private boolean drag, drawn;
+        private final Motion.Ease shown = new Motion.Ease(), grow = new Motion.Ease();
         private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), fg = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.RectF r = new android.graphics.RectF();
 
@@ -609,22 +634,37 @@ final class ControlCenter {
         @Override public boolean onTouchEvent(MotionEvent e) {
             if (host.duration() <= 0) return false;
             int a = e.getActionMasked();
-            if (a == MotionEvent.ACTION_DOWN) { drag = true; getParent().requestDisallowInterceptTouchEvent(true); Ui.zoom(this, true, 1.08f); }
+            if (a == MotionEvent.ACTION_DOWN) {
+                drag = true;
+                getParent().requestDisallowInterceptTouchEvent(true);
+                Ui.grab(this, null, true, 1.05f);
+            }
             f = Math.max(0f, Math.min(1f, e.getX() / Math.max(1, getWidth())));
-            if (a == MotionEvent.ACTION_UP) { drag = false; host.seek(f); Ui.zoom(this, false, 1f); }
-            if (a == MotionEvent.ACTION_CANCEL) { drag = false; Ui.zoom(this, false, 1f); }
+            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                drag = false;
+                Ui.grab(this, null, false, 1f);
+                if (a == MotionEvent.ACTION_UP) host.seek(f);
+            }
             invalidate();
             return true;
         }
 
         @Override protected void onDraw(Canvas c) {
-            float h = drag ? Ui.dp(10) : Ui.dp(7), cy = getHeight() / 2f, rad = h / 2f;
-            r.set(0, cy - h / 2f, getWidth(), cy + h / 2f);
+            shown.to = Math.max(0f, Math.min(1f, f));
+            if (!drawn) { shown.snap(shown.to); drawn = true; }
+            grow.to = drag ? 1f : 0f;
+            boolean more = shown.step(drag ? 38f : 11f);
+            more |= grow.step(20f);
+            if (more) postInvalidateOnAnimation();
+            float w = getWidth(), cy = MusicUi.track(r, 0, w, getHeight(), Ui.dp(7), Ui.dp(10), grow.v), h = r.height(), rad = h / 2f;
             c.drawRoundRect(r, rad, rad, bg);
-            if (f > 0) {
-                r.right = Math.max(h, getWidth() * f);
+            float x = w * shown.v;
+            fg.setColor(0xF2FFFFFF);
+            if (shown.v > 0f) {
+                r.right = Math.max(h, x);
                 c.drawRoundRect(r, rad, rad, fg);
             }
+            MusicUi.thumb(c, fg, Math.max(rad, Math.min(w - rad, x)), cy, h * 0.75f);
         }
     }
 
@@ -692,15 +732,65 @@ final class ControlCenter {
         });
     }
 
+    /** A frosted button that turns white when it is on: the white fades in over the glass, its symbol and words with it. */
+    private final class Lit {
+        /** 0 = off (glass), 1 = on (white). */
+        float k;
+        private final View view;
+        private final Runnable paint;
+        private final GradientDrawable white = white(Ui.dp(U) / 2f);
+        private boolean on;
+        private android.animation.ValueAnimator anim;
+
+        Lit(View v, Runnable paint) {
+            view = v;
+            this.paint = paint;
+            glass(v, Ui.dp(U) / 2f);
+            white.setAlpha(0);
+            v.setBackground(new LitGlass(v.getBackground(), white, Ui.dp(U) / 2f));
+        }
+
+        void set(boolean v) {
+            if (v == on) return;
+            on = v;
+            if (anim != null) anim.cancel();
+            if (!view.isAttachedToWindow()) { at(v ? 1f : 0f); return; }     // the panel isn't open yet: no show
+            anim = android.animation.ValueAnimator.ofFloat(k, v ? 1f : 0f);
+            anim.setDuration(200);
+            anim.setInterpolator(new android.view.animation.DecelerateInterpolator());
+            anim.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+                @Override public void onAnimationUpdate(android.animation.ValueAnimator a) { at((Float) a.getAnimatedValue()); }
+            });
+            anim.start();
+        }
+
+        private void at(float f) {
+            k = f;
+            white.setAlpha(Math.round(255 * f));
+            paint.run();
+        }
+    }
+
+    private static final class LitGlass extends android.graphics.drawable.LayerDrawable implements Ui.RoundRadius {
+        private final float r;
+        LitGlass(android.graphics.drawable.Drawable glass, android.graphics.drawable.Drawable white, float radius) {
+            super(new android.graphics.drawable.Drawable[]{glass, white});
+            r = radius;
+        }
+        @Override public float radius() { return r; }
+    }
+
     /** iOS capsule switch: symbol, name and status ("Wi-Fi / iPhone"). White with a coloured symbol when on. */
     private final class Pill {
         final LinearLayout view = new LinearLayout(ctx);
         private final Ui.GlyphView icon;
         private final TextView name, status;
         private final int tint;
+        private final Lit lit;
 
         Pill(int glyph, int tint, String label) {
             this.tint = tint;
+            lit = new Lit(view, new Runnable() { @Override public void run() { paint(); } });
             view.setGravity(Gravity.CENTER_VERTICAL);
             view.setPadding(Ui.dp(28), 0, Ui.dp(22), 0);
             view.setContentDescription(label);
@@ -725,42 +815,37 @@ final class ControlCenter {
         void tap(Runnable t, Runnable hold) { taps(view, t, hold); }
 
         void set(boolean on, String what) {
-            float r = Ui.dp(U) / 2f;
-            if (on) { view.setBackground(white(r)); Ui.lift(view, r, 10); } else glass(view, r);
-            icon.color = on ? tint : 0xFFFFFFFF;
-            icon.invalidate();
-            name.setTextColor(on ? 0xFF1C1C1E : 0xFFFFFFFF);
-            status.setTextColor(on ? 0x991C1C1E : 0xB3FFFFFF);
+            lit.set(on);
             status.setText(what);
             status.setVisibility(what == null || what.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+
+        private void paint() {
+            icon.color = Motion.mix(0xFFFFFFFF, tint, lit.k);
+            icon.invalidate();
+            name.setTextColor(Motion.mix(0xFFFFFFFF, 0xFF1C1C1E, lit.k));
+            status.setTextColor(Motion.mix(0xB3FFFFFF, 0x991C1C1E, lit.k));
         }
     }
 
     /** iOS round button: frosted circle with a white symbol; white with a coloured symbol when on. */
     private final class Circle {
         final View view;
-        private final int tint;
-        private boolean on;
+        private final Lit lit;
 
-        Circle(final int glyph, int tint, String name) {
-            this.tint = tint;
+        Circle(final int glyph, final int tint, String name) {
             view = new View(ctx) {
                 @Override protected void onDraw(Canvas c) {
                     float g = getWidth() * 0.38f;
-                    Glyphs.draw(c, glyph, (getWidth() - g) / 2f, (getHeight() - g) / 2f, g, on ? Circle.this.tint : 0xFFFFFFFF);
+                    Glyphs.draw(c, glyph, (getWidth() - g) / 2f, (getHeight() - g) / 2f, g, Motion.mix(0xFFFFFFFF, tint, lit.k));
                 }
             };
             view.setContentDescription(name);
-            on(false);
+            lit = new Lit(view, new Runnable() { @Override public void run() { view.invalidate(); } });
         }
 
         void tap(Runnable t, Runnable hold) { taps(view, t, hold); }
 
-        void on(boolean v) {
-            on = v;
-            float r = Ui.dp(U) / 2f;
-            if (v) { view.setBackground(white(r)); Ui.lift(view, r, 10); } else glass(view, r);
-            view.invalidate();
-        }
+        void on(boolean v) { lit.set(v); }
     }
 }

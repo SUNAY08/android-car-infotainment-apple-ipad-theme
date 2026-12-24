@@ -48,10 +48,31 @@ final class Lyrics {
     /** lines == null: none found. synced == false: words only, no timing. */
     interface Callback { void onLyrics(String key, List<Line> lines, boolean synced); }
 
-    private static final ExecutorService POOL = Executors.newSingleThreadExecutor();
+    private static final ExecutorService POOL = Executors.newFixedThreadPool(3);
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final HashMap<String, List<Line>> MEM = new HashMap<>();
+    private static final Object LOCK = new Object();
+    private static final HashMap<String, Req> ACTIVE = new HashMap<>();
     private static final Pattern TAG = Pattern.compile("\\[(\\d+):(\\d+)(?:[.:](\\d+))?\\]");
+
+    /** One lyrics lookup for a song key, shared by every caller that asks for the same song while it runs / retries. */
+    private static final class Req {
+        final String key, title, artist;
+        final long durMs;
+        final int mode;
+        final ArrayList<Callback> waiters = new ArrayList<>();
+        int attempt;
+        boolean delayed, stopped;
+        java.util.concurrent.Future<?> future;
+        Req(String key, String title, String artist, long durMs, int mode) {
+            this.key = key; this.title = title; this.artist = artist; this.durMs = durMs; this.mode = mode;
+        }
+    }
+
+    private static boolean synced(List<Line> l) { return l != null && !l.isEmpty() && l.get(0).t >= 0; }
+    private static void checkCancelled() throws InterruptedException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("lyrics cancelled");
+    }
 
     // ---------------------------------------------------- which letters the words are shown in
 
@@ -74,7 +95,8 @@ final class Lyrics {
     /** Refresh: forget this song's lyrics (memory and the saved file, also a saved "none found") so they are looked up again. */
     static void forget(Context c, String key) {
         if (key == null) return;
-        MEM.remove(key);
+        cancel(key);
+        synchronized (LOCK) { MEM.remove(key); }
         try {
             File f = new File(new File(c.getCacheDir(), "lyrics"), Integer.toHexString(key.hashCode()) + "_" + key.length() + "_v5.lrc");
             f.delete();
@@ -82,58 +104,124 @@ final class Lyrics {
         } catch (Throwable ignored) {}
     }
 
-    static void fetch(Context c, final String key, final String title, final String artist, final long durMs, final Callback cb) {
-        fetch(c, key, title, artist, durMs, cb, 0);
+    /** Stop a lookup (and its offline retries) for a song that is no longer on screen. Saved lyrics stay on disk. */
+    static void cancel(String key) {
+        if (key == null) return;
+        Req r;
+        synchronized (LOCK) { r = ACTIVE.remove(key); }
+        if (r != null) {
+            r.stopped = true;
+            java.util.concurrent.Future<?> f = r.future;
+            if (f != null) f.cancel(true);
+        }
     }
 
-    /** attempt: 0 = first try; no internet -> it tries again by itself (20 s, 45 s, 90 s, then every 3 min, 8 times). */
-    private static void fetch(Context c, final String key, final String title, final String artist, final long durMs, final Callback cb, final int attempt) {
+    static void fetch(Context c, final String key, final String title, final String artist, final long durMs, final Callback cb) {
+        if (key == null) return;
+        synchronized (LOCK) {
+            if (MEM.containsKey(key)) {
+                final List<Line> l = MEM.get(key);
+                final boolean s = synced(l);
+                if (cb != null) UI.post(new Runnable() { @Override public void run() { cb.onLyrics(key, l, s); } });
+                return;
+            }
+        }
         final Context app = c.getApplicationContext();
         final int mode = script(c);
-        if (MEM.containsKey(key)) { List<Line> l = MEM.get(key); cb.onLyrics(key, l, l != null && !l.isEmpty() && l.get(0).t >= 0); return; }
-        final File dir = new File(c.getCacheDir(), "lyrics");
-        POOL.execute(new Runnable() {
-            @Override public void run() {
-                String lrc = null;
-                boolean tryNet = true, failed = false;
-                try {
-                    dir.mkdirs();
-                    File f = new File(dir, Integer.toHexString(key.hashCode()) + "_" + key.length() + "_v5.lrc");
-                    File none = new File(f.getPath() + ".none");
-                    if (f.exists()) { lrc = read(f); tryNet = false; }
-                    else if (none.exists() && System.currentTimeMillis() - none.lastModified() < 6 * 3600_000L) tryNet = false;
-                    if (tryNet) {
-                        lrc = findLyrics(title, artist, durMs, mode);
-                        if (lrc != null) write(f, lrc); else write(none, "");
-                    }
-                } catch (Throwable t) { failed = true; }          // no internet yet (car just started): don't remember "none"
-                final List<Line> lines = lrc == null ? null : parse(lrc, mode);
-                final boolean remember = !failed;
-                UI.post(new Runnable() {
-                    @Override public void run() {
-                        if (remember) {
-                            if (MEM.size() >= 24) {
-                                java.util.Iterator<String> it = MEM.keySet().iterator();
-                                if (it.hasNext()) { it.next(); it.remove(); }
-                            }
-                            MEM.put(key, lines);
-                        }
-                        cb.onLyrics(key, lines, lines != null && !lines.isEmpty() && lines.get(0).t >= 0);
-                    }
-                });
-                if (failed && attempt < 8) {                      // offline (car just started, hotspot dropped): try again soon
-                    long[] waits = {20_000, 45_000, 90_000};
-                    long wait = attempt < waits.length ? waits[attempt] : 180_000;
-                    UI.postDelayed(new Runnable() {
-                        @Override public void run() { fetch(app, key, title, artist, durMs, cb, attempt + 1); }
-                    }, wait);
-                }
+        Req fresh = null;
+        boolean tellNull = false;
+        synchronized (LOCK) {
+            Req r = ACTIVE.get(key);
+            if (r == null) {
+                r = new Req(key, title == null ? "" : title, artist == null ? "" : artist, durMs, mode);
+                ACTIVE.put(key, r);
+                fresh = r;
             }
-        });
+            if (cb != null && !r.waiters.contains(cb)) r.waiters.add(cb);
+            tellNull = r.delayed && cb != null;
+        }
+        if (tellNull) UI.post(new Runnable() { @Override public void run() { if (cb != null) cb.onLyrics(key, null, false); } });
+        if (fresh != null) start(app, fresh);
+    }
+
+    /** Runs one attempt on the pool; offline failures retry after 20 s, 45 s, 90 s, then every 3 min (8 times). */
+    private static void start(final Context app, final Req r) {
+        try {
+            r.future = POOL.submit(new Runnable() {
+                @Override public void run() {
+                    synchronized (LOCK) {
+                        if (r.stopped || ACTIVE.get(r.key) != r) return;
+                        r.delayed = false;
+                    }
+                    String lrc = null;
+                    boolean tryNet = true, failed = false;
+                    try {
+                        File dir = new File(app.getCacheDir(), "lyrics");
+                        File f = new File(dir, Integer.toHexString(r.key.hashCode()) + "_" + r.key.length() + "_v5.lrc");
+                        File none = new File(f.getPath() + ".none");
+                        dir.mkdirs();
+                        if (f.exists()) { lrc = read(f); tryNet = false; }
+                        else if (none.exists() && System.currentTimeMillis() - none.lastModified() < 6 * 3600_000L) tryNet = false;
+                        if (tryNet) {
+                            checkCancelled();
+                            lrc = findLyrics(r.title, r.artist, r.durMs, r.mode);
+                            checkCancelled();
+                            if (lrc != null) write(f, lrc); else write(none, "");
+                        }
+                    } catch (Throwable t) {
+                        failed = true;                             // offline / no source answered: don't remember "none"
+                    }
+                    final List<Line> lines = lrc == null ? null : parse(lrc, r.mode);
+                    final boolean remember = !failed;
+                    final boolean fFailed = failed;
+                    final boolean cancelled = Thread.currentThread().isInterrupted();
+                    UI.post(new Runnable() {
+                        @Override public void run() {
+                            if (cancelled) return;
+                            boolean retry = false;
+                            ArrayList<Callback> callbacks = new ArrayList<>();
+                            synchronized (LOCK) {
+                                if (r.stopped || ACTIVE.get(r.key) != r) return;
+                                if (remember) {
+                                    if (MEM.size() >= 24) {
+                                        java.util.Iterator<String> it = MEM.keySet().iterator();
+                                        if (it.hasNext()) { it.next(); it.remove(); }
+                                    }
+                                    MEM.put(r.key, lines);
+                                }
+                                if (fFailed && r.attempt < 8) {
+                                    r.attempt++;
+                                    r.delayed = true;
+                                    retry = true;
+                                    if (r.attempt == 1) callbacks.addAll(r.waiters);      // first miss: say so; retries stay quiet
+                                } else {
+                                    ACTIVE.remove(r.key);
+                                    callbacks.addAll(r.waiters);
+                                    r.waiters.clear();
+                                }
+                            }
+                            for (Callback cb : callbacks) cb.onLyrics(r.key, lines, synced(lines));
+                            if (retry) {
+                                final long wait = r.attempt == 1 ? 20_000L : r.attempt == 2 ? 45_000L : r.attempt == 3 ? 90_000L : 180_000L;
+                                UI.postDelayed(new Runnable() {
+                                    @Override public void run() {
+                                        boolean go;
+                                        synchronized (LOCK) { go = !r.stopped && ACTIVE.get(r.key) == r; }
+                                        if (go) start(app, r);
+                                    }
+                                }, wait);
+                            }
+                        }
+                    });
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            synchronized (LOCK) { if (ACTIVE.get(r.key) == r) ACTIVE.remove(r.key); }
+        }
     }
 
     /** "[01:02.34] words" lines -> sorted list; plain text -> unsynced lines. */
-    static List<Line> parse(String lrc, int mode) {
+    static synchronized List<Line> parse(String lrc, int mode) {
         if (mode == ENGLISH && !latin(lrc)) lrc = roman(lrc);       // Punjabi / Hindi / Urdu script -> English letters
         else if (mode == HINDI) lrc = hindi(lrc);                    // Punjabi (Gurmukhi) / Urdu -> Devanagari
         List<Line> out = new ArrayList<>();
@@ -166,42 +254,48 @@ final class Lyrics {
      * the best words-only match. Throws only when no source could be reached at all (then it retries later).
      */
     private static final String[] SOURCE_NAMES = {"LRCLIB", "Musixmatch", "NetEase", "LRCLIB (title parts)", "Musixmatch (title parts)"};
-
-    /** Set when any server actually answered during this search (searches run one at a time on POOL). */
-    private static volatile boolean answered;
+    /** Per worker thread: did any lyrics server actually reply during the current search? */
+    private static final ThreadLocal<Boolean> GOT_REPLY = new ThreadLocal<Boolean>();
 
     private static String findLyrics(String title, String artist, long durMs, int mode) throws Exception {
         String plain = null;
         int reached = 0;
         Exception last = null;
-        answered = false;
+        GOT_REPLY.set(Boolean.FALSE);
         android.util.Log.i("GlassLyrics", "looking: title=\"" + title + "\" artist=\"" + artist + "\" length=" + durMs / 1000 + "s");
-        // 3 and 4: YouTube videos ("Song - Movie | Actor | Composer | Singer", channel "T-Series"): every piece of the
-        // title is a possible singer, and a hit counts when its singer is one of them.
-        for (int src = 0; src < 5; src++) {
-            try {
-                String r = src == 0 ? fromLrclib(title, artist, durMs, mode)
-                        : src == 1 ? fromMusixmatch(title, artist, durMs, mode)
-                        : src == 2 ? fromNetEase(title, artist, durMs, mode)
-                        : fromTitleParts(title, artist, durMs, mode, src == 4);
-                reached++;
-                if (r == null || r.trim().isEmpty()) continue;
-                if (TAG.matcher(r).find()) {                     // synced: done
-                    android.util.Log.i("GlassLyrics", "synced lyrics from " + SOURCE_NAMES[src]);
-                    return r;
+        try {
+            // 3 and 4: YouTube videos ("Song - Movie | Actor | Composer | Singer", channel "T-Series"): every piece of the
+            // title is a possible singer, and a hit counts when its singer is one of them.
+            for (int src = 0; src < 5; src++) {
+                checkCancelled();
+                try {
+                    String r = src == 0 ? fromLrclib(title, artist, durMs, mode)
+                            : src == 1 ? fromMusixmatch(title, artist, durMs, mode)
+                            : src == 2 ? fromNetEase(title, artist, durMs, mode)
+                            : fromTitleParts(title, artist, durMs, mode, src == 4);
+                    reached++;
+                    if (r == null || r.trim().isEmpty()) continue;
+                    if (TAG.matcher(r).find()) {                     // synced: done
+                        android.util.Log.i("GlassLyrics", "synced lyrics from " + SOURCE_NAMES[src]);
+                        return r;
+                    }
+                    if (plain == null) { plain = r; android.util.Log.i("GlassLyrics", "words only from " + SOURCE_NAMES[src]); }
+                } catch (Exception e) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedException("lyrics cancelled");
+                    last = e;
+                    android.util.Log.i("GlassLyrics", SOURCE_NAMES[src] + " unreachable: " + e);
                 }
-                if (plain == null) { plain = r; android.util.Log.i("GlassLyrics", "words only from " + SOURCE_NAMES[src]); }
-            } catch (Exception e) {
-                last = e;
-                android.util.Log.i("GlassLyrics", SOURCE_NAMES[src] + " unreachable: " + e);
             }
+            // Nobody answered at all (offline, or the only "answer" was a source we're pausing): not a real "none",
+            // so don't remember it, and let fetch() try again soon.
+            boolean answered = Boolean.TRUE.equals(GOT_REPLY.get());
+            if (plain == null && !answered) throw last != null ? last : new java.io.IOException("no source answered");
+            if (reached == 0 && last != null) throw last;
+            if (plain == null) android.util.Log.i("GlassLyrics", "no lyrics anywhere for \"" + title + "\"");
+            return plain;
+        } finally {
+            GOT_REPLY.remove();
         }
-        // Nobody answered at all (offline, or the only "answer" was a source we're pausing): not a real "none",
-        // so don't remember it, and let fetch() try again soon.
-        if (plain == null && !answered) throw last != null ? last : new java.io.IOException("no source answered");
-        if (reached == 0 && last != null) throw last;
-        if (plain == null) android.util.Log.i("GlassLyrics", "no lyrics anywhere for \"" + title + "\"");
-        return plain;
     }
 
     // ------------------------------------------------------------ YouTube video titles
@@ -847,9 +941,9 @@ final class Lyrics {
         c.setRequestProperty("User-Agent", "GlassHome/1.0 (car head unit launcher)");
         if (headers != null) for (String[] hd : headers) c.setRequestProperty(hd[0], hd[1]);
         int code = c.getResponseCode();
-        answered = true;
+        if (code == 429 || code >= 500) { c.disconnect(); throw new java.io.IOException("busy " + code); }  // busy is not an answer: try again later
+        GOT_REPLY.set(Boolean.TRUE);
         if (code == 404) return null;
-        if (code == 429 || code >= 500) { c.disconnect(); throw new java.io.IOException("busy " + code); }  // try again later
         if (code >= 400) { c.disconnect(); return null; }             // refused: nothing from this one
         BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
         StringBuilder sb = new StringBuilder();
@@ -897,6 +991,21 @@ final class Lyrics {
         private boolean jump = true;                 // first frame of new lyrics: no glide, just be there
         private long userAt;
         private boolean dragging;
+        // press feedback: the line under the finger lights up softly while held, then seeks on release
+        private boolean pressing;
+        private int pressLine = -1;
+        private final Paint pressBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        private int lineAt(float y) {
+            if (lines == null || layouts.isEmpty()) return -1;
+            float top = -(scroll + userScroll), gap = Ui.dp(22);
+            for (int i = 0; i < layouts.size(); i++) {
+                float lh = layouts.get(i).getHeight();
+                if (y >= top && y <= top + lh) return i;
+                top += lh + gap;
+            }
+            return -1;
+        }
 
         View(Context c) {
             super(c);
@@ -926,7 +1035,22 @@ final class Lyrics {
             invalidate();
         }
 
-        void setMessage(String m) { lines = null; message = m; laidW = -1; invalidate(); }
+        void setMessage(String m) {
+            lines = null;
+            synced = false;
+            message = m;
+            laidW = -1;
+            jump = true;
+            scroll = 0;
+            userScroll = 0;
+            dragging = false;
+            userAt = 0;
+            lastFrame = 0;
+            empty = null;
+            emptyMsg = null;
+            emptyW = -1;
+            invalidate();
+        }
 
         void setLines(List<Line> l, boolean isSynced) {
             lines = l;
@@ -934,7 +1058,14 @@ final class Lyrics {
             message = l == null || l.isEmpty() ? "No lyrics found for this song" : "";
             laidW = -1;
             jump = true;
+            scroll = 0;
             userScroll = 0;
+            dragging = false;
+            userAt = 0;
+            lastFrame = 0;
+            empty = null;
+            emptyMsg = null;
+            emptyW = -1;
             invalidate();
         }
 
@@ -998,9 +1129,15 @@ final class Lyrics {
                     // fade towards the top and bottom edges
                     float edge = Math.min(1f, Math.min((y + lh) / (h * 0.12f), (h - y) / (h * 0.18f)));
                     alpha *= Math.max(0f, edge);
+                    boolean down = pressing && i == pressLine;
+                    if (down) {                                      // soft rounded highlight behind the held line
+                        pressBg.setColor(0x30FFFFFF);
+                        float pl = getPaddingLeft() - Ui.dp(12), pr = getWidth() - getPaddingRight() + Ui.dp(12);
+                        c.drawRoundRect(pl, y - Ui.dp(5), pr, y + lh + Ui.dp(5), Ui.dp(14), Ui.dp(14), pressBg);
+                    }
                     c.save();
                     c.translate(getPaddingLeft(), y);
-                    if (i == idx) { float sc = 1.0f; c.scale(sc, sc); }
+                    if (down) { c.scale(1.018f, 1.018f); }
                     sl.getPaint().setAlpha(Math.round(255 * alpha));
                     sl.draw(c);
                     sl.getPaint().setAlpha(255);
@@ -1023,11 +1160,20 @@ final class Lyrics {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downY = e.getY(); dragging = false;
+                    boolean seekable = synced && clock != null && clock.seekable();
+                    if (seekable && laidW != getWidth() - getPaddingLeft() - getPaddingRight()) layout(Math.max(1, getWidth() - getPaddingLeft() - getPaddingRight()));
+                    pressing = seekable;
+                    pressLine = seekable ? lineAt(e.getY()) : -1;
+                    if (pressing) invalidate();
                     getParent().requestDisallowInterceptTouchEvent(true);
                     return true;
                 case MotionEvent.ACTION_MOVE: {
                     float dy = e.getY() - downY;
-                    if (Math.abs(dy) > Ui.dp(8)) { dragging = true; userScroll -= dy; downY = e.getY(); userAt = SystemClock.uptimeMillis(); invalidate(); }
+                    if (Math.abs(dy) > Ui.dp(8)) {
+                        dragging = true;
+                        if (pressing || pressLine >= 0) { pressing = false; pressLine = -1; invalidate(); }
+                        userScroll -= dy; downY = e.getY(); userAt = SystemClock.uptimeMillis(); invalidate();
+                    }
                     return true;
                 }
                 case MotionEvent.ACTION_UP:
@@ -1042,7 +1188,10 @@ final class Lyrics {
                         }
                     }
                     dragging = false;
+                    pressing = false;
+                    pressLine = -1;
                     userAt = SystemClock.uptimeMillis();
+                    invalidate();
                     return true;
             }
             return false;

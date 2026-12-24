@@ -239,6 +239,9 @@ final class LiveMap extends View {
     private float shownBearing = Float.NaN;
     private double showLat = Double.NaN, showLon;
     private float beamX = -1, beamY = -1;
+    private float panX, panY;                    // dragged offset from the followed position (double-tap re-centres)
+    private RouteHub.Place seenDest;
+    private boolean seenRoute;
 
     // ---------------------------------------------------------------- pinch zoom, taps
 
@@ -250,6 +253,11 @@ final class LiveMap extends View {
     private int altShown;
     private ScaleGestureDetector pinch;
     private GestureDetector taps;
+    // quick touch ripple: confirms a tap/press on the map even before a route bubble reacts
+    private float rippleX, rippleY;
+    private long rippleAt;
+    private boolean rippleMoved;
+    private final Paint ripplePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private void touchSetup(Context c) {
         pinch = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -264,7 +272,22 @@ final class LiveMap extends View {
         });
         taps = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
-            @Override public boolean onDoubleTap(MotionEvent e) { userZoom = Float.NaN; invalidate(); return true; }
+            @Override public boolean onScroll(MotionEvent e1, MotionEvent e2, float distanceX, float distanceY) {
+                if (pinch != null && pinch.isInProgress()) return false;
+                panX -= distanceX;
+                panY -= distanceY;
+                int w = getWidth(), h = getHeight();
+                if (w > 0) panX = Math.max(-w, Math.min(w, panX));
+                if (h > 0) panY = Math.max(-h, Math.min(h, panY));
+                invalidate();
+                return true;
+            }
+            @Override public boolean onDoubleTap(MotionEvent e) {
+                userZoom = Float.NaN;
+                panX = 0f; panY = 0f;
+                invalidate();
+                return true;
+            }
             @Override public boolean onSingleTapConfirmed(MotionEvent e) {
                 for (int i = 0; i < altShown; i++) {                 // a "+12 min" bubble: take that route
                     if (Math.abs(e.getX() - altX[i]) < Ui.dp(60) && Math.abs(e.getY() - altY[i]) < Ui.dp(30)) {
@@ -278,11 +301,46 @@ final class LiveMap extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
-        if (e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN && getParent() != null)
+        int act = e.getActionMasked();
+        if (act == MotionEvent.ACTION_DOWN) {
+            rippleX = e.getX(); rippleY = e.getY();
+            rippleAt = SystemClock.uptimeMillis();
+            rippleMoved = false;
+            invalidate();
+            postInvalidateOnAnimation();
+        } else if (act == MotionEvent.ACTION_MOVE && !rippleMoved && e.getPointerCount() == 1
+                && Math.abs(e.getX() - rippleX) + Math.abs(e.getY() - rippleY) > Ui.dp(12)) {
+            rippleMoved = true;
+        } else if (act == MotionEvent.ACTION_POINTER_DOWN) {
+            rippleMoved = true;
+        } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            if (e.getPointerCount() == 1 && Math.abs(e.getX() - rippleX) + Math.abs(e.getY() - rippleY) > Ui.dp(12)) rippleMoved = true;
+        }
+        if (act == MotionEvent.ACTION_DOWN && getParent() != null)
+            getParent().requestDisallowInterceptTouchEvent(true);      // dragging the map is not a page swipe
+        if (act == MotionEvent.ACTION_POINTER_DOWN && getParent() != null)
             getParent().requestDisallowInterceptTouchEvent(true);      // two fingers: it's a zoom, not a swipe
         pinch.onTouchEvent(e);
         taps.onTouchEvent(e);
         return true;
+    }
+
+    @Override protected void dispatchDraw(Canvas c) {
+        super.dispatchDraw(c);
+        if (rippleAt <= 0 || rippleMoved) return;
+        long now = SystemClock.uptimeMillis();
+        float k = (now - rippleAt) / 340f;
+        if (k >= 1f) { rippleAt = 0; return; }
+        float e = 1f - (1f - k) * (1f - k);
+        float rr = Ui.dp(12) + Ui.dp(38) * e;
+        ripplePaint.setStyle(Paint.Style.FILL);
+        ripplePaint.setColor(0xFFFFFF | (Math.round(0x33 * (1f - k)) << 24));
+        c.drawCircle(rippleX, rippleY, rr, ripplePaint);
+        ripplePaint.setStyle(Paint.Style.STROKE);
+        ripplePaint.setStrokeWidth(Ui.dp(2));
+        ripplePaint.setColor(0xFFFFFF | (Math.round(0x80 * (1f - k)) << 24));
+        c.drawCircle(rippleX, rippleY, rr, ripplePaint);
+        postInvalidateOnAnimation();
     }
 
     LiveMap(Context c) {
@@ -376,7 +434,9 @@ final class LiveMap extends View {
         boolean night = Theme.dark;
         c.drawColor(night ? 0xFF1E2126 : 0xFFE9E7E2);
         Location l = last;
-        if (l == null) {
+        RouteHub.Place destNow = RouteHub.dest;
+        boolean routeOn = RouteHub.active();
+        if (l == null && destNow == null) {
             text.setTextAlign(Paint.Align.CENTER);
             text.setTextSize(Ui.dp(15));
             text.setColor(night ? 0x99FFFFFF : 0x99000000);
@@ -385,12 +445,27 @@ final class LiveMap extends View {
             postInvalidateDelayed(1000);
             return;
         }
-        float speed = l.hasSpeed() ? l.getSpeed() : 0f;
+        if (destNow != seenDest || routeOn != seenRoute) {
+            seenDest = destNow;
+            seenRoute = routeOn;
+            panX = 0f; panY = 0f;
+            showLat = Double.NaN;
+            if (routeOn) userZoom = Float.NaN;
+        }
+        float speed = l != null && l.hasSpeed() ? l.getSpeed() : 0f;
 
+        // a picked destination is shown right away, even while the route loads or GPS is missing;
+        // once the route is ready the map follows the car along it
+        boolean focusDest = destNow != null && !routeOn;
         // where to show you: on the route when you're on it (like Google), else the GPS -- eased, so it glides
-        double tLat = l.getLatitude(), tLon = l.getLongitude();
-        double[] sn = RouteHub.snapped;
-        if (sn != null) { tLat = sn[0]; tLon = sn[1]; }
+        double tLat, tLon;
+        if ((focusDest || l == null) && destNow != null) { tLat = destNow.lat; tLon = destNow.lon; }
+        else {
+            tLat = l.getLatitude(); tLon = l.getLongitude();
+            double[] nsn = RouteHub.snapped;
+            if (nsn != null) { tLat = nsn[0]; tLon = nsn[1]; }
+        }
+        double[] sn = focusDest || l == null ? null : RouteHub.snapped;
         if (Double.isNaN(showLat) || Math.abs(tLat - showLat) > 0.01 || Math.abs(tLon - showLon) > 0.01) { showLat = tLat; showLon = tLon; }
         else { showLat += (tLat - showLat) * 0.12; showLon += (tLon - showLon) * 0.12; }
 
@@ -400,7 +475,8 @@ final class LiveMap extends View {
         if (sn != null && RouteHub.seg + 1 < pts.size()) {
             double[] a = pts.get(RouteHub.seg), b = pts.get(RouteHub.seg + 1);
             target = (float) Math.toDegrees(Math.atan2((b[1] - a[1]) * Math.cos(Math.toRadians(a[0])), b[0] - a[0]));
-        } else if (l.hasBearing() && speed > 1.5f) target = l.getBearing();
+        } else if (!focusDest && l != null && l.hasBearing() && speed > 1.5f) target = l.getBearing();
+        if (focusDest) { shownBearing = 0f; target = 0f; }          // destination view stays north-up
         if (!Float.isNaN(target)) {
             if (Float.isNaN(shownBearing)) shownBearing = target;
             float diff = ((target - shownBearing + 540) % 360) - 180;
@@ -410,14 +486,14 @@ final class LiveMap extends View {
 
         // zoom: yours after a pinch (back to automatic 30 s later once you're driving), else closer when slow
         if (!Float.isNaN(userZoom) && speed > 3 && SystemClock.elapsedRealtime() - zoomAt > 30_000) userZoom = Float.NaN;
-        float autoZ = speed > 22 ? 15.77f : speed > 10 ? 16f : 16.32f;
+        float autoZ = focusDest || l == null ? 14.6f : speed > 22 ? 15.77f : speed > 10 ? 16f : 16.32f;
         float wantZ = Float.isNaN(userZoom) ? autoZ : userZoom;
         if (Float.isNaN(shownZ) || !Float.isNaN(userZoom)) shownZ = wantZ;
         else shownZ += (wantZ - shownZ) * 0.12f;                            // glide back to the auto zoom
         int z = Math.max(3, Math.min(18, (int) Math.floor(shownZ + 0.25f)));
         float scale = (float) Math.pow(2, shownZ - z);
         double px = wx(showLon, z), py = wy(showLat, z);
-        float ax = w / 2f, ay = h * 0.68f;
+        float ax = w / 2f + panX, ay = (focusDest ? h * 0.45f : h * 0.68f) + panY;
 
         c.save();
         c.translate(ax, ay);
@@ -500,9 +576,10 @@ final class LiveMap extends View {
                 c.drawCircle(0, 0, Ui.dp(8.5f), dot);
                 c.restore();
             }
-            // destination pin
-            RouteHub.Place d = RouteHub.dest;
-            float dx = (float) (wx(d.lon, z) - px), dy = (float) (wy(d.lat, z) - py);
+        }
+        // destination pin (route or not: a picked destination is always marked, with its name)
+        if (destNow != null) {
+            float dx = (float) (wx(destNow.lon, z) - px), dy = (float) (wy(destNow.lat, z) - py);
             c.save();
             c.translate(dx, dy);
             c.rotate(bearing);                                   // keep the pin upright
@@ -515,6 +592,24 @@ final class LiveMap extends View {
             c.drawCircle(0, 0, Ui.dp(9.5f), dot);
             dot.setColor(0xFFFFFFFF);
             c.drawCircle(0, 0, Ui.dp(3.5f), dot);
+            String label = destNow.name == null ? "" : destNow.name.trim();
+            if (!label.isEmpty()) {
+                text.setTextAlign(Paint.Align.LEFT);
+                text.setTextSize(Ui.dp(13));
+                float maxW = Ui.dp(190);
+                String shown = label;
+                if (text.measureText(shown) > maxW) {
+                    while (shown.length() > 1 && text.measureText(shown + "\u2026") > maxW)
+                        shown = shown.substring(0, shown.length() - 1);
+                    shown += "\u2026";
+                }
+                float tw = text.measureText(shown), pad = Ui.dp(8);
+                r.set(-tw / 2f - pad, -Ui.dp(56), tw / 2f + pad, -Ui.dp(28));
+                dot.setColor(night ? 0xE61C1C1E : 0xE6FFFFFF);
+                c.drawRoundRect(r, Ui.dp(10), Ui.dp(10), dot);
+                text.setColor(night ? 0xFFFFFFFF : 0xFF111111);
+                c.drawText(shown, -tw / 2f, -Ui.dp(38), text);
+            }
             c.restore();
         }
         // live traffic (TomTom, free): only the slow and jammed stretches, orange / red, on top -- like Google's route
@@ -558,7 +653,7 @@ final class LiveMap extends View {
         }
 
         // you, driving: Apple's navigation arrow (the map turns, so it always points up: the way you're heading)
-        if (RouteHub.active() || speed > 1.5f) {
+        if (l != null && !focusDest && (RouteHub.active() || speed > 1.5f)) {
             float k = Ui.dp(17);
             Path ar = path;
             ar.reset();
@@ -584,19 +679,41 @@ final class LiveMap extends View {
             return;
         }
         // you, parked: Apple's puck -- a heading beam, white ring, blue dot
-        float s = Ui.dp(11);
-        if (beamX != ax || beamY != ay) {                    // made once per size, not every frame
-            beamX = ax; beamY = ay;
-            beam.setShader(new RadialGradient(ax, ay, Ui.dp(60), 0x660A84FF, 0x000A84FF, Shader.TileMode.CLAMP));
+        if (l != null) {
+            float puckX = ax, puckY = ay;
+            if (focusDest) {                                     // map is centred on the destination: place you where you really are
+                double lx = (wx(l.getLongitude(), z) - px) * scale, ly = (wy(l.getLatitude(), z) - py) * scale;
+                double cosB0 = Math.cos(Math.toRadians(-bearing)), sinB0 = Math.sin(Math.toRadians(-bearing));
+                puckX = (float) (ax + lx * cosB0 - ly * sinB0);
+                puckY = (float) (ay + lx * sinB0 + ly * cosB0);
+            }
+            if (puckX > -Ui.dp(80) && puckX < w + Ui.dp(80) && puckY > -Ui.dp(80) && puckY < h + Ui.dp(80)) {
+                float s = Ui.dp(11);
+                if (beamX != puckX || beamY != puckY) {            // made once per size, not every frame
+                    beamX = puckX; beamY = puckY;
+                    beam.setShader(new RadialGradient(puckX, puckY, Ui.dp(60), 0x660A84FF, 0x000A84FF, Shader.TileMode.CLAMP));
+                }
+                r.set(puckX - Ui.dp(60), puckY - Ui.dp(60), puckX + Ui.dp(60), puckY + Ui.dp(60));
+                c.drawArc(r, -90 - 32, 64, true, beam);
+                dot.setColor(0x40000000);
+                c.drawCircle(puckX, puckY + Ui.dp(1.5f), s + Ui.dp(4), dot);
+                dot.setColor(0xFFFFFFFF);
+                c.drawCircle(puckX, puckY, s + Ui.dp(3.5f), dot);
+                dot.setColor(0xFF0A84FF);
+                c.drawCircle(puckX, puckY, s, dot);
+            }
         }
-        r.set(ax - Ui.dp(60), ay - Ui.dp(60), ax + Ui.dp(60), ay + Ui.dp(60));
-        c.drawArc(r, -90 - 32, 64, true, beam);
-        dot.setColor(0x40000000);
-        c.drawCircle(ax, ay + Ui.dp(1.5f), s + Ui.dp(4), dot);
-        dot.setColor(0xFFFFFFFF);
-        c.drawCircle(ax, ay, s + Ui.dp(3.5f), dot);
-        dot.setColor(0xFF0A84FF);
-        c.drawCircle(ax, ay, s, dot);
+        if (l == null) {                                          // destination is shown, waiting for a GPS fix
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTextSize(Ui.dp(13));
+            String msg = "Waiting for GPS\u2026";
+            float tw = text.measureText(msg);
+            r.set(w / 2f - tw / 2f - Ui.dp(12), h - Ui.dp(94), w / 2f + tw / 2f + Ui.dp(12), h - Ui.dp(64));
+            dot.setColor(night ? 0xCC1C1C1E : 0xCCFFFFFF);
+            c.drawRoundRect(r, Ui.dp(14), Ui.dp(14), dot);
+            text.setColor(night ? 0xCCFFFFFF : 0xCC111111);
+            c.drawText(msg, w / 2f, h - Ui.dp(72), text);
+        }
 
         text.setTextAlign(Paint.Align.RIGHT);
         text.setColor(night ? 0x80FFFFFF : 0x99000000);

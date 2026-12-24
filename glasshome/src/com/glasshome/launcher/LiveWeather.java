@@ -250,11 +250,17 @@ final class LiveWeather {
      * The bolt is drawn as a few strokes of falling width and rising brightness, so it glows without blur.
      */
     static final class Bolt {
-        private final Random rnd = new Random(5);
-        private long at, next;
+        private final Random rnd = new Random();
+        private volatile long at;
+        private long next;
+        /** Which strike this is, where across the sky (0..1), and for how long its leader feels its way down before it lights up. */
+        volatile int id;
+        volatile float x = 0.5f;
+        static final int LEADER_MS = 110;
+        private volatile float storm;                                // 0 = no thunderstorm: no lightning at all
         private final Path main = new Path(), forks = new Path();
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final float[] pulse = new float[24];     // start ms, length ms, strength (up to 8)
+        private final float[] pulse = new float[24];                 // start ms, length ms, strength (up to 9)
         private int pulses;
         private float ox, oy, ox2, oy2;                   // where it leaves the cloud; a second patch of cloud that lights up
         private boolean sheet;
@@ -265,8 +271,30 @@ final class LiveWeather {
         private final android.graphics.ColorFilter cold =
                 new android.graphics.PorterDuffColorFilter(0xFFE6ECFF, android.graphics.PorterDuff.Mode.SRC_IN);
 
-        /** How bright the strike is right now (0 = dark): the icons and the screen light up with it. */
-        float level() { return at == 0 ? 0f : strength(SystemClock.uptimeMillis() - at); }
+        /**
+         * Storm power 0..1 from the live weather (see {@link WeatherNow}): sets how often strikes come and how
+         * strong they are. 0 switches lightning off completely (clear sky, plain rain, snow, fog).
+         */
+        void setStorm(float p) {
+            p = p <= 0.02f ? 0f : Math.min(1f, p);
+            if (p == storm) return;
+            boolean was = storm > 0f;
+            storm = p;
+            if (p == 0f) { at = 0; next = 0; pulses = 0; }
+            else if (!was || next == 0) next = SystemClock.uptimeMillis() + (long) (450 + rnd.nextFloat() * 900 * (1.25f - p));
+        }
+
+        boolean active() { return storm > 0f; }
+        /** Lights up a cloud from inside but never leaves it. */
+        boolean sheet() { return sheet; }
+        /** Milliseconds since this strike began, -1 before the first. */
+        long age() { return at == 0 ? -1 : SystemClock.uptimeMillis() - at; }
+
+        /** How bright the strike is right now (0 = dark): the icons, glass, sky and scene light up with it. */
+        float level() {
+            if (at == 0 || storm <= 0f) return 0f;
+            return strength(SystemClock.uptimeMillis() - at);
+        }
 
         private float strength(long e) {
             float s = 0f;
@@ -279,35 +307,69 @@ final class LiveWeather {
             return s;
         }
 
+        /** Natural gaps: mostly a few seconds, sometimes a lull, now and then two strikes close together. */
+        private long nextWait() {
+            float p = Math.max(0.2f, storm);
+            float mean = 4.2f + (float) Math.pow(1f - p, 1.4f) * 18f;  // power 1: ~4 s, .7: ~7.5 s, .4: ~13 s
+            float u = Math.max(0.04f, rnd.nextFloat());
+            float gap = -mean * (float) Math.log(u);                  // exponential: clustered, never metronomic
+            gap = Math.max(1.1f, Math.min(gap, mean * 2.6f));
+            if (rnd.nextFloat() < 0.08f + 0.12f * p) gap = Math.min(gap, 0.35f + rnd.nextFloat() * (0.55f + 0.9f * p));
+            return (long) (gap * 1000f);
+        }
+
+        /**
+         * Advances the storm clock and starts a strike when one is due. Drawn bolts call this themselves;
+         * a lightning flash that is only read (wet glass, transparent overlay) can pump it directly.
+         */
+        void pump(float l, float t, float w, float h) {
+            if (storm <= 0f) { next = 0; return; }
+            long now = SystemClock.uptimeMillis();
+            if (next == 0) {
+                next = now + (long) (500 + rnd.nextFloat() * 900 * (1.3f - storm));
+                return;
+            }
+            if (now >= next) {
+                next = now + nextWait();
+                strike(l, t, w, h);
+                id++;
+                android.util.Log.i("GlassHome", "lightning " + id + (sheet ? " in the cloud" : " to the ground"));
+                at = now;                                          // published after the strokes are ready
+            }
+        }
+
         private void strike(float l, float t, float w, float h) {
-            sheet = rnd.nextFloat() < 0.3f;
-            ox = l + w * (0.12f + rnd.nextFloat() * 0.76f);
+            float p = Math.max(0.2f, storm);
+            sheet = rnd.nextFloat() < 0.52f - 0.20f * p;               // strong storms reach the ground more often
+            float amp = 0.56f + 0.44f * p;
+            x = 0.10f + rnd.nextFloat() * 0.80f;
+            ox = l + w * x;
             oy = t + h * 0.08f;
             ox2 = l + w * (0.1f + rnd.nextFloat() * 0.8f);
             oy2 = t + h * (0.03f + rnd.nextFloat() * 0.1f);
-            pulses = 0;                                                    // the flicker: 2 to 4 return strokes
-            float when = 0;
-            int n = sheet ? 2 : 3 + rnd.nextInt(3);             // a longer storm flash: 3 to 5 strokes
+            pulses = 0;                                                // the flicker: several return strokes
+            float when = sheet ? 0 : LEADER_MS;
+            int n = sheet ? 2 + (p > 0.85f ? 1 : 0) : 2 + (int) (p * 2.2f) + rnd.nextInt(2);
             for (int k = 0; k < n; k++) {
                 pulse[pulses * 3] = when;
-                pulse[pulses * 3 + 1] = 110 + rnd.nextInt(150);
-                pulse[pulses * 3 + 2] = (k == 0 ? 1f : 0.5f + rnd.nextFloat() * 0.45f) * (sheet ? 0.55f : 1f);
+                pulse[pulses * 3 + 1] = 105 + rnd.nextInt(150);
+                pulse[pulses * 3 + 2] = (k == 0 ? 1f : 0.5f + rnd.nextFloat() * 0.45f) * amp * (sheet ? 0.62f : 1f);
                 pulses++;
-                when += 130 + rnd.nextInt(200);
+                when += 120 + rnd.nextInt(195);
             }
-            pulse[pulses * 3] = when - 40;                                 // the afterglow
-            pulse[pulses * 3 + 1] = 900 + rnd.nextInt(600);            // and a long afterglow
-            pulse[pulses * 3 + 2] = sheet ? 0.2f : 0.32f;
+            pulse[pulses * 3] = when - 40;                             // the afterglow
+            pulse[pulses * 3 + 1] = 800 + rnd.nextInt(700);        // a long afterglow
+            pulse[pulses * 3 + 2] = (sheet ? 0.22f : 0.34f) * (0.75f + 0.45f * p);
             pulses++;
             main.rewind();
             forks.rewind();
             if (sheet) return;
-            float ex = ox + (rnd.nextFloat() - 0.5f) * w * 0.35f, ey = t + h * (0.85f + rnd.nextFloat() * 0.15f);
+            float ex = ox + (rnd.nextFloat() - 0.5f) * w * (0.28f + 0.12f * p), ey = t + h * (0.84f + rnd.nextFloat() * 0.16f);
             int m = jag(ox, oy, ex, ey, w * 0.09f, 64);                    // the main channel
             main.moveTo(pts[0], pts[1]);
             for (int i = 1; i <= m; i++) main.lineTo(pts[i * 2], pts[i * 2 + 1]);
             float[] mainPts = pts.clone();
-            int nf = 3 + rnd.nextInt(4);                                   // forks off it, the upper ones longer
+            int nf = 2 + rnd.nextInt(3 + (int) (p * 2f));                  // forks off it, the upper ones longer
             for (int f = 0; f < nf; f++) {
                 int at = 4 + rnd.nextInt(m * 2 / 3);
                 float bx = mainPts[at * 2], by = mainPts[at * 2 + 1];
@@ -346,37 +408,33 @@ final class LiveWeather {
         }
 
         void draw(Canvas c, float l, float t, float w, float h) {
-            long now = SystemClock.uptimeMillis();
-            if (next == 0) next = now + 1200 + rnd.nextInt(2000);
-            if (now > next) {
-                at = now;
-                next = now + (rnd.nextFloat() < 0.2f ? 1200 : 3000 + rnd.nextInt(5000));   // now and then two close together
-                strike(l, t, w, h);
-            }
-            float on = strength(now - at);
+            pump(l, t, w, h);
+            if (at == 0) return;
+            float on = level();
             if (on <= 0.005f) return;
+            float pwr = Math.max(0.2f, storm);
             float k = Math.min(1f, w / Ui.dp(500));                        // thinner in the small widget
             p.setStyle(Paint.Style.FILL);
-            p.setColor(((int) (on * 0x38) << 24) | 0xDCE4FF);                // the whole sky lights up, a cold white
-            c.drawRect(l, t, l + w, t + h / 0.75f, p);
+            p.setColor(((int) (Math.min(1f, on) * 0x42) << 24) | 0xDCE6FF);  // the whole sky lights up, a cold white
+            c.drawRect(l, t, l + w, t + h / 0.74f, p);
             if (halo == null) halo = WeatherLayer.softDisc(128, 0f);
             bmp.setColorFilter(cold);
-            bmp.setAlpha(Math.min(255, (int) (on * 230)));                  // the cloud glows from inside where it strikes
-            float r = w * 0.32f;
-            dst.set(ox - r, oy - r * 0.7f, ox + r, oy + r * 0.7f);
+            bmp.setAlpha(Math.min(255, (int) (on * 195)));                  // the cloud glows from inside where it strikes
+            float r = w * (0.40f + 0.10f * pwr);
+            dst.set(ox - r, oy - r * 0.72f, ox + r, oy + r * 0.72f);
             c.drawBitmap(halo, null, dst, bmp);
-            bmp.setAlpha(Math.min(255, (int) (on * 120)));
-            r = w * 0.22f;
-            dst.set(ox2 - r, oy2 - r * 0.6f, ox2 + r, oy2 + r * 0.6f);
+            bmp.setAlpha(Math.min(255, (int) (on * 130)));
+            r = w * 0.25f;
+            dst.set(ox2 - r, oy2 - r * 0.62f, ox2 + r, oy2 + r * 0.62f);
             c.drawBitmap(halo, null, dst, bmp);
             bmp.setColorFilter(null);
             if (sheet) return;
-            float b = Math.min(1f, on * 1.4f);                              // the bolt itself stays bright a bit longer
+            float b = Math.min(1f, on * (1.25f + 0.35f * pwr));             // the bolt itself stays bright a bit longer
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeJoin(Paint.Join.ROUND);
             p.setStrokeCap(Paint.Cap.ROUND);
             stroke(c, forks, b * 0.7f, k, 0.6f);
-            stroke(c, main, b, k, 1f);
+            stroke(c, main, b, k, 0.85f + 0.30f * pwr);
             p.setStyle(Paint.Style.FILL);
         }
 
@@ -407,9 +465,10 @@ final class LiveWeather {
 
         Scene() { for (float[] q : stars) { q[0] = rnd.nextFloat(); q[1] = rnd.nextFloat() * 0.6f; q[2] = rnd.nextFloat() * 6.28f; } }
 
-        void draw(Canvas c, RectF r, float radius, int glyph) {
-            long now = SystemClock.uptimeMillis();
-            float dt = last == 0 ? 0.03f : Math.min(0.1f, (now - last) / 1000f);
+        /** still: Weather Effects are off, so the card keeps its sky but nothing moves or falls. */
+        void draw(Canvas c, RectF r, float radius, int glyph, boolean still) {
+            long now = still ? 0 : SystemClock.uptimeMillis();
+            float dt = still ? 0f : last == 0 ? 0.03f : Math.min(0.1f, (now - last) / 1000f);
             last = now;
             double t = now / 1000.0;
             boolean night = night(glyph), rain = glyph == Glyphs.RAIN || glyph == Glyphs.STORM;
@@ -454,7 +513,7 @@ final class LiveWeather {
                 }
                 p.setShader(null);
             }
-            if (rain) {                                                      // falling rain
+            if (rain && !still) {                                            // falling rain
                 if (drops == null) {
                     drops = new float[40 * 4];
                     for (int i = 0; i < 40; i++) {
@@ -474,10 +533,14 @@ final class LiveWeather {
                     c.drawLine(x, y, x + len * 0.15f, y - len, p);
                 }
                 p.setStyle(Paint.Style.FILL);
-                if (glyph == Glyphs.STORM) bolt.draw(c, r.left, r.top, w, h * 0.9f);   // a real lightning bolt
+                if (glyph == Glyphs.STORM) {                                    // a real lightning bolt, as strong as the storm
+                    WeatherNow.State ws = WeatherNow.current();
+                    bolt.setStorm(ws.storm() ? ws.stormPower : 0f);
+                    bolt.draw(c, r.left, r.top, w, h * 0.9f);
+                } else bolt.setStorm(0f);
             }
-            if (snow) snow(c, r.left, r.top, w, h, dt, parts, h / 380f);
-            if (drizzle) drizzle(c, r.left, r.top, w, h, dt, parts, h / 600f);
+            if (snow && !still) snow(c, r.left, r.top, w, h, dt, parts, h / 380f);
+            if (drizzle && !still) drizzle(c, r.left, r.top, w, h, dt, parts, h / 600f);
             c.restore();
         }
     }

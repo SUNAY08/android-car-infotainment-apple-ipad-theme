@@ -58,6 +58,7 @@ final class Dock extends FrameLayout {
     /** One frame-aligned pop: 10 frames at 60 Hz. */
     private static final int POP_MS = 167;
     private static final android.view.animation.Interpolator EASE = new android.view.animation.DecelerateInterpolator(1.8f);
+    private static final android.view.animation.Interpolator BACK = new android.view.animation.OvershootInterpolator(0.9f);
     private static final int MAX_ICONS = 15;
 
     /** Tile size: 90 px on the 1280 x 720 unit, scaled like everything else (see Fit), so a full dock fits any screen. */
@@ -213,7 +214,6 @@ final class Dock extends FrameLayout {
         for (String k : order(c)) if (shown(c, k)) keys.add(k);
         AudioFx.load(c);
         PackageManager pm = c.getPackageManager();
-        int s = Math.round(tileW * HI);
         for (String k : keys) {
             if (LINE.equals(k)) {
                 int at = keys.indexOf(k);
@@ -228,22 +228,21 @@ final class Dock extends FrameLayout {
                 shelf.addView(d, dl);
                 continue;
             }
-            Bitmap bmp;
+            ComponentName cn = null;
             String name;
             if (k.startsWith(APP)) {
-                ComponentName cn = ComponentName.unflattenFromString(k.substring(APP.length()));
+                cn = ComponentName.unflattenFromString(k.substring(APP.length()));
                 if (cn == null) continue;
                 try { name = String.valueOf(pm.getActivityInfo(cn, 0).loadLabel(pm)); }
                 catch (Exception e) { continue; }                 // uninstalled: just skip it
-                bmp = Icons.get(c, cn, s);
             } else {
-                bmp = sysTile(k, s);
+                if (!isSystem(k) && !HOME.equals(k)) continue;
                 name = sysName(k);
-                if (bmp == null) continue;
             }
             // Mac dock dot under the icon: the screen you're on, or a switch that is On (Equalizer, Night)
             boolean on = (EQ.equals(k) && AudioFx.on) || (DARK.equals(k) && Theme.dark);
-            Item it = new Item(c, k, name, bmp, k.equals(selected) || on);
+            Item it = new Item(c, k, cn, name, k.equals(selected) || on);
+            it.open = k.equals(opened);
             it.badge = editing && !HOME.equals(k);
             items.add(it);
             shelf.addView(it, new LinearLayout.LayoutParams(0, (int) tileW + Ui.dp(16), 1));
@@ -272,6 +271,28 @@ final class Dock extends FrameLayout {
 
     /** The plain name, without whether it is on. */
     static String name(String k) { return DARK.equals(k) ? "Dark Mode" : EQ.equals(k) ? "Equalizer" : sysName(k); }
+
+    /** The theme's own tiles, once per size and appearance: all six docks share them (each used to paint and keep its own). */
+    private static final java.util.HashMap<String, Bitmap> TILES = new java.util.HashMap<>();
+
+    private static Bitmap tile(Context c, String k, ComponentName cn, int s) {
+        if (cn != null) return Icons.get(c, cn, s);
+        String key = k + "@" + s + Theme.dark;
+        Bitmap b = TILES.get(key);
+        if (b == null) TILES.put(key, b = sysTile(k, s));
+        return b;
+    }
+
+    /** What is open above a dock icon right now (the volume or brightness slider): the icon is marked on every dock. */
+    private static String opened;
+
+    static void open(String key, boolean on) {
+        opened = on ? key : null;
+        for (WeakReference<Dock> r : ALL) {
+            Dock d = r.get();
+            if (d != null) for (Item it : d.items) if (it.key.equals(key)) { it.open = on; it.invalidate(); }
+        }
+    }
 
     /** Every dock glyph is an iOS app icon, including Home, Night and Brightness. */
     static Bitmap sysTile(String k, int s) {
@@ -370,6 +391,10 @@ final class Dock extends FrameLayout {
     private int hover = -1, pressed = -1;
     private float downX, downY;
     private boolean held;
+    /** A bouncing finger: the same icon again within this time is one tap, not two (open and shut, dark and light). */
+    private static final long DOUBLE_MS = 280;
+    private static String lastKey;
+    private static long lastAt;
 
     private final Runnable holdCheck = new Runnable() {
         @Override public void run() {
@@ -407,7 +432,11 @@ final class Dock extends FrameLayout {
                 int at = itemAt(x);
                 boolean away = y < -Ui.dp(120);           // dragged far up: cancel, like letting go off the Dock
                 settle();
-                if (at >= 0 && !away) {
+                long now = android.os.SystemClock.uptimeMillis();
+                boolean twice = at >= 0 && items.get(at).key.equals(lastKey) && now - lastAt < DOUBLE_MS;
+                if (at >= 0 && !away && !twice) {
+                    lastKey = items.get(at).key;
+                    lastAt = now;
                     int[] loc = new int[2];
                     getLocationOnScreen(loc);
                     lastX = loc[0] + centerOf(at);
@@ -475,7 +504,12 @@ final class Dock extends FrameLayout {
                         && Math.abs(y - shelf.getTop() - it.getTop() - tileTop(t) - Ui.dp(6)) < reach;
                 downX = dragX = x;
                 downY = y;
-                if (minus) { removing = it; return; }
+                if (minus) {
+                    removing = it;
+                    it.minusDown = true;
+                    it.invalidate();
+                    return;
+                }
                 drag = it;
                 grab = x - left;
                 it.setTranslationZ(Ui.dp(4));                    // over its neighbours
@@ -484,6 +518,10 @@ final class Dock extends FrameLayout {
             }
             case MotionEvent.ACTION_MOVE:
                 dragX = x;
+                if (removing != null && (Math.abs(x - downX) > Ui.dp(16) || Math.abs(y - downY) > Ui.dp(16))) {
+                    removing.minusDown = false;
+                    removing.invalidate();
+                }
                 if (drag != null) follow();
                 break;
             case MotionEvent.ACTION_UP:
@@ -491,6 +529,7 @@ final class Dock extends FrameLayout {
                 final Item it = removing, d = drag;
                 removing = null;
                 drag = null;
+                if (it != null) { it.minusDown = false; it.invalidate(); }
                 if (it != null && action == MotionEvent.ACTION_UP && Math.abs(x - downX) < Ui.dp(20) && Math.abs(y - downY) < Ui.dp(20))
                     remove(getContext(), it.key);
                 if (d == null) return;
@@ -570,12 +609,9 @@ final class Dock extends FrameLayout {
     private void magnify(float x) {
         int at = itemAt(x);
         float sAt = at >= 0 ? 1f + MAX : 1f;
-        if (at != hover) {
-            for (int i = 0; i < items.size(); i++) {
-                float s = i == at ? 1f + MAX : 1f;
-                items.get(i).animate().scaleX(s).scaleY(s).setDuration(POP_MS).setInterpolator(EASE).withLayer().start();
-            }
-        }
+        // no hardware layer here: it froze the icon at its small size and stretched that, so a pressed icon went blurry
+        // and snapped back to sharp when it had settled
+        if (at != hover) for (int i = 0; i < items.size(); i++) items.get(i).grow(i == at);
         if (at != hover) {
             hover = at;
             if (at < 0) tip.animate().alpha(0f).setDuration(100).start();
@@ -596,54 +632,95 @@ final class Dock extends FrameLayout {
     private void settle() {
         hover = -1;
         tip.animate().alpha(0f).setDuration(120).start();
-        for (Item it : items) it.animate().scaleX(1f).scaleY(1f).setDuration(POP_MS).setInterpolator(EASE).withLayer().start();
+        for (Item it : items) it.grow(false);
     }
 
     // ------------------------------------------------------------ one tile
 
     private static final class Item extends View {
         final String key, name;
-        private final Bitmap bmp;
+        private final ComponentName cn;
         private final boolean active;
+        /** Something it opened is showing above it. */
+        boolean open;
         /** Being edited: shows the minus that takes it off. */
         boolean badge;
+        /** Finger is on this tile's minus: draw it lit and pressed. */
+        boolean minusDown;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG), light = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint shade = new Paint(Paint.FILTER_BITMAP_FLAG);
         private final RectF dst = new RectF();
+        /** The picture in exactly the size it has on screen (nothing is resampled), and a bigger one for while it is grown. */
+        private Bitmap still, large;
+        private boolean grown;
+        private int size;
+        private android.graphics.Path shape;
+        private final Motion.Ease glow = new Motion.Ease(), mark = new Motion.Ease(), minus = new Motion.Ease();
 
-        Item(Context c, String key, String name, Bitmap b, boolean active) {
+        Item(Context c, String key, ComponentName cn, String name, boolean active) {
             super(c);
             this.key = key;
+            this.cn = cn;
             this.name = name;
-            bmp = b;
             this.active = active;
+            shade.setColor(0x8C000000);
+            light.setColor(0xFFFFFFFF);
             dot.setColor(Theme.dark ? 0xCCFFFFFF : 0xE6FFFFFF);
+            mark.snap(active ? 1f : 0f);
             setContentDescription(name);
             setTag("wx-dock");                          // the weather finds its tile: splashes, snow, lightning
         }
 
-        private android.graphics.Path shape;
-        private final Paint shine = new Paint(Paint.ANTI_ALIAS_FLAG), rim = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint shade = new Paint(Paint.FILTER_BITMAP_FLAG);
-        { shade.setColor(0x8C000000); }
+        private float left() { return Math.round((getWidth() - size) / 2f); }
+
+        private final Runnable loadLarge = new Runnable() {
+            @Override public void run() { if (size > 0) large = tile(getContext(), key, cn, Math.round(size * HI)); }
+        };
 
         @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
             setPivotX(w / 2f);
             setPivotY(tilePx() + Ui.dp(2));             // grow upwards from the tile's foot
-            float t = tileIn(w), x = (w - t) / 2f, y = tileTop(t);
-            shape = Icons.squircle(x, y, t);              // the tile's own outline, for its shine
-            shine.setShader(new LinearGradient(0, y, 0, y + t * 0.5f, 0x40FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
-            rim.setStyle(Paint.Style.STROKE);
-            rim.setStrokeWidth(Math.max(1, Ui.dp(1.2f)));
-            rim.setShader(new LinearGradient(0, y, 0, y + t * 0.35f, 0x8CFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+            size = Math.max(1, Math.round(tileIn(w)));
+            still = tile(getContext(), key, cn, size);
+            shape = Icons.squircle(left(), Math.round(tileTop(size)), size);
+            removeCallbacks(loadLarge);
+            postDelayed(loadLarge, 300);                // ready before the first touch, without slowing the page's opening
+        }
+
+        /** Swells under the finger and lights up; springs back when let go. */
+        void grow(boolean on) {
+            if (on == grown && !on) return;
+            glow.to = on ? 1f : 0f;
+            if (on) {
+                grown = true;
+                if (large == null) loadLarge.run();
+                animate().scaleX(1f + MAX).scaleY(1f + MAX).setDuration(POP_MS).setInterpolator(EASE).withEndAction(null).start();
+            } else {
+                animate().scaleX(1f).scaleY(1f).setDuration(240).setInterpolator(BACK).withEndAction(new Runnable() {
+                    @Override public void run() { if (glow.to == 0f) { grown = false; invalidate(); } }
+                }).start();
+            }
+            invalidate();
         }
 
         @Override protected void onDraw(Canvas c) {
-            float t = tileIn(getWidth()), x = (getWidth() - t) / 2f, y = tileTop(t);
-            dst.set(x, y, x + t, y + t);
-            Ui.drawDepth(c, bmp, dst, p, shade);         // shine and a soft shadow in the tile's own shape
-            if (active) c.drawCircle(getWidth() / 2f, y + t + Ui.dp(7), Ui.dp(2.4f), dot);
-            if (badge) HomeGrid.minus(c, x + Ui.dp(6), y + Ui.dp(6));
+            if (still == null) return;
+            mark.to = active || open ? 1f : 0f;
+            minus.to = minusDown ? 1f : 0f;
+            boolean more = glow.step(glow.to > 0f ? 30f : 12f);
+            more |= mark.step(14f);
+            more |= minus.step(24f);
+            if (more) postInvalidateOnAnimation();
+            float x = left(), y = Math.round(tileTop(size));
+            dst.set(x, y, x + size, y + size);
+            Ui.drawDepth(c, grown && large != null ? large : still, dst, p, shade);   // shine and a soft shadow in the tile's own shape
+            if (glow.v > 0f) {
+                light.setAlpha(Math.round(46 * glow.v));
+                c.drawPath(shape, light);
+            }
+            if (mark.v > 0f) c.drawCircle(getWidth() / 2f, y + size + Ui.dp(7), Ui.dp(2.4f) * mark.v, dot);
+            if (badge) HomeGrid.minus(c, x + Ui.dp(6), y + Ui.dp(6), minus.v);
         }
     }
 

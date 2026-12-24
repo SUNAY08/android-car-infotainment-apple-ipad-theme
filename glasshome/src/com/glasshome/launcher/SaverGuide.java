@@ -56,6 +56,13 @@ final class SaverGuide extends View {
         over.addView(g, new FrameLayout.LayoutParams(-1, -1));
     }
 
+    /** Takes the hints away at once (e.g. the Screen Saver was locked while they were up). */
+    static void hideNow() {
+        SaverGuide g = current;
+        current = null;
+        if (g != null && g.getParent() instanceof ViewGroup) ((ViewGroup) g.getParent()).removeView(g);
+    }
+
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG), glow = new Paint(Paint.ANTI_ALIAS_FLAG), text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path chev = new Path();
     private final long t0 = SystemClock.uptimeMillis();
@@ -106,7 +113,13 @@ final class SaverGuide extends View {
         float t = (SystemClock.uptimeMillis() - t0) / 1000f;
         float av = showV ? alpha(t, goneV) : 0f, ah = showH ? alpha(t, goneH) : 0f;
         if (t > SHOW_S || (av <= 0f && ah <= 0f && t > FADE_IN)) {
-            if (getParent() != null) ((ViewGroup) getParent()).removeView(this);
+            // Never detach inside a draw pass (it corrupts the display list on Android 9+): let the frame finish first
+            final View self = this;
+            post(new Runnable() {
+                @Override public void run() {
+                    if (getParent() instanceof ViewGroup) ((ViewGroup) getParent()).removeView(self);
+                }
+            });
             return;
         }
         postInvalidateOnAnimation();

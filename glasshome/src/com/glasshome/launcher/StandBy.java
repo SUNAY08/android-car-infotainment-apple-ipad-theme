@@ -11,7 +11,9 @@ import android.graphics.ColorMatrixColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -37,12 +39,42 @@ final class StandBy {
     private StandBy() {}
 
     static final int WIDGETS = 0, PHOTOS = 1, DIGITAL = 2, ANALOG = 3, WORLD = 4, SOLAR = 5, FLOAT = 6, BLACK = 7, MUSIC = 8,
-            LOCK = 9, LOCK_ART = 10, BLANK = 11, LYRICS = 12, COUNT = 13;
+            LOCK = 9, LOCK_ART = 10, BLANK = 11, LYRICS = 12, RAIN = 13, SNOW = 14, COUNT = 15;
     static final String[] NAMES = {"Widgets", "Photos", "Digital", "Analog", "World", "Solar", "Float", "Black", "Music",
-            "Lock Screen (Black)", "Lock Screen (Album)", "Blank", "Lyrics"};
+            "Lock Screen (Black)", "Lock Screen (Album)", "Blank", "Lyrics", "Rain Weather", "Snow Weather"};
     static final int CLOCKS = 11;
 
     static boolean isClock(int s) { return s >= DIGITAL; }
+
+    /** What is falling on a Screen Saver right now; the real weather decides, nobody picks it. */
+    static final int WX_OFF = 0, WX_RAIN = 1, WX_SNOW = 2;
+    /** The two weather faces: painted scene plus a calm, scene-first clock (and the weather itself). */
+    static boolean isWeather(int style) { return style == RAIN || style == SNOW; }
+    /** "Weather Effects", the one switch for it: on = the real weather, whatever it is; off = none at all. Each face has its own. */
+    static final String WX = "wx";
+    /** Test builds only: 0 / 1 stands in front of the switch, never saved. */
+    static int testFx = -1;
+    /** These stand on plain black, always: never the home screen's wallpaper. The weather is laid straight over the black. */
+    static boolean onBlack(int style) { return style == DIGITAL || style == FLOAT || style == LOCK_ART; }
+    static boolean weatherOn(int style) { return style != BLANK && (testFx >= 0 ? testFx : get(style, WX)) == 1; }
+    static int effect(int style) {
+        if (!weatherOn(style) || !WeatherNow.usable()) return WX_OFF;
+        int kind = WeatherNow.current().kind;
+        return kind == WeatherNow.RAIN ? WX_RAIN : kind == WeatherNow.SNOW ? WX_SNOW : WX_OFF;
+    }
+
+    /** Before the switch was ever touched: on everywhere, but not on Black (made to be black) or where the old effect had been set to Off by hand. */
+    private static int weatherDefault(int style) {
+        if (prefs == null) return 0;
+        if (isWeather(style)) return prefs.getInt(pref(style, "live"), 0) == 0 ? 1 : 0;
+        return style != BLACK && prefs.getInt(pref(style, "effect"), 1) != 0 ? 1 : 0;
+    }
+
+    /** What the home screen has for a background right now (its wallpaper, or the playing song's colours); behind every face with weather. */
+    static volatile Bitmap wallpaper;
+
+    /** The photo on the Photos face right now, or null. */
+    static Bitmap photoNow() { Bitmap b = photo; return b == null || b.isRecycled() ? null : b; }
 
     /** Live data from the home screen; empty strings / null when not known (never made up). */
     interface Data {
@@ -67,10 +99,11 @@ final class StandBy {
 
     static final String[] COLOR_NAMES = {"Red", "Orange", "Yellow", "Green", "Mint", "Blue", "Purple", "Pink", "White"};
     static final int[] COLORS = {0xFFFF453A, 0xFFFF9F0A, 0xFFFFD60A, 0xFF30D158, 0xFF66D4CF, 0xFF0A84FF, 0xFFBF5AF2, 0xFFFF375F, 0xFFF2F2F7};
-    static final String[] BRIGHT = {"Minimum", "Low", "Medium", "Unchanged"};
-    /** Lowest step stays above 0: on this unit a near-zero value turns the backlight fully off (a "dead" screen). */
-    // Floor above ~0 so head-unit firmware does not treat the panel as "off" and yank the launcher away.
-    static final float[] BRIGHT_VALUES = {0.06f, 0.12f, 0.35f, -1f};
+    /** There was a "Minimum" (0.06) below these: head units all but switch their backlight off there, so the screen went black. */
+    static final String[] BRIGHT = {"Low", "Medium", "Unchanged"};
+    static final float[] BRIGHT_VALUES = {0.12f, 0.35f, -1f};
+    /** Blank has nothing to read, so its lowest step may be as dark as it gets (never 0: firmware takes that as "screen off"). */
+    private static final float BLANK_LOW = 0.06f;
     static final String[] BLACK_LEVEL_NAMES = {"Barely visible", "Dim", "Soft", "Clear"};
     /** Plain greys only, no colour at all. */
     static final int[] BLACK_LEVELS = {0xFF303033, 0xFF48484C, 0xFF66666B, 0xFF9A9AA0};
@@ -78,36 +111,67 @@ final class StandBy {
     static final String[] NIGHT = {"Off", "With Dark mode", "Always"};
 
     static Opt[] options(int style) {
-        Opt bright = new Opt("bright", "Screen brightness", 3, BRIGHT);
+        Opt bright = new Opt("bright", "Screen brightness", 2, BRIGHT);
         Opt night = new Opt("night", "Dim at night", 1, NIGHT);
+        Opt weather = new Opt(WX, "Weather Effects", weatherDefault(style), "Off", "On");
+        boolean weatherRow = true, nightRow = true;
+        List<Opt> list = new ArrayList<>();
         switch (style) {
-            case DIGITAL: return new Opt[]{new Opt("color", "Colour", 0, COLOR_NAMES), night, bright};
-            case ANALOG: return new Opt[]{new Opt("color", "Accent", 1, COLOR_NAMES), night, bright};
-            case FLOAT: return new Opt[]{new Opt("color", "Colour", 3, COLOR_NAMES), night, bright};
-            case BLACK: return new Opt[]{new Opt("level", "Digit brightness", 2, BLACK_LEVEL_NAMES),
-                    new Opt("date", "Date", 0, "On", "Off"),
-                    new Opt("size", "Size", 1, "Small", "Medium", "Large"),
-                    new Opt("bright", "Screen brightness", 0, BRIGHT)};
+            case DIGITAL: list.add(new Opt("color", "Colour", 0, COLOR_NAMES)); break;
+            case ANALOG: list.add(new Opt("color", "Accent", 1, COLOR_NAMES)); break;
+            case FLOAT: list.add(new Opt("color", "Colour", 3, COLOR_NAMES)); break;
+            case BLACK:
+                list.add(new Opt("level", "Digit brightness", 2, BLACK_LEVEL_NAMES));
+                list.add(new Opt("date", "Date", 0, "On", "Off"));
+                list.add(new Opt("size", "Size", 1, "Small", "Medium", "Large"));
+                nightRow = false;
+                bright = new Opt("bright", "Screen brightness", 0, BRIGHT);
+                break;
             case MUSIC:
-            case LOCK_ART: return new Opt[]{night, new Opt("bright", "Screen brightness", 1, BRIGHT)};
-            // the black lock screen keeps the screen lit enough to read: at "Minimum" this panel's backlight is all but off
-            case LOCK: return new Opt[]{new Opt("night", "Dim at night", 0, NIGHT), new Opt("bright", "Screen brightness", 1, BRIGHT)};
-            case BLANK: return new Opt[]{new Opt("bright", "Screen brightness", 0, BRIGHT)};
+            case LOCK_ART: bright = new Opt("bright", "Screen brightness", 0, BRIGHT); break;
+            case LOCK:
+                night = new Opt("night", "Dim at night", 0, NIGHT);
+                bright = new Opt("bright", "Screen brightness", 0, BRIGHT);
+                break;
+            case BLANK: nightRow = false; weatherRow = false; bright = new Opt("bright", "Screen brightness", 0, BRIGHT); break;
             // dark like the black lock screen, screen dimmed ("Low") but the words easy to read
-            case LYRICS: return new Opt[]{new Opt("script", "Lyrics in", 0, Lyrics.SCRIPT_NAMES),
-                    new Opt("night", "Dim at night", 0, NIGHT), new Opt("bright", "Screen brightness", 1, BRIGHT)};
-            default: return new Opt[]{night, bright};
+            case LYRICS:
+                list.add(new Opt("script", "Lyrics in", 0, Lyrics.SCRIPT_NAMES));
+                night = new Opt("night", "Dim at night", 0, NIGHT);
+                bright = new Opt("bright", "Screen brightness", 0, BRIGHT);
+                break;
+            // the two weather faces: the real weather as a scene (see SaverWeather), night dim and a dim starting brightness
+            case RAIN:
+            case SNOW:
+                night = new Opt("night", "Dim at night", 0, NIGHT);
+                bright = new Opt("bright", "Screen brightness", 0, BRIGHT);
+                break;
         }
+        if (weatherRow) list.add(weather);
+        if (nightRow) list.add(night);
+        list.add(bright);
+        return list.toArray(new Opt[0]);
     }
 
     private static SharedPreferences prefs;
 
     static void init(Context c) {
-        if (prefs == null) prefs = c.getApplicationContext().getSharedPreferences("standby2", Context.MODE_PRIVATE);
+        if (prefs != null) return;
+        prefs = c.getApplicationContext().getSharedPreferences("standby2", Context.MODE_PRIVATE);
+        if (prefs.getBoolean("noMinimum", false)) return;              // once: choices saved while "Minimum" still came first
+        SharedPreferences.Editor e = prefs.edit().putBoolean("noMinimum", true);
+        for (int st = 0; st < COUNT; st++) {
+            String k = pref(st, "bright");
+            if (prefs.contains(k)) e.putInt(k, Math.max(0, Math.min(BRIGHT.length - 1, prefs.getInt(k, 1) - 1)));
+        }
+        e.apply();
     }
 
     static int defaultStyle() { int s = prefs.getInt("default", DIGITAL); return s >= 0 && s < COUNT ? s : DIGITAL; }
     static void setDefault(int s) { prefs.edit().putInt("default", s).apply(); }
+    /** Screen Saver lock: kept across faces, rotation and restarts until unlocked on the screen itself. */
+    static boolean locked() { return prefs.getBoolean("locked", false); }
+    static void setLocked(boolean l) { prefs.edit().putBoolean("locked", l).apply(); }
     static int lastClock() { int s = prefs.getInt("clock", DIGITAL); return isClock(s) ? s : DIGITAL; }
     static void setLastClock(int s) { if (isClock(s)) prefs.edit().putInt("clock", s).apply(); }
     static int widget(int side) { return prefs.getInt("w" + side, 0); }
@@ -133,17 +197,22 @@ final class StandBy {
      * The Screen Saver's order for swiping down (next) and up (previous): the clocks first, then the rest, and last
      * Blank: a completely black screen with nothing on it at all (no name, no dots, no hints).
      */
-    static final int[] ORDER = {DIGITAL, ANALOG, WORLD, SOLAR, FLOAT, BLACK, LYRICS, MUSIC, LOCK, LOCK_ART, PHOTOS, WIDGETS, BLANK};
+    static final int[] ORDER = {DIGITAL, ANALOG, WORLD, SOLAR, FLOAT, BLACK, LYRICS, RAIN, SNOW, MUSIC, LOCK, LOCK_ART, PHOTOS, WIDGETS, BLANK};
 
     static int orderIndex(int style) { for (int i = 0; i < ORDER.length; i++) if (ORDER[i] == style) return i; return -1; }
 
     /** What swiping left / right changes on this face (its colour, digit brightness, lyrics script), or null. */
     static Opt variation(int style) {
+        // the weather faces have no manual controls: their intensity follows the real weather automatically
+        if (isWeather(style)) return null;
         for (Opt o : options(style)) if ("color".equals(o.key) || "level".equals(o.key) || "script".equals(o.key)) return o;
         return null;
     }
 
-    static float brightness(int style) { return BRIGHT_VALUES[get(style, "bright")]; }
+    static float brightness(int style) {
+        int b = get(style, "bright");
+        return style == BLANK && b == 0 ? BLANK_LOW : BRIGHT_VALUES[b];
+    }
 
     static boolean night(int style) {
         int n = get(style, "night");
@@ -286,25 +355,114 @@ final class StandBy {
 
     // ------------------------------------------------------------ the view
 
+    /** One cached LinearGradient, rebuilt only when its geometry or colours actually change (no per-frame garbage). */
+    private static final class GradCache {
+        private float x0, y0, x1, y1;
+        private int c0, c1;
+        private LinearGradient g;
+        LinearGradient get(float x0, float y0, float x1, float y1, int c0, int c1) {
+            if (g == null || x0 != this.x0 || y0 != this.y0 || x1 != this.x1 || y1 != this.y1 || c0 != this.c0 || c1 != this.c1) {
+                this.x0 = x0; this.y0 = y0; this.x1 = x1; this.y1 = y1; this.c0 = c0; this.c1 = c1;
+                g = new LinearGradient(x0, y0, x1, y1, c0, c1, Shader.TileMode.CLAMP);
+            }
+            return g;
+        }
+    }
+
+    private static final class RadialCache {
+        private float cx, cy, r;
+        private int c0, c1;
+        private RadialGradient g;
+        RadialGradient get(float cx, float cy, float r, int c0, int c1) {
+            if (g == null || cx != this.cx || cy != this.cy || r != this.r || c0 != this.c0 || c1 != this.c1) {
+                this.cx = cx; this.cy = cy; this.r = r; this.c0 = c0; this.c1 = c1;
+                g = new RadialGradient(cx, cy, r, c0, c1, Shader.TileMode.CLAMP);
+            }
+            return g;
+        }
+    }
+
+    private static final String[] DIGIT = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
+
+    private static float clamp01(float v) { return v < 0f ? 0f : v > 1f ? 1f : v; }
+    private static float mix(float a, float b, float t) { return a + (b - a) * t; }
+    private static float smooth(float t) { t = clamp01(t); return t * t * (3f - 2f * t); }
+    private static float easeOut(float t) { t = clamp01(t); float r = 1f - t; return 1f - r * r * r; }
+    private static int alpha(int color, float f) {
+        int a = Math.round(((color >>> 24) & 255) * clamp01(f));
+        return (a << 24) | (color & 0x00FFFFFF);
+    }
+    private static int mixColor(int a, int b, float t) {
+        t = clamp01(t);
+        int aa = Math.round(mix((a >>> 24) & 255, (b >>> 24) & 255, t));
+        int rr = Math.round(mix((a >> 16) & 255, (b >> 16) & 255, t));
+        int gg = Math.round(mix((a >> 8) & 255, (b >> 8) & 255, t));
+        int bb = Math.round(mix(a & 255, b & 255, t));
+        return (aa << 24) | (rr << 16) | (gg << 8) | bb;
+    }
+
     static final class ClockView extends View {
         int style;
+        /** Weather faces: once the live GL scene has drawn its first frame, its painted stand-in steps aside. */
+        private boolean sceneLive;
+        /** Shared lightning of the running Screen Saver; null in previews. */
+        private LiveWeather.Bolt bolt;
+        // weather capsule state: cross-fades smoothly whenever the code, temperature or glyph changes
+        private int wxCode = -1, wxPrevCode = -1, wxGlyph = Glyphs.SUN, wxPrevGlyph = Glyphs.SUN;
+        private String wxTemp = "", wxPrevTemp = "", wxLabel = "", wxPrevLabel = "";
+        private boolean wxKnown;
+        private long wxAnimAt = -10000;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint redLayer = new Paint();
         private final boolean is24;
+        private final Calendar cal = Calendar.getInstance();
+        private final Date clockNow = new Date();
+        private final Rect tmpRect = new Rect();
+        private final RectF tmp = new RectF(), barFill = new RectF();
+        private final Paint.FontMetrics fm = new Paint.FontMetrics();
         /** Small vertical page dots (iOS shows them while you flip faces / widgets): which, how many, until when. */
         private int dotsSide = -1, dotsIdx, dotsCount;
         private long dotsUntil;
         private final Runnable tick = new Runnable() {
             @Override public void run() {
+                syncWeatherAnim();
                 if (!isShown() || style == BLANK) { postDelayed(this, 1000); return; }
                 invalidate();
+                long nowMs = SystemClock.uptimeMillis();
+                boolean anim = wxAnimAt >= 0 && nowMs - wxAnimAt < 480L;
+                boolean storm = wxLightning();
                 boolean sweep = (style == ANALOG && get(ANALOG, "sec") == 0) || style == WIDGETS;
                 // moving faces at 60 fps (next screen refresh); still clocks only once a second
-                long d = sweep || style == FLOAT || style == LYRICS ? 16 : style == MUSIC || style == LOCK_ART ? 33 : 1000 - System.currentTimeMillis() % 1000 + 5;
+                long d;
+                if (storm || anim) d = 33;                                    // lightning / weather text transition at 30 fps
+                else if (sweep || style == FLOAT || style == LYRICS) d = 16;
+                else if (style == MUSIC) d = 33;
+                else if (style == PHOTOS && photo != null) d = 50;           // slow Ken Burns pan / zoom at 20 fps
+                else d = 1000 - System.currentTimeMillis() % 1000 + 5;
                 if (style == PHOTOS && SystemClock.uptimeMillis() - photoAt > 20000) nextPhoto(ClockView.this, 1, getWidth(), getHeight());
                 postDelayed(this, d);
             }
         };
+
+        // cached gradients / radials for the moving faces (built lazily, never per frame)
+        private final GradCache gLyricsTime = new GradCache(), gLockTimeArt = new GradCache(), gLockTimeBlk = new GradCache(),
+                gMiniCard = new GradCache(), gMiniSheen = new GradCache(), gArtSheen = new GradCache(),
+                gLockCardBlk = new GradCache(), gLockCardBlkSheen = new GradCache(), gLockCardArt = new GradCache(),
+                gMusicTime = new GradCache(), gMusicScrim = new GradCache(), gMusicArtSheen = new GradCache(),
+                gBlackTime = new GradCache(), gWorldTime = new GradCache(), gSolarTime = new GradCache(),
+                gPhotoTop = new GradCache(), gPhotoBottom = new GradCache(), gPhotoTime = new GradCache(),
+                gPhotoEmpty = new GradCache(), 
+                gCardSq = new GradCache(), gCardWide = new GradCache(), gCardSqSheen = new GradCache(), gCardWideSheen = new GradCache(),
+                gCalToday = new GradCache(), gWxScrim = new GradCache();
+        private final RadialCache rAnalogBg = new RadialCache(), rAnalogDial = new RadialCache(),
+                rMusicGlow = new RadialCache(),
+                rWidgetBg = new RadialCache(), rWidgetDial = new RadialCache(), rTodayGlow = new RadialCache();
+        private long timeKey = Long.MIN_VALUE;
+        private String timeText = "";
+        private long floatKey = Long.MIN_VALUE;
+        private String floatDigits = "", floatHh = "";
+        private long dateKey = Long.MIN_VALUE;
+        private String dEee = "", dEeeUp = "", dNum = "", dEEEEdMMMM = "", dEEEd = "", dEEEdMMM = "", dMonthUp = "";
 
         ClockView(Context c, int style) {
             super(c);
@@ -316,6 +474,46 @@ final class StandBy {
         }
 
         void setStyle(int s) { style = s; if (s == PHOTOS) ensurePhoto(); invalidate(); }
+
+        /** Live GL scene ready (or gone): stop / resume painting the static stand-in behind the weather faces. */
+        void setSceneLive(boolean live) { if (sceneLive != live) { sceneLive = live; invalidate(); } }
+        boolean sceneLive() { return sceneLive; }
+
+        /** Shared lightning for this face, from the running Screen Saver. */
+        void setBolt(LiveWeather.Bolt b) { bolt = b; }
+
+        /** True when this face shows rain with a real thunderstorm behind it. */
+        private boolean wxLightning() {
+            return bolt != null && !sceneLive && effect(style) == WX_RAIN && WeatherNow.current().storm();
+        }
+
+        /** The weather changed: bring the glass capsule / widget text in with a gentle cross-fade. */
+        void weatherChanged() {
+            syncWeatherAnim();
+            invalidate();
+            if (isAttachedToWindow()) { removeCallbacks(tick); post(tick); }
+        }
+
+        /** Keeps the capsule's previous and current weather text ready for the transition (no allocation per frame). */
+        private void syncWeatherAnim() {
+            WeatherNow.State ws = WeatherNow.current();
+            String temp = data == null ? "" : data.temp();
+            if (temp == null) temp = "";
+            int glyph = data == null ? Glyphs.CLOUD : data.weatherGlyph();
+            String label = ws.known ? WeatherNow.label(ws.code) : "";            // no reading yet: no condition is claimed
+            if (wxKnown && ws.code == wxCode && glyph == wxGlyph && temp.equals(wxTemp) && label.equals(wxLabel)) return;
+            boolean first = !wxKnown;
+            wxPrevTemp = wxTemp; wxPrevLabel = wxLabel; wxPrevGlyph = wxGlyph;
+            wxTemp = temp; wxLabel = label; wxGlyph = glyph; wxCode = ws.code; wxKnown = true;
+            wxAnimAt = first ? SystemClock.uptimeMillis() - 5000L : SystemClock.uptimeMillis();
+        }
+
+        /** 0..1 ease of the weather text transition (1 = settled). */
+        private float wxAnim(long now) {
+            if (wxAnimAt < 0) return 1f;
+            float t = (now - wxAnimAt) / 460f;
+            return t >= 1f ? 1f : t <= 0f ? 0f : easeOut(t);
+        }
 
         /** Shows page dots for a moment. side: 0 = left card, 1 = right card, 2 = whole screen. */
         void showDots(int side, int idx, int count) {
@@ -339,7 +537,27 @@ final class StandBy {
             return f.format(d);
         }
 
-        private String time(Date d) { return fmt(is24 ? "H:mm" : "h:mm", d, null); }
+        /** Current minute's time, formatted once (60 fps faces call this every frame). */
+        private String time(Date d) {
+            long key = d.getTime() / 60000L;
+            if (key != timeKey) { timeKey = key; timeText = fmt(is24 ? "H:mm" : "h:mm", d, null); }
+            return timeText;
+        }
+
+        /** This day's date labels, formatted once. Also leaves the shared Calendar set to now. */
+        private void cacheDate(Date now) {
+            cal.setTime(now);
+            long key = (long) cal.get(Calendar.YEAR) * 1000L + cal.get(Calendar.DAY_OF_YEAR);
+            if (key == dateKey) return;
+            dateKey = key;
+            dEee = fmt("EEE", now, null);
+            dEeeUp = dEee.toUpperCase(Locale.ENGLISH);
+            dNum = fmt("d", now, null);
+            dEEEEdMMMM = fmt("EEEE, d MMMM", now, null);
+            dEEEd = fmt("EEE d", now, null);
+            dEEEdMMM = fmt("EEE d MMM", now, null).toUpperCase(Locale.ENGLISH);
+            dMonthUp = fmt("MMMM", now, null).toUpperCase(Locale.ENGLISH);
+        }
 
         private void reset() {
             p.setShader(null);
@@ -349,6 +567,79 @@ final class StandBy {
             p.setTextAlign(Paint.Align.LEFT);
             p.setLetterSpacing(0);
             p.setAlpha(255);
+        }
+
+        /** Hairline glass rim around a rounded rect (works with or without a fill shader already set on p). */
+        private void rim(Canvas c, RectF r, float rad, int color, float width) {
+            reset();
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Math.max(1f, width));
+            p.setColor(color);
+            float in = p.getStrokeWidth() / 2f;
+            tmp.set(r);
+            tmp.inset(in, in);
+            c.drawRoundRect(tmp, Math.max(0f, rad - in), Math.max(0f, rad - in), p);
+            reset();
+        }
+
+        /** Glossy top sheen over a rounded rect, dark or glass: one cached gradient fill. */
+        private void sheen(Canvas c, GradCache cache, RectF r, float rad, int top, float portion) {
+            reset();
+            float hh = r.height() * portion;
+            p.setShader(cache.get(0, r.top, 0, r.top + hh, top, top & 0x00FFFFFF));
+            c.drawRoundRect(r, rad, rad, p);
+            reset();
+        }
+
+        /** How round the corners of a song's picture are: a cover's own, or the music icon's. */
+        private float coverCorner(Bitmap art, float size, float rad) { return art == null || Icons.isNoteTile(art) ? size * 0.24f : rad; }
+
+        /**
+         * The picture of a song. A real cover: cropped to a rounded square, no line around it. Without one, the music icon in
+         * its own shape and nothing around it: no second frame, and the light rim drawn into the icon falls outside the shape.
+         */
+        private void cover(Canvas c, RectF r, float rad, Bitmap art, GradCache sheenCache, int sheenTop) {
+            float as = r.width();
+            boolean icon = art == null || Icons.isNoteTile(art);
+            Bitmap b = art != null ? art : Icons.darkNoteTile(Ui.dp(320));
+            float sc = Math.max(as / b.getWidth(), as / b.getHeight()) * (icon ? 1.09f : 1f);
+            Matrix mx = new Matrix();
+            mx.setScale(sc, sc);
+            mx.postTranslate(r.centerX() - b.getWidth() * sc / 2f, r.centerY() - b.getHeight() * sc / 2f);
+            BitmapShader sh = new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            sh.setLocalMatrix(mx);
+            reset();
+            p.setFilterBitmap(true);
+            p.setShader(sh);
+            if (icon) {
+                if (iconPath == null || !iconAt.equals(r)) { iconAt.set(r); iconPath = Icons.squircle(r.left, r.top, as); }
+                c.drawPath(iconPath, p);
+            } else c.drawRoundRect(r, rad, rad, p);
+            reset();
+            if (!icon && sheenCache != null) sheen(c, sheenCache, r, rad, sheenTop, 0.5f);      // a soft gloss on top
+        }
+
+        private Path iconPath;                       // the icon's shape, kept: this is drawn many times a second
+        private final RectF iconAt = new RectF();
+
+        /** Subtle glass backing behind the main play / pause button, like the app's liquid-glass controls. */
+        private void playBack(Canvas c, float cx, float cy, float rad) { playBack(c, cx, cy, rad, 0f); }
+
+        /** Same glass backing, lit up while the button is held (k = press strength). */
+        private void playBack(Canvas c, float cx, float cy, float rad, float k) {
+            reset();
+            p.setColor(0x2E000000);
+            c.drawCircle(cx, cy, rad, p);
+            if (Math.abs(k) > 0.01f) {                       // bright glass tint makes the press obvious on the circle
+                p.setColor(alpha(0xFFFFFF, Math.min(0.30f, 0.22f * Math.max(0f, k))));
+                c.drawCircle(cx, cy, rad, p);
+            }
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Math.max(1f, rad * 0.055f));
+            float sa = k > 0.01f ? Math.min(0.92f, 0.26f + 0.50f * k) : 0.26f;
+            p.setColor(0xFFFFFF | (Math.round(sa * 255f) << 24));
+            c.drawCircle(cx, cy, rad, p);
+            reset();
         }
 
         /** SF Rounded look: heavy Inter Display with a round-joined outline that softens every corner. */
@@ -378,28 +669,53 @@ final class StandBy {
         }
 
         private void center(Canvas c, String t, float cx, float cy) {
-            Paint.FontMetrics m = p.getFontMetrics();
+            p.getFontMetrics(fm);
             p.setTextAlign(Paint.Align.CENTER);
-            c.drawText(t, cx, cy - (m.ascent + m.descent) / 2f, p);
+            c.drawText(t, cx, cy - (fm.ascent + fm.descent) / 2f, p);
             p.setTextAlign(Paint.Align.LEFT);
         }
 
         /** Height of digits (cap height) for the current paint. */
         private float capH() {
-            android.graphics.Rect r = new android.graphics.Rect();
-            p.getTextBounds("0", 0, 1, r);
-            return r.height();
+            p.getTextBounds("0", 0, 1, tmpRect);
+            return tmpRect.height();
         }
 
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
-            Date now = new Date();
+            Date now = clockNow;
+            now.setTime(System.currentTimeMillis());
+            cacheDate(now);
+            syncWeatherAnim();
             boolean red = night(style);
             if (red) c.saveLayer(0, 0, w, h, redLayer);
             reset();
-            p.setColor(0xFF000000);
-            c.drawRect(0, 0, w, h, p);
+            boolean weather = isWeather(style);
+            boolean lightning = wxLightning() && !sceneLive;           // the live scene has its own
+            if (sceneLive) {
+                // the living sky stands behind the window: only the face itself is drawn
+            } else if (!weather) {
+                p.setColor(0xFF000000);
+                c.drawRect(0, 0, w, h, p);
+            } else {
+                // the home screen's wallpaper, until the live weather over it is on screen (and always if the GPU can't run it);
+                // then this view draws only the clock and its soft dark legibility scrims
+                p.setColor(0xFF000000);
+                c.drawRect(0, 0, w, h, p);
+                Bitmap art = wallpaper;
+                if (art != null && !art.isRecycled()) {
+                    reset();
+                    p.setFilterBitmap(true);
+                    float sc = Math.max(w / art.getWidth(), h / art.getHeight());
+                    float dw = art.getWidth() * sc, dh = art.getHeight() * sc;
+                    tmp.set((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f);
+                    c.drawBitmap(art, null, tmp, p);
+                    p.setFilterBitmap(false);
+                }
+            }
+            // lightning sits over the sky (and the live wet-glass scene) but under the weather face's clock scrims
+            if (weather && lightning) drawBolt(c, w, h);
             switch (style) {
                 case WIDGETS: widgets(c, w, h, now); break;
                 case PHOTOS: photos(c, w, h, now); break;
@@ -414,9 +730,13 @@ final class StandBy {
                 case LOCK_ART: lockFace(c, w, h, now, true); break;
                 case BLANK: break;                                   // nothing at all: a plain black screen
                 case LYRICS: lyricsFace(c, w, h, now); break;
+                case RAIN: weatherFace(c, w, h, now, false); break;
+                case SNOW: weatherFace(c, w, h, now, true); break;
             }
+            if (!weather && lightning) drawBolt(c, w, h);
             dots(c, w, h);
             if (red) c.restore();
+            if (pressIdx >= 0 || releaseIdx >= 0) postInvalidateOnAnimation();
         }
 
         // ---------------------------------------------------- small shared bits
@@ -427,7 +747,7 @@ final class StandBy {
             p.setTypeface(Ui.SEMI);
             p.setTextSize(size);
             p.setColor(color);
-            String d = fmt("EEE d", now, null);
+            String d = dEEEd;
             c.drawText(d, x, y, p);
             String t = data == null ? "" : data.temp();
             if (t != null && !t.isEmpty()) {
@@ -439,6 +759,11 @@ final class StandBy {
                 p.setColor(color);
                 c.drawText(t, gx + g + size * 0.25f, y, p);
             }
+        }
+
+        /** Storm lightning from the shared bolt: sky glow, cloud halo and the fork, upper ~60% of the scene. */
+        private void drawBolt(Canvas c, float w, float h) {
+            if (bolt != null) bolt.draw(c, 0, 0, w, h * 0.60f);
         }
 
         private void dots(Canvas c, float w, float h) {
@@ -453,6 +778,188 @@ final class StandBy {
             }
         }
 
+        // ---------------------------------------------------- Weather (rain / snow)
+
+        private float infoLineWidth(float size) {
+            reset();
+            p.setTypeface(Ui.SEMI);
+            p.setTextSize(size);
+            float tw = p.measureText(dEEEd);
+            String t = data == null ? "" : data.temp();
+            if (t != null && !t.isEmpty()) tw += size * 0.6f + size * 1.15f + size * 0.25f + p.measureText(t);
+            return tw;
+        }
+
+        /** A Liquid Glass capsule holding the condition glyph, temperature and a concise text label. */
+        private void drawWxCapsule(Canvas c, float w, float h, boolean center, float alpha, float dy,
+                                   String temp, String label, int glyph) {
+            if (alpha <= 0.004f) return;
+            if (temp == null) temp = "";
+            if (label == null) label = "";
+            String tv = temp.isEmpty() ? "--°" : temp;
+            float capH = h * 0.138f;
+            float padX = h * 0.050f, gap = h * 0.020f;
+            float gSize = h * 0.078f, tSize = h * 0.094f, lSize = h * 0.046f;
+            float maxW = w * (center ? 0.76f : 0.74f);
+            reset();
+            p.setTypeface(Ui.D_MED);
+            p.setTextSize(tSize);
+            float tw = p.measureText(tv);
+            reset();
+            p.setTypeface(Ui.SEMI);
+            p.setTextSize(lSize);
+            float lw = label.isEmpty() ? 0f : p.measureText(label);
+            float inner = gSize + gap + tw + (lw > 0 ? gap * 0.85f + lw : 0f);
+            float capW = inner + padX * 2f;
+            if (capW > maxW) {                           // long labels shrink to fit, never wrapping or clipping
+                float sc = maxW / capW;
+                capH *= sc; padX *= sc; gap *= sc; gSize *= sc; tSize *= sc; lSize *= sc;
+                reset();
+                p.setTypeface(Ui.D_MED);
+                p.setTextSize(tSize);
+                tw = p.measureText(tv);
+                reset();
+                p.setTypeface(Ui.SEMI);
+                p.setTextSize(lSize);
+                lw = label.isEmpty() ? 0f : p.measureText(label);
+                inner = gSize + gap + tw + (lw > 0 ? gap * 0.85f + lw : 0f);
+                capW = inner + padX * 2f;
+            }
+            float left = center ? (w - capW) / 2f : w * 0.065f;
+            float top = h * 0.345f + dy;
+            float rad = capH / 2f;
+            int a = Math.round(Math.max(0f, Math.min(1f, alpha)) * 255f);
+            // soft foot under the glass, translucent fill, a light sheen and a hairline rim: no heavy border
+            reset();
+            p.setColor(0xFF000000);
+            p.setAlpha(Math.round(a * 0.13f));
+            tmp.set(left, top + h * 0.007f, left + capW, top + capH + h * 0.007f);
+            c.drawRoundRect(tmp, rad, rad, p);
+            reset();
+            p.setColor(0xFFF4F7FF);
+            p.setAlpha(Math.round(a * 0.20f));
+            tmp.set(left, top, left + capW, top + capH);
+            c.drawRoundRect(tmp, rad, rad, p);
+            reset();
+            p.setColor(0xFFFFFFFF);
+            p.setAlpha(Math.round(a * 0.075f));
+            tmp.set(left + capH * 0.06f, top + capH * 0.08f, left + capW - capH * 0.06f, top + capH * 0.52f);
+            c.drawRoundRect(tmp, rad * 0.8f, rad * 0.8f, p);
+            reset();
+            p.setStyle(Paint.Style.STROKE);
+            float sw = Math.max(1f, h * 0.0022f);
+            p.setStrokeWidth(sw);
+            p.setColor(0xFFF8FBFF);
+            p.setAlpha(Math.round(a * 0.34f));
+            float in = sw / 2f;
+            tmp.set(left + in, top + in, left + capW - in, top + capH - in);
+            c.drawRoundRect(tmp, Math.max(0f, rad - in), Math.max(0f, rad - in), p);
+            reset();
+            float cx = left + padX;
+            float gy = top + (capH - gSize) * 0.5f;
+            Glyphs.draw(c, glyph, cx, gy, gSize, alpha(0xFFF4F8FF, alpha));
+            cx += gSize + gap;
+            reset();
+            p.setTypeface(Ui.D_MED);
+            p.setTextSize(tSize);
+            p.setColor(alpha(0xFFFFFFFF, alpha));
+            p.getFontMetrics(fm);
+            float baseY = top + capH / 2f - (fm.ascent + fm.descent) / 2f;
+            c.drawText(tv, cx, baseY, p);
+            cx += tw;
+            if (lw > 0) {
+                reset();
+                p.setTypeface(Ui.SEMI);
+                p.setTextSize(lSize);
+                p.setColor(alpha(0xE6FFFFFF, alpha));
+                p.getFontMetrics(fm);
+                c.drawText(label, cx + gap * 0.85f, top + capH / 2f - (fm.ascent + fm.descent) / 2f, p);
+            }
+            reset();
+        }
+
+        /**
+         * The two weather faces: a calm, cinematic clock laid over the scene. Rain is a big left-aligned time in a
+         * bright rounded-free face, warm city bokeh behind; Snow is centred, lighter and icy, over the moonlit drifts.
+         * Both draw their own soft scrims and a Liquid Glass weather capsule (glyph, temperature, condition) that
+         * cross-fades gently whenever the weather changes.
+         */
+        private void weatherFace(Canvas c, float w, float h, Date now, boolean snow) {
+            String t = time(now);
+            reset();
+            if (snow) {
+                // soft dark veil over the lower half (mountains + snow field) so the centred type reads cleanly
+                p.setShader(new LinearGradient(0, h * 0.26f, 0, h,
+                        new int[]{0x00040A16, 0x40040A16, 0x8C040A16}, new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+                c.drawRect(0, 0, w, h, p);
+                reset();
+            } else {
+                // night-rain veil: darker towards the bottom-left where the clock sits, clear at the top right
+                p.setShader(new LinearGradient(0, h * 0.18f, 0, h,
+                        new int[]{0x0002050C, 0x3302050C, 0xA602050C}, new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
+                c.drawRect(0, 0, w, h, p);
+                reset();
+            }
+            float x = snow ? w * 0.5f : w * 0.065f;
+            // date above the time
+            reset();
+            p.setTypeface(Ui.SEMI);
+            p.setTextSize(h * 0.055f);
+            p.setLetterSpacing(0.02f);
+            p.setColor(0xCCFFFFFF);
+            if (snow) center(c, dEEEd, x, h * 0.548f);
+            else c.drawText(dEEEd, x, h * 0.548f, p);
+            reset();
+            // glass weather capsule: old value rises and fades out while the new one settles in
+            long ms = SystemClock.uptimeMillis();
+            float f = wxAnim(ms);
+            if (f < 1f) {
+                drawWxCapsule(c, w, h, snow, 1f - f, -h * 0.016f * f, wxPrevTemp, wxPrevLabel, wxPrevGlyph);
+            }
+            drawWxCapsule(c, w, h, snow, f, h * 0.016f * (1f - f), wxTemp, wxLabel, wxGlyph);
+            // big time
+            reset();
+            if (snow) {
+                p.setTypeface(Ui.D_LIGHT);
+                p.setTextSize(h * 0.42f);
+                fitWidth(t, w * 0.84f);
+                float size = p.getTextSize();
+                float tw = p.measureText(t), tx = (w - tw) / 2f, base = h * 0.885f;
+                textPath.reset();
+                p.getTextPath(t, 0, t.length(), tx, base, textPath);
+                p.setStyle(Paint.Style.FILL_AND_STROKE);
+                p.setStrokeJoin(Paint.Join.ROUND);
+                p.setStrokeWidth(size * 0.085f);
+                p.setColor(0x59030A18);
+                c.drawPath(textPath, p);
+                p.setStyle(Paint.Style.FILL);
+                p.setStrokeWidth(0f);
+                p.setShader(new LinearGradient(0, base - size * 0.78f, 0, base, 0xFFFFFFFF, 0xFFC4D9FA, Shader.TileMode.CLAMP));
+                p.setColor(0xFFFFFFFF);
+                c.drawPath(textPath, p);
+                reset();
+            } else {
+                p.setTypeface(Ui.D_SEMI);
+                p.setTextSize(h * 0.42f);
+                fitWidth(t, w * 0.86f);
+                float size = p.getTextSize();
+                float base = h * 0.885f;
+                textPath.reset();
+                p.getTextPath(t, 0, t.length(), x, base, textPath);
+                p.setStyle(Paint.Style.FILL_AND_STROKE);
+                p.setStrokeJoin(Paint.Join.ROUND);
+                p.setStrokeWidth(size * 0.095f);
+                p.setColor(0x66010710);
+                c.drawPath(textPath, p);
+                p.setStyle(Paint.Style.FILL);
+                p.setStrokeWidth(0f);
+                p.setShader(new LinearGradient(0, base - size * 0.78f, 0, base, 0xFFFFFFFF, 0xFFCFE4FF, Shader.TileMode.CLAMP));
+                p.setColor(0xFFFFFFFF);
+                c.drawPath(textPath, p);
+                reset();
+            }
+        }
+
         // ---------------------------------------------------- Digital
 
         private void digital(Canvas c, float w, float h, Date now) {
@@ -460,12 +967,28 @@ final class StandBy {
             String t = time(now);
             rounded(h * 0.80f);
             fitWidth(t, w * 0.92f);
+            float size = p.getTextSize();
             float cap = capH();
             float base = h * 0.90f, top = base - cap;
-            p.setShader(new LinearGradient(0, top, 0, base, Icons.lighten(col, 0.30f), col, Shader.TileMode.CLAMP));
-            p.setColor(col);
             float tw = p.measureText(t), x = (w - tw) / 2f;
-            big(c, t, x, base);
+
+            // build the huge digits once; a wide faint stroke behind gives a soft halo without a blur pass
+            rounded(h * 0.80f);
+            p.setTextSize(size);
+            textPath.reset();
+            p.getTextPath(t, 0, t.length(), x, base, textPath);
+            p.setStyle(Paint.Style.FILL_AND_STROKE);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            p.setStrokeWidth(size * 0.085f);
+            p.setColor(alpha(Icons.lighten(col, 0.22f), 0.20f));
+            c.drawPath(textPath, p);
+            p.setStrokeWidth(size * 0.045f);
+            p.setShader(new LinearGradient(0, top, 0, base,
+                    new int[]{Icons.lighten(col, 0.44f), col, darken(col, 0.10f)}, new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP));
+            p.setColor(col);
+            c.drawPath(textPath, p);
+            reset();
+
             infoLine(c, x + h * 0.01f, Math.max(h * 0.12f, top - h * 0.05f), h * 0.068f, (col & 0x00FFFFFF) | 0xE6000000, now);
         }
 
@@ -474,32 +997,56 @@ final class StandBy {
         private void analogFace(Canvas c, float w, float h, Date now) {
             int col = accent(style);
             float cx = w / 2f, cy = h / 2f, r = h * 0.47f;
+
+            // soft accent halo and a barely-there dial bowl give the face depth on the black
             reset();
+            p.setShader(rAnalogBg.get(cx, cy, r * 1.65f, alpha(col, 0.17f), 0x00000000));
+            c.drawRect(0, 0, w, h, p);
+            reset();
+            p.setShader(rAnalogDial.get(cx, cy, r * 1.02f, 0xFF111114, 0xFF030304));
+            c.drawCircle(cx, cy, r * 1.02f, p);
+            reset();
+
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeWidth(r * 0.0045f);
+            p.setColor(0x1FFFFFFF);
+            c.drawCircle(cx, cy, r * 1.005f, p);
             for (int i = 0; i < 60; i++) {
                 if (i % 5 == 0) continue;
                 double a = Math.PI * 2 * i / 60;
-                p.setColor(0x55FFFFFF);
-                p.setStrokeWidth(r * 0.012f);
-                c.drawLine(cx + (float) Math.sin(a) * r * 0.93f, cy - (float) Math.cos(a) * r * 0.93f,
-                        cx + (float) Math.sin(a) * r * 0.98f, cy - (float) Math.cos(a) * r * 0.98f, p);
+                p.setColor(0x47FFFFFF);
+                p.setStrokeWidth(r * 0.010f);
+                c.drawLine(cx + (float) Math.sin(a) * r * 0.925f, cy - (float) Math.cos(a) * r * 0.925f,
+                        cx + (float) Math.sin(a) * r * 0.970f, cy - (float) Math.cos(a) * r * 0.970f, p);
+            }
+            for (int i = 0; i < 12; i++) {                       // hour marks: clearer, so the dial reads at a glance
+                double a = Math.PI * 2 * i / 12;
+                p.setColor(0xD9FFFFFF);
+                p.setStrokeWidth(r * 0.019f);
+                c.drawLine(cx + (float) Math.sin(a) * r * 0.895f, cy - (float) Math.cos(a) * r * 0.895f,
+                        cx + (float) Math.sin(a) * r * 0.972f, cy - (float) Math.cos(a) * r * 0.972f, p);
             }
             reset();
             p.setTypeface(Ui.D_SEMI);
-            p.setTextSize(r * 0.2f);
+            p.setTextSize(r * 0.195f);
             p.setColor(0xFFFFFFFF);
             for (int i = 1; i <= 12; i++) {
                 double a = Math.PI * 2 * i / 12;
-                center(c, String.valueOf(i), cx + (float) Math.sin(a) * r * 0.80f, cy - (float) Math.cos(a) * r * 0.80f);
+                center(c, String.valueOf(i), cx + (float) Math.sin(a) * r * 0.775f, cy - (float) Math.cos(a) * r * 0.775f);
             }
-            Calendar k = Calendar.getInstance();
-            k.setTime(now);
             // seconds with their fraction: the second hand sweeps smoothly like the iPhone, no tick
-            float s = k.get(Calendar.SECOND) + k.get(Calendar.MILLISECOND) / 1000f, m = k.get(Calendar.MINUTE) + s / 60f, hr = k.get(Calendar.HOUR) + m / 60f;
+            float s = cal.get(Calendar.SECOND) + cal.get(Calendar.MILLISECOND) / 1000f, m = cal.get(Calendar.MINUTE) + s / 60f, hr = cal.get(Calendar.HOUR) + m / 60f;
             hand(c, cx, cy, hr / 12f, r * 0.50f, r * 0.055f, 0xFFFFFFFF, true);
             hand(c, cx, cy, m / 60f, r * 0.80f, r * 0.04f, 0xFFFFFFFF, true);
             hand(c, cx, cy, s / 60f, r * 0.88f, r * 0.014f, col, false);
+            // glowing tip of the second hand
+            double sa = Math.PI * 2 * (s / 60f);
+            float tipX = cx + (float) Math.sin(sa) * r * 0.88f, tipY = cy - (float) Math.cos(sa) * r * 0.88f;
+            reset();
+            p.setColor(alpha(col, 0.16f)); c.drawCircle(tipX, tipY, r * 0.06f, p);
+            p.setColor(alpha(col, 0.36f)); c.drawCircle(tipX, tipY, r * 0.034f, p);
+            p.setColor(col); c.drawCircle(tipX, tipY, r * 0.018f, p);
             reset();
             p.setColor(0xFFFFFFFF);
             c.drawCircle(cx, cy, r * 0.045f, p);
@@ -511,12 +1058,14 @@ final class StandBy {
             reset();
             p.setTypeface(Ui.SEMI);
             p.setTextSize(h * 0.06f);
+            p.setLetterSpacing(0.12f);
             p.setColor(col);
-            c.drawText(fmt("EEE", now, null).toUpperCase(Locale.ENGLISH), w * 0.05f, h * 0.13f, p);
+            c.drawText(dEeeUp, w * 0.05f, h * 0.13f, p);
+            reset();
             p.setColor(0xFFFFFFFF);
             p.setTypeface(Ui.D_SEMI);
             p.setTextSize(h * 0.11f);
-            c.drawText(fmt("d", now, null), w * 0.05f, h * 0.25f, p);
+            c.drawText(dNum, w * 0.05f, h * 0.25f, p);
         }
 
         /** iOS hand: thin stem from the centre, then a thicker rounded blade. */
@@ -558,16 +1107,28 @@ final class StandBy {
                     if (row.charAt(i) != '1') continue;
                     double lon = Math.toRadians(-180 + (i + 0.5) * 360.0 / cols);
                     double cos = Math.sin(lat) * Math.sin(sLat) + Math.cos(lat) * Math.cos(sLat) * Math.cos(lon - sLon);
-                    p.setColor(cos > 0.05 ? 0xFF8E8E93 : cos > -0.05 ? 0xFF5A5A5E : 0xFF3A3A3C);
+                    // night -> twilight -> warm terminator -> day, blended softly so the day line looks painted
+                    int dotCol;
+                    if (cos > 0.16) dotCol = 0xFF9C9CA3;
+                    else if (cos > 0.02) dotCol = mixColor(0xFF8C7A69, 0xFF9C9CA3, (float) ((cos - 0.02) / 0.14));
+                    else if (cos > -0.16) dotCol = mixColor(0xFF4C4650, 0xFF8C7A69, (float) ((cos + 0.16) / 0.18));
+                    else dotCol = mixColor(0xFF303036, 0xFF4C4650, clamp01((float) (cos + 0.32) / 0.16f));
+                    p.setColor(dotCol);
                     c.drawCircle(m.left + (i + 0.5f) * cw, m.top + (j + 0.5f) * ch, dr, p);
                 }
             }
             // where we are (from the time zone; the car has no fixed home)
             float[] ll = here();
             float px = m.left + (ll[1] + 180f) / 360f * m.width(), py = m.top + (80f - ll[0]) / 138f * m.height();
-            p.setShader(new RadialGradient(px, py, dr * 7, 0x99FF9F0A, 0x00FF9F0A, Shader.TileMode.CLAMP));
-            c.drawCircle(px, py, dr * 7, p);
+            reset();
+            p.setShader(new RadialGradient(px, py, dr * 8f, 0x80FF9F0A, 0x00FF9F0A, Shader.TileMode.CLAMP));
+            c.drawCircle(px, py, dr * 8f, p);
             p.setShader(null);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dr * 0.5f);
+            p.setColor(0x80FF9F0A);
+            c.drawCircle(px, py, dr * 2.7f, p);
+            reset();
             p.setColor(0xFFFF9F0A);
             c.drawCircle(px, py, dr * 1.8f, p);
             p.setColor(0xFFFFFFFF);
@@ -577,11 +1138,13 @@ final class StandBy {
             p.setTypeface(Ui.D_SEMI);
             p.setTextSize(h * 0.30f);
             p.setColor(0xFFFFFFFF);
-            float base = h * 0.95f;
+            float cap = capH(), base = h * 0.95f;
+            p.setShader(gWorldTime.get(0, base - cap, 0, base, 0xFFFFFFFF, 0xCCFFFFFF));
             big(c, time(now), w * 0.045f, base);
             reset();
             p.setTypeface(Ui.SEMI);
             p.setTextSize(h * 0.055f);
+            p.setLetterSpacing(0.03f);
             p.setColor(0xFFFF9F0A);
             String place = data == null ? "" : data.place();
             if (place == null || place.isEmpty()) {
@@ -590,9 +1153,13 @@ final class StandBy {
                 if ("Calcutta".equals(place) || "Kolkata".equals(place)) place = "India";
             }
             c.drawText(place, w * 0.05f, base - h * 0.245f, p);
+            reset();
+            p.setTypeface(Ui.SEMI);
+            p.setTextSize(h * 0.055f);
             p.setColor(0x99FFFFFF);
             p.setTextAlign(Paint.Align.RIGHT);
-            c.drawText(fmt("EEEE, d MMMM", now, null), w * 0.955f, base - h * 0.02f, p);
+            c.drawText(dEEEEdMMMM, w * 0.955f, base - h * 0.02f, p);
+            p.setTextAlign(Paint.Align.LEFT);
         }
 
         private float[] here() {
@@ -605,26 +1172,67 @@ final class StandBy {
         // ---------------------------------------------------- Solar
 
         private void solar(Canvas c, float w, float h, Date now) {
-            Calendar k = Calendar.getInstance();
-            k.setTime(now);
-            float hr = k.get(Calendar.HOUR_OF_DAY) + k.get(Calendar.MINUTE) / 60f;
-            boolean day = hr >= 6 && hr < 18.5f;
-            float f = day ? (hr - 6) / 12.5f : 0.5f;
-            float sx = w * (0.12f + 0.76f * f);
-            float lift = day ? (float) Math.sin(Math.PI * f) : 0f;
+            float hr = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60f + cal.get(Calendar.SECOND) / 3600f;
+            // dawn / dusk blend across an hour so the sky changes colour gently, never with a jump
+            float dayF;
+            if (hr < 5.5f || hr >= 19f) dayF = 0f;
+            else if (hr < 6.5f) dayF = smooth(hr - 5.5f);
+            else if (hr < 18f) dayF = 1f;
+            else dayF = 1f - smooth(hr - 18f);
+            float f = clamp01((hr - 6f) / 12.5f);
+            float sxDay = w * (0.12f + 0.76f * f);
+            float sx = w * 0.5f + (sxDay - w * 0.5f) * dayF;
+            float lift = (float) Math.sin(Math.PI * f) * dayF;
             float sy = h * (1.02f - 0.25f * lift), rad = h * 0.95f;
-            int[] cols = day
-                    ? new int[]{0xFFFFF4D6, 0xFFFFD66B, 0xFFFF9F0A, 0x99FF453A, 0x00FF453A}
-                    : new int[]{0xFFB7B5FF, 0xFF6E6BF0, 0xCC3A2F9E, 0x661C1640, 0x001C1640};
+
+            int[] dayC = {0xFFFFF6DC, 0xFFFFD66B, 0xFFFF9F0A, 0x99FF453A, 0x00FF453A};
+            int[] nightC = {0xFFC7C5FF, 0xFF7C79F5, 0xCC3A2F9E, 0x661C1640, 0x001C1640};
+            int[] cols = new int[5];
+            for (int i = 0; i < 5; i++) cols[i] = mixColor(nightC[i], dayC[i], dayF);
+
+            // deep sky base for depth, then faint stars at night
+            reset();
+            if (!sceneLive) {
+                p.setShader(new LinearGradient(0, 0, 0, h, mixColor(0xFF07081A, 0xFF0A0E20, dayF),
+                        mixColor(0xFF17143A, 0xFF2A1418, dayF), Shader.TileMode.CLAMP));
+                c.drawRect(0, 0, w, h, p);
+            }
+            if (dayF < 0.92f && !sceneLive) {
+                reset();
+                float sa = 1f - dayF;
+                for (int i = 0; i < 34; i++) {
+                    float rx = (float) ((Math.sin(i * 12.9898 + 4.1) * 43758.5453) % 1.0);
+                    float ry = (float) ((Math.sin(i * 78.233 + 1.7) * 24634.6345) % 1.0);
+                    if (rx < 0) rx = -rx;
+                    if (ry < 0) ry = -ry;
+                    float sz = i % 5 == 0 ? h * 0.0032f : h * 0.0018f;
+                    int a = Math.round(sa * (0.25f + 0.55f * (((i * 37) % 10) / 10f)) * 255f);
+                    p.setColor((a << 24) | 0xD8E4FF);
+                    c.drawCircle(w * (0.04f + rx * 0.92f), h * (0.05f + ry * 0.58f), sz, p);
+                }
+            }
+
+            // glowing sky around the sun / moon
             reset();
             p.setShader(new RadialGradient(sx, sy, rad, cols, new float[]{0f, 0.12f, 0.32f, 0.6f, 1f}, Shader.TileMode.CLAMP));
             c.drawRect(0, 0, w, h, p);
+
+            // crisp soft orb sitting in the glow
+            reset();
+            int core = mixColor(0xFFF2F0FF, 0xFFFFFBF0, dayF), mid = mixColor(0xFFB9B6FF, 0xFFFFE08A, dayF);
+            float orbR = h * 0.16f;
+            p.setShader(new RadialGradient(sx, sy, orbR, new int[]{core, mid, alpha(mid, 0f)}, new float[]{0f, 0.38f, 1f}, Shader.TileMode.CLAMP));
+            c.drawCircle(sx, sy, orbR, p);
+
             reset();
             p.setTypeface(Ui.D_MED);
             p.setTextSize(h * 0.36f);
             p.setColor(0xFFFFFFFF);
             p.setShadowLayer(h * 0.03f, 0, 0, 0x40000000);
-            big(c, time(now), w * 0.05f, h * 0.48f);
+            float base = h * 0.48f, cap = capH();
+            p.setShader(gSolarTime.get(0, base - cap, 0, base, 0xFFFFFFFF, 0xCCFFFFFF));
+            big(c, time(now), w * 0.05f, base);
+            reset();
             infoLine(c, w * 0.055f, h * 0.13f, h * 0.065f, 0xE6FFFFFF, now);
         }
 
@@ -632,24 +1240,37 @@ final class StandBy {
 
         private void floatFace(Canvas c, float w, float h, Date now) {
             int col = accent(style);
-            String hh = fmt(is24 ? "H" : "h", now, null), mm = fmt("mm", now, null);
-            String digits = hh + mm;
+            long key = now.getTime() / 60000L;
+            if (key != floatKey) {
+                floatKey = key;
+                String hh = fmt(is24 ? "H" : "h", now, null), mm = fmt("mm", now, null);
+                floatHh = hh;
+                floatDigits = hh + mm;
+            }
+            String digits = floatDigits;
             int n = digits.length();
+            reset();
             rounded(h * 0.98f);
             float dw = p.measureText("0"), step = dw * 0.70f, total = step * (n - 1) + dw + step * 0.25f;
             if (total > w * 0.96f) { float sc = w * 0.96f / total; p.setTextSize(p.getTextSize() * sc); p.setStrokeWidth(p.getTextSize() * 0.045f); dw *= sc; step *= sc; total *= sc; }
             float cap = capH(), x = (w - total) / 2f, base = (h + cap) / 2f;
             double t = SystemClock.uptimeMillis() / 1000.0;
-            int[] shades = {Icons.lighten(col, 0.45f), Icons.lighten(col, 0.15f), col, darken(col, 0.25f)};
+            int[] shades = {Icons.lighten(col, 0.52f), Icons.lighten(col, 0.22f), col, darken(col, 0.22f)};
             for (int i = 0; i < n; i++) {
-                if (i == hh.length()) x += step * 0.25f;
-                float bob = (float) Math.sin(t * 0.8 + i * 1.3) * h * 0.012f;
-                float rot = (float) Math.sin(t * 0.5 + i * 2.1) * 3f + (i % 2 == 0 ? -4f : 4f);
+                if (i == floatHh.length()) x += step * 0.25f;
+                float ph = (float) t * 0.8f + i * 1.28f;
+                float bob = (float) (Math.sin(ph) + 0.32 * Math.sin(ph * 0.47f + 1.1f)) * h * 0.0115f;
+                float rot = (float) Math.sin(t * 0.52 + i * 2.1) * 3.1f + (float) Math.sin(t * 0.27 + i * 0.9) * 1.1f + (i % 2 == 0 ? -3.6f : 3.6f);
+                float sc = 1f + 0.022f * (float) Math.sin(t * 0.63 + i * 1.6);
+                float cxd = x + dw / 2f, cyd = base - cap / 2f + bob;
                 c.save();
-                c.rotate(rot, x + dw / 2f, base - cap / 2f);
+                c.translate(cxd, cyd);
+                c.rotate(rot);
+                c.scale(sc, sc);
+                c.translate(-cxd, -cyd);
                 p.setShader(null);
                 p.setColor((shades[i % shades.length] & 0x00FFFFFF) | 0xEE000000);
-                big(c, String.valueOf(digits.charAt(i)), x, base + bob);
+                big(c, DIGIT[digits.charAt(i) - '0'], x, base + bob);
                 c.restore();
                 x += step;
             }
@@ -660,10 +1281,8 @@ final class StandBy {
         private void blackFace(Canvas c, float w, float h, Date now) {
             int grey = BLACK_LEVELS[get(style, "level")];
             float[] sizes = {0.22f, 0.32f, 0.44f};
-            Calendar k = Calendar.getInstance();
-            k.setTime(now);
-            // drift a little every minute so the same pixels are never lit for hours
-            int step = k.get(Calendar.HOUR_OF_DAY) * 60 + k.get(Calendar.MINUTE);
+            // glide a little every minute so the same pixels are never lit for hours (and it never jumps at :00)
+            float step = cal.get(Calendar.HOUR_OF_DAY) * 60f + cal.get(Calendar.MINUTE) + cal.get(Calendar.SECOND) / 60f;
             float dx = (float) Math.sin(step * 0.7) * w * 0.06f, dy = (float) Math.cos(step * 0.45) * h * 0.06f;
             reset();
             p.setTypeface(Ui.D_LIGHT);                      // thin strokes vanish on this dim panel; light stays readable
@@ -673,14 +1292,17 @@ final class StandBy {
             boolean date = get(style, "date") == 0;
             float cap = capH(), tw = p.measureText(t);
             float base = h / 2f + cap / 2f + dy - (date ? h * 0.03f : 0);
+            p.setShader(gBlackTime.get(0, base - cap, 0, base, grey, darken(grey, 0.22f)));
             big(c, t, (w - tw) / 2f + dx, base);
+            reset();
             if (date) {
                 reset();
                 p.setTypeface(Ui.REG);
-                p.setTextSize(h * 0.04f);
+                p.setTextSize(h * 0.038f);
                 p.setColor(grey);
-                p.setAlpha(170);
-                center(c, fmt("EEE d MMM", now, null).toUpperCase(Locale.ENGLISH), w / 2f + dx, base + h * 0.09f);
+                p.setAlpha(165);
+                p.setLetterSpacing(0.16f);
+                center(c, dEEEdMMM, w / 2f + dx, base + h * 0.09f);
             }
         }
 
@@ -690,16 +1312,103 @@ final class StandBy {
         private final RectF volBar = new RectF(), seekBar = new RectF();
         private float volShown = -1f, seekShown = -1f;
         private long volHoldUntil;
+        // touch feedback on drawn player controls: squeeze + glow on buttons, thicker track + bigger thumb on sliders
+        private int pressIdx = -1, releaseIdx = -1;
+        private long pressDownAt, pressUpAt;
+        private int activeBar;                              // 0 none, 1 volume, 2 timeline
 
         private void bar(Canvas c, RectF r, float f, int track, int fill) {
             reset();
-            float rad = r.height() / 2f;
+            boolean active = (r == volBar && activeBar == 1) || (r == seekBar && activeBar == 2);
+            float cy = r.centerY(), hh = r.height() * (active ? 1.55f : 1f), rad = hh / 2f;
             p.setColor(track);
-            c.drawRoundRect(r, rad, rad, p);
-            if (f > 0) {
+            barFill.set(r.left, cy - hh / 2f, r.right, cy + hh / 2f);
+            c.drawRoundRect(barFill, rad, rad, p);
+            float ff = clamp01(f);
+            if (ff > 0) {
                 p.setColor(fill);
-                c.drawRoundRect(new RectF(r.left, r.top, r.left + r.width() * Math.min(1f, f), r.bottom), rad, rad, p);
+                barFill.set(r.left, cy - hh / 2f, r.left + r.width() * ff, cy + hh / 2f);
+                c.drawRoundRect(barFill, rad, rad, p);
             }
+            // round thumb handle at the position: easier to read and nicer to drag; grows and glows while held
+            float tr = Math.max(r.height() * 1.35f, Ui.dp(2.5f)) * (active ? 1.32f : 1f);
+            float tx = r.left + r.width() * ff, ty = cy;
+            reset();
+            if (active) {
+                p.setColor(0x3DFFFFFF);
+                c.drawCircle(tx, ty, tr * 1.85f, p);
+            }
+            p.setColor(0x3D000000);
+            c.drawCircle(tx, ty, tr * 1.35f, p);
+            p.setColor(fill);
+            c.drawCircle(tx, ty, tr, p);
+            reset();
+        }
+
+        /** Press amount of button i: quick squeeze while held, soft spring release with a tiny overshoot. */
+        private float pressK(int i, long now) {
+            if (pressIdx == i) {
+                float t = Math.min(1f, (now - pressDownAt) / 80f);
+                return 1f - (1f - t) * (1f - t);
+            }
+            if (releaseIdx == i) {
+                float t = (now - pressUpAt) / 300f;
+                if (t >= 1f) { releaseIdx = -1; return 0f; }
+                return (float) (Math.exp(-3.8 * t) * Math.cos(t * Math.PI * 1.5));
+            }
+            return 0f;
+        }
+
+        void pressDown(float x, float y) {
+            if (!player() || data == null) return;
+            for (int i = 0; i < 3; i++) if (hit[i].contains(x, y)) {
+                releaseIdx = -1;
+                pressIdx = i;
+                pressDownAt = SystemClock.uptimeMillis();
+                invalidate();
+                return;
+            }
+        }
+
+        void pressUp() {
+            if (pressIdx < 0) return;
+            releaseIdx = pressIdx;
+            pressUpAt = SystemClock.uptimeMillis();
+            pressIdx = -1;
+            invalidate();
+            postInvalidateOnAnimation();
+        }
+
+        void cancelTouch() {
+            activeBar = 0;
+            pressIdx = -1;
+            releaseIdx = -1;
+            invalidate();
+        }
+
+        /** One transport button with the shared press squeeze + soft halo (used by every player face). */
+        private void playerButton(Canvas c, int i, float cx, float cy, float sz, int glyph, int color, float backRad) {
+            long now = SystemClock.uptimeMillis();
+            float k = pressK(i, now);
+            float sq = 1f - 0.15f * k;
+            float glowR = Math.max(backRad, sz * 0.78f) * sq;
+            if (Math.abs(k) > 0.015f) {
+                reset();
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(alpha(0xFFFFFFFF, Math.min(0.24f, 0.18f * k)));
+                c.drawCircle(cx, cy, glowR, p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(Math.max(1.5f, sz * 0.04f));
+                p.setColor(alpha(0xFFFFFFFF, Math.min(0.72f, 0.62f * k)));
+                c.drawCircle(cx, cy, glowR, p);
+                reset();
+            }
+            if (backRad > 0) playBack(c, cx, cy, backRad * sq, k);
+            c.save();
+            c.scale(sq, sq, cx, cy);
+            Glyphs.draw(c, glyph, cx - sz / 2f, cy - sz / 2f, sz, color);
+            c.restore();
+            reset();
         }
 
         private final Mesh mesh = new Mesh();
@@ -711,10 +1420,17 @@ final class StandBy {
             boolean has = title != null && !title.isEmpty();
 
             // Apple Music's living background in the cover's colours, kept dim: it's a screensaver
-            mesh.setArt(has ? art : null);
-            mesh.drawFast(c, w, h, 0.62f);
+            if (!sceneLive) {
+                mesh.setArt(has ? art : null);
+                mesh.drawFast(c, w, h, 0.62f);
+            }
+            // soft dark side scrim keeps the time crisp over bright covers
+            reset();
+            p.setShader(gMusicScrim.get(0, 0, w * 0.55f, 0, 0x59000000, 0x00000000));
+            c.drawRect(0, 0, w * 0.55f, h, p);
+            reset();
 
-            // left half: the time, plain
+            // left half: the time, softly graded white
             reset();
             p.setTypeface(Ui.D_MED);
             p.setColor(0xF2FFFFFF);
@@ -722,37 +1438,31 @@ final class StandBy {
             String t = time(now);
             fitWidth(t, w * 0.42f);
             float cap = capH(), lx = w * 0.27f;
+            float tBase = h * 0.5f + cap / 2f - h * 0.04f;
+            p.setShader(gMusicTime.get(0, tBase - cap, 0, tBase, 0xF2FFFFFF, 0xC4FFFFFF));
             p.setTextAlign(Paint.Align.CENTER);
             textPath.reset();
-            p.getTextPath(t, 0, t.length(), lx, h * 0.5f + cap / 2f - h * 0.04f, textPath);
+            p.getTextPath(t, 0, t.length(), lx, tBase, textPath);
             c.drawPath(textPath, p);
             reset();
             p.setTypeface(Ui.SEMI);
             p.setTextSize(h * 0.045f);
             p.setColor(soft);
-            center(c, fmt("EEEE, d MMMM", now, null), lx, h * 0.5f + cap / 2f + h * 0.06f);
+            center(c, dEEEEdMMMM, lx, h * 0.5f + cap / 2f + h * 0.06f);
 
             // right half, Apple Music order: cover, title, timeline, controls, volume
-            float rx = w * 0.73f, half = w * 0.19f, as = h * 0.33f, top = h * 0.06f;
+            float rx = w * 0.73f, half = w * 0.19f, as = Math.min(h * 0.42f, half * 2f), top = h * 0.045f;
             RectF ar = new RectF(rx - as / 2f, top, rx + as / 2f, top + as);
+            Bitmap pic = has ? art : null;
             float rad = as * 0.07f;
+            // breathing glow in the cover's own colour
             reset();
-            for (int i = 3; i >= 1; i--) {                      // soft shadow under the cover
-                p.setColor((0x14 << 24));
-                float g = i * h * 0.01f;
-                c.drawRoundRect(new RectF(ar.left - g, ar.top + g * 1.6f - g, ar.right + g, ar.bottom + g * 1.6f), rad + g, rad + g, p);
-            }
-            if (has && art != null) {
-                android.graphics.BitmapShader sh = new android.graphics.BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                Matrix mx = new Matrix();
-                float sc = Math.max(as / art.getWidth(), as / art.getHeight());
-                mx.setScale(sc, sc);
-                mx.postTranslate(ar.left - (art.getWidth() * sc - as) / 2f, ar.top - (art.getHeight() * sc - as) / 2f);
-                sh.setLocalMatrix(mx);
-                p.setShader(sh);
-            } else p.setColor(0x33FFFFFF);
-            c.drawRoundRect(ar, rad, rad, p);
-            if (!has || art == null) { float g = as * 0.4f; Glyphs.draw(c, Glyphs.MUSIC, rx - g / 2f, ar.centerY() - g / 2f, g, 0x99FFFFFF); }
+            float breathe = 0.72f + 0.28f * (float) Math.sin(SystemClock.uptimeMillis() / 1000.0 * 0.85);
+            p.setShader(rMusicGlow.get(rx, ar.centerY(), as * 1.28f, alpha(mesh.cols[1], 0.40f), 0x00000000));
+            p.setAlpha(Math.round(255 * breathe));
+            c.drawCircle(rx, ar.centerY(), as * 1.28f, p);
+            reset();
+            cover(c, ar, rad, pic, gMusicArtSheen, 0x26FFFFFF);
 
             reset();
             p.setTypeface(Ui.BOLD);
@@ -787,7 +1497,7 @@ final class StandBy {
             int[] glyphs = {Glyphs.PREV, playing ? Glyphs.PAUSE : Glyphs.PLAY, Glyphs.NEXT};
             for (int i = 0; i < 3; i++) {
                 float cx = rx + (i - 1) * gap, sz = i == 1 ? g * 1.25f : g;
-                Glyphs.draw(c, glyphs[i], cx - sz / 2f, cy - sz / 2f, sz, white);
+                playerButton(c, i, cx, cy, sz, glyphs[i], white, i == 1 ? sz * 0.92f : 0f);
                 hit[i].set(cx - gap / 2f, cy - h * 0.065f, cx + gap / 2f, cy + h * 0.065f);   // big, easy to hit while driving
             }
 
@@ -874,13 +1584,13 @@ final class StandBy {
             p.setTypeface(Ui.SEMI);
             p.setTextSize(h * 0.036f);
             p.setColor(0x99FFFFFF);
-            center(c, fmt("EEEE, d MMMM", now, null), w / 2f, h * 0.06f);
+            center(c, dEEEEdMMMM, w / 2f, h * 0.06f);
             reset();
             p.setTypeface(Ui.D_BOLD);
             p.setTextSize(h * 0.15f);
             String t = time(now);
             float cap = capH(), base = h * 0.095f + cap;
-            p.setShader(new LinearGradient(0, base - cap, 0, base, 0xE6FFFFFF, 0x8CFFFFFF, Shader.TileMode.CLAMP));
+            p.setShader(gLyricsTime.get(0, base - cap, 0, base, 0xE6FFFFFF, 0x8CFFFFFF));
             p.setTextAlign(Paint.Align.CENTER);
             textPath.reset();
             p.getTextPath(t, 0, t.length(), w / 2f, base, textPath);
@@ -888,7 +1598,7 @@ final class StandBy {
 
             // the small player on the right
             float top = base + h * 0.07f;
-            RectF card = new RectF(w * 0.69f, top, w - side, h * 0.96f);
+            RectF card = new RectF(w * 0.69f, h * 0.115f, w - side, h * 0.96f);     // (from under the Lock button down: room for a big cover)
             miniPlayer(c, card, h, title, artist, pos, dur);
 
             // the lyrics: big, left; the sung line bright, the rest dim, scrolling smoothly
@@ -916,16 +1626,38 @@ final class StandBy {
             }
             lyFrame = SystemClock.uptimeMillis();
             float focus = area.top + area.height() * 0.30f;
+            float curH = lyLayouts.get(cur).getHeight();
+            float curCenter = focus + lyTop.get(cur) - lyScroll + curH * 0.5f;
+            float pitch = Math.max(size, curH + size * 0.55f);
+
+            // soft accent bar gliding beside the sung line (liquid-glass blue, draws the eye without shouting)
+            float barW = Math.max(3f, w * 0.0045f), barX = area.left - w * 0.024f;
+            float barH = Math.min(curH, h * 0.22f), barY = curCenter - barH * 0.5f;
+            barY = Math.max(area.top + barW, Math.min(area.bottom - barH - barW, barY));
+            int accentCol = 0xFF5AB0FF;
+            reset();
+            tmp.set(barX - barW, barY - barW * 0.6f, barX + barW * 2f, barY + barH + barW * 0.6f);
+            p.setColor(alpha(accentCol, 0.16f));
+            c.drawRoundRect(tmp, barW * 1.5f, barW * 1.5f, p);
+            tmp.set(barX, barY, barX + barW, barY + barH);
+            p.setColor(alpha(accentCol, 0.88f));
+            c.drawRoundRect(tmp, barW / 2f, barW / 2f, p);
+
             c.save();
             c.clipRect(area.left - side * 0.5f, area.top, area.right, area.bottom);
             for (int i = 0; i < lyLayouts.size(); i++) {
                 float y = focus + lyTop.get(i) - lyScroll;
                 android.text.StaticLayout sl = lyLayouts.get(i);
                 if (y + sl.getHeight() < area.top || y > area.bottom) continue;
-                int d = Math.abs(i - cur);
-                int alpha = !lySynced ? (d == 0 ? 200 : 110) : d == 0 ? 255 : d == 1 ? 105 : d == 2 ? 75 : 55;
-                float edge = Math.min(1f, Math.min((y + sl.getHeight() - area.top) / (h * 0.08f), (area.bottom - y) / (h * 0.12f)));
-                tp.setColor(0xFFFFFF | (Math.round(alpha * Math.max(0f, edge)) << 24));
+                // smooth distance-based fade: lines brighten and dim continuously as the scroll glides, never snapping
+                float lineCenter = y + sl.getHeight() * 0.5f;
+                float d = Math.abs(lineCenter - curCenter) / pitch;
+                float al;
+                if (lySynced) al = d < 1f ? mix(255f, 118f, d) : mix(118f, 62f, clamp01((d - 1f) / 1.7f));
+                else al = mix(205f, 100f, clamp01(d));
+                float edge = Math.min(1f, Math.min((y + sl.getHeight() - area.top) / (h * 0.10f), (area.bottom - y) / (h * 0.14f)));
+                al *= smooth(clamp01(edge));
+                tp.setColor(0xFFFFFF | (Math.round(al) << 24));
                 c.save();
                 c.translate(area.left, y);
                 sl.draw(c);
@@ -938,29 +1670,19 @@ final class StandBy {
         private void miniPlayer(Canvas c, RectF card, float h, String title, String artist, long pos, long dur) {
             boolean has = title != null && !title.isEmpty();
             Bitmap art = data == null ? null : data.songArt();
-            reset();
-            p.setColor(0xFF161618);
             float cr = h * 0.045f;
-            c.drawRoundRect(card, cr, cr, p);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(Math.max(1f, h * 0.0015f));
-            p.setColor(0x1FFFFFFF);
-            c.drawRoundRect(card, cr, cr, p);
-
-            float pad = h * 0.03f, as = Math.min(card.width() - pad * 2, h * 0.26f);
-            RectF ar = new RectF(card.centerX() - as / 2f, card.top + pad, card.centerX() + as / 2f, card.top + pad + as);
+            // liquid-glass card: soft vertical gradient, gloss on top, hairline rim
             reset();
-            if (has && art != null) {
-                BitmapShader sh = new BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                Matrix mx = new Matrix();
-                float sc = Math.max(as / art.getWidth(), as / art.getHeight());
-                mx.setScale(sc, sc);
-                mx.postTranslate(ar.left - (art.getWidth() * sc - as) / 2f, ar.top - (art.getHeight() * sc - as) / 2f);
-                sh.setLocalMatrix(mx);
-                p.setShader(sh);
-            } else p.setColor(0x33FFFFFF);
-            c.drawRoundRect(ar, as * 0.08f, as * 0.08f, p);
-            if (!has || art == null) { float g = as * 0.4f; Glyphs.draw(c, Glyphs.MUSIC, ar.centerX() - g / 2f, ar.centerY() - g / 2f, g, 0x99FFFFFF); }
+            p.setShader(gMiniCard.get(0, card.top, 0, card.bottom, 0xFF1E1E22, 0xFF131315));
+            c.drawRoundRect(card, cr, cr, p);
+            sheen(c, gMiniSheen, card, cr, 0x0FFFFFFF, 0.46f);
+            rim(c, card, cr, 0x24FFFFFF, Math.max(1f, h * 0.0015f));
+
+            // the cover as wide as the card, unless the rest needs the room; what is left over goes between the rows
+            float pad = h * 0.03f, rest = h * 0.32f, room = card.height() - pad * 2.4f - rest;
+            float as = Math.max(h * 0.16f, Math.min(card.width() - pad * 2, room)), gapY = Math.max(0f, room - as) / 3f;
+            RectF ar = new RectF(card.centerX() - as / 2f, card.top + pad, card.centerX() + as / 2f, card.top + pad + as);
+            cover(c, ar, as * 0.07f, has ? art : null, gArtSheen, 0x24FFFFFF);
 
             float tw = card.width() - pad * 2;
             reset();
@@ -968,13 +1690,13 @@ final class StandBy {
             p.setTextSize(h * 0.034f);
             p.setColor(0xFFFFFFFF);
             p.setTextAlign(Paint.Align.CENTER);
-            c.drawText(ellipsize(has ? title : "Not Playing", tw), card.centerX(), ar.bottom + h * 0.055f, p);
+            c.drawText(ellipsize(has ? title : "Not Playing", tw), card.centerX(), ar.bottom + gapY + h * 0.055f, p);
             p.setTypeface(Ui.MED);
             p.setTextSize(h * 0.027f);
             p.setColor(0xB3FFFFFF);
-            c.drawText(ellipsize(has && artist != null ? artist : "", tw), card.centerX(), ar.bottom + h * 0.095f, p);
+            c.drawText(ellipsize(has && artist != null ? artist : "", tw), card.centerX(), ar.bottom + gapY + h * 0.095f, p);
 
-            float sy = ar.bottom + h * 0.14f, th = h * 0.008f;
+            float sy = ar.bottom + gapY * 1.6f + h * 0.14f, th = h * 0.008f;
             seekBar.set(card.left + pad, sy - th / 2f, card.right - pad, sy + th / 2f);
             float fr = seekShown >= 0 ? seekShown : dur > 0 ? Math.max(0f, Math.min(1f, pos / (float) dur)) : 0f;
             bar(c, seekBar, fr, 0x40FFFFFF, 0xF2FFFFFF);
@@ -989,16 +1711,16 @@ final class StandBy {
                 c.drawText("-" + MusicUi.time(Math.max(0, dur - at)), seekBar.right, sy + h * 0.035f, p);
             }
 
-            float cy = sy + h * 0.095f, g = h * 0.05f, gap = card.width() * 0.3f;
+            float cy = sy + gapY * 0.7f + h * 0.095f, g = h * 0.05f, gap = card.width() * 0.3f;
             boolean playing = data != null && data.playing();
             int[] glyphs = {Glyphs.PREV, playing ? Glyphs.PAUSE : Glyphs.PLAY, Glyphs.NEXT};
             for (int i = 0; i < 3; i++) {
                 float bx = card.centerX() + (i - 1) * gap, sz = i == 1 ? g * 1.25f : g;
-                Glyphs.draw(c, glyphs[i], bx - sz / 2f, cy - sz / 2f, sz, 0xFFFFFFFF);
+                playerButton(c, i, bx, cy, sz, glyphs[i], 0xFFFFFFFF, i == 1 ? sz * 0.95f : 0f);
                 hit[i].set(bx - gap / 2f, cy - h * 0.05f, bx + gap / 2f, cy + h * 0.05f);
             }
 
-            float vy = Math.min(card.bottom - pad, cy + h * 0.085f), sp = h * 0.03f;
+            float vy = Math.min(card.bottom - pad * 1.3f, cy + gapY * 0.7f + h * 0.085f), sp = h * 0.03f;
             volBar.set(card.left + pad + sp * 1.5f, vy - th / 2f, card.right - pad - sp * 1.7f, vy + th / 2f);
             if (SystemClock.uptimeMillis() > volHoldUntil) volShown = -1f;
             float vol = volShown >= 0 ? volShown : data == null ? 0 : data.volume();
@@ -1013,52 +1735,50 @@ final class StandBy {
             Bitmap art = data == null ? null : data.songArt();
             String title = data == null ? "" : data.songTitle(), artist = data == null ? "" : data.songArtist();
             boolean has = title != null && !title.isEmpty();
-            if (artBg) { mesh.setArt(has ? art : null); mesh.drawFast(c, w, h, 0.8f); }        // else: pitch black (cleared already)
-
             // date, then the big time (macOS 26 style: heavy, glassy white)
             reset();
             p.setTypeface(Ui.SEMI);
             p.setTextSize(h * 0.045f);
             p.setColor(artBg ? 0xE6FFFFFF : 0xB3FFFFFF);
-            center(c, fmt("EEEE, d MMMM", now, null), w / 2f, h * 0.09f);
+            center(c, dEEEEdMMMM, w / 2f, h * 0.09f);
             reset();
             p.setTypeface(Ui.D_BOLD);
             p.setTextSize(h * 0.30f);
             String t = time(now);
             fitWidth(t, w * 0.6f);
             float cap = capH(), base = h * 0.13f + cap + h * 0.03f;
-            p.setShader(new LinearGradient(0, base - cap, 0, base, artBg ? 0xF2FFFFFF : 0xE6FFFFFF, artBg ? 0xB3FFFFFF : 0x99FFFFFF, Shader.TileMode.CLAMP));
+            p.setShader(artBg ? gLockTimeArt.get(0, base - cap, 0, base, 0xF2FFFFFF, 0xB3FFFFFF)
+                    : gLockTimeBlk.get(0, base - cap, 0, base, 0xE6FFFFFF, 0x99FFFFFF));
             p.setTextAlign(Paint.Align.CENTER);
             textPath.reset();
             p.getTextPath(t, 0, t.length(), w / 2f, base, textPath);
             c.drawPath(textPath, p);
 
-            // the music card (macOS Now Playing widget)
+            // the music card (macOS Now Playing widget): liquid glass over the cover, soft dark glass on black
             float cw = Math.min(w * 0.5f, h * 0.95f), ch = h * 0.42f, cx = w / 2f, top = base + h * 0.06f;
             RectF card = new RectF(cx - cw / 2f, top, cx + cw / 2f, Math.min(h * 0.97f, top + ch));
-            reset();
-            p.setColor(artBg ? 0x38FFFFFF : 0xFF161618);
             float cr = h * 0.05f;
-            c.drawRoundRect(card, cr, cr, p);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(Math.max(1f, h * 0.0015f));
-            p.setColor(artBg ? 0x40FFFFFF : 0x1FFFFFFF);
-            c.drawRoundRect(card, cr, cr, p);
+            reset();
+            if (artBg) {
+                tmp.set(card);
+                tmp.offset(0, h * 0.012f);
+                p.setColor(0x26000000);
+                c.drawRoundRect(tmp, cr, cr, p);
+                reset();
+                p.setShader(gLockCardArt.get(0, card.top, 0, card.bottom, 0x4AFFFFFF, 0x22FFFFFF));
+                c.drawRoundRect(card, cr, cr, p);
+                sheen(c, gLockCardBlkSheen, card, cr, 0x1FFFFFFF, 0.42f);
+                rim(c, card, cr, 0x4DFFFFFF, Math.max(1f, h * 0.0018f));
+            } else {
+                p.setShader(gLockCardBlk.get(0, card.top, 0, card.bottom, 0xFF202024, 0xFF121214));
+                c.drawRoundRect(card, cr, cr, p);
+                sheen(c, gLockCardBlkSheen, card, cr, 0x10FFFFFF, 0.46f);
+                rim(c, card, cr, 0x1FFFFFFF, Math.max(1f, h * 0.0015f));
+            }
 
             float pad = h * 0.035f, as = h * 0.11f;
             RectF ar = new RectF(card.left + pad, card.top + pad, card.left + pad + as, card.top + pad + as);
-            reset();
-            if (has && art != null) {
-                android.graphics.BitmapShader sh = new android.graphics.BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                Matrix mx = new Matrix();
-                float sc = Math.max(as / art.getWidth(), as / art.getHeight());
-                mx.setScale(sc, sc);
-                mx.postTranslate(ar.left - (art.getWidth() * sc - as) / 2f, ar.top - (art.getHeight() * sc - as) / 2f);
-                sh.setLocalMatrix(mx);
-                p.setShader(sh);
-            } else p.setColor(0x33FFFFFF);
-            c.drawRoundRect(ar, as * 0.14f, as * 0.14f, p);
-            if (!has || art == null) { float g = as * 0.45f; Glyphs.draw(c, Glyphs.MUSIC, ar.centerX() - g / 2f, ar.centerY() - g / 2f, g, 0x99FFFFFF); }
+            cover(c, ar, as * 0.14f, has ? art : null, gArtSheen, 0x26FFFFFF);
             float tx = ar.right + pad * 0.7f, tw = card.right - pad - tx;
             reset();
             p.setTypeface(Ui.BOLD);
@@ -1093,7 +1813,7 @@ final class StandBy {
             int[] glyphs = {Glyphs.PREV, playing ? Glyphs.PAUSE : Glyphs.PLAY, Glyphs.NEXT};
             for (int i = 0; i < 3; i++) {
                 float bx = cx + (i - 1) * gap, sz = i == 1 ? g * 1.25f : g;
-                Glyphs.draw(c, glyphs[i], bx - sz / 2f, cy - sz / 2f, sz, 0xFFFFFFFF);
+                playerButton(c, i, bx, cy, sz, glyphs[i], 0xFFFFFFFF, i == 1 ? sz * 0.95f : 0f);
                 hit[i].set(bx - gap / 2f, cy - h * 0.05f, bx + gap / 2f, cy + h * 0.05f);
             }
 
@@ -1117,6 +1837,7 @@ final class StandBy {
         }
 
         void drag(int zone, float x, boolean done) {
+            activeBar = done ? 0 : zone;
             RectF r = zone == 1 ? volBar : seekBar;
             float f = Math.max(0f, Math.min(1f, (x - r.left) / Math.max(1f, r.width())));
             if (zone == 1) {
@@ -1152,16 +1873,39 @@ final class StandBy {
 
         // ---------------------------------------------------- Photos
 
-        private void photos(Canvas c, float w, float h, Date now) {
+        /** Draws one photo with the gentle Ken Burns move: a slow push-in and drift, always covering the screen. */
+        private void drawKen(Canvas c, Bitmap b, float w, float h, float zoom, float panX, float panY, int alpha) {
             reset();
-            if (photo != null) {
-                float a = Math.min(1f, (SystemClock.uptimeMillis() - photoAt) / 900f);
-                if (a < 1f && photoPrev != null) { c.drawBitmap(photoPrev, 0, 0, null); postInvalidateOnAnimation(); }
-                p.setAlpha(Math.round(a * 255));
-                c.drawBitmap(photo, 0, 0, p);
-                p.setAlpha(255);
+            p.setAlpha(alpha);
+            p.setFilterBitmap(true);
+            c.save();
+            c.translate(w / 2f + panX, h / 2f + panY);
+            c.scale(zoom, zoom);
+            c.drawBitmap(b, -b.getWidth() / 2f, -b.getHeight() / 2f, p);
+            c.restore();
+            reset();
+        }
+
+        private void photos(Canvas c, float w, float h, Date now) {
+            long t = SystemClock.uptimeMillis();
+            if (sceneLive) {
+                // the photo is behind the window, with the weather over it
+            } else if (photo != null) {
+                float elapsed = Math.max(0f, (t - photoAt) / 1000f);
+                float travel = smooth(clamp01(elapsed / 20f));
+                float zoom = 1.055f + 0.085f * travel;
+                float panX = (float) Math.sin(elapsed * 0.16f) * w * 0.012f + (travel - 0.5f) * w * 0.010f;
+                float panY = (float) Math.cos(elapsed * 0.13f) * h * 0.009f;
+                float a = smooth(clamp01((t - photoAt) / 1100f));
+                if (a < 1f && photoPrev != null) drawKen(c, photoPrev, w, h, 1.06f, 0f, 0f, 255);
+                drawKen(c, photo, w, h, zoom, panX, panY, Math.round(a * 255f));
             } else {
-                p.setShader(new LinearGradient(0, 0, w, h, 0xFF2C3E50, 0xFF4CA1AF, Shader.TileMode.CLAMP));
+                reset();
+                p.setShader(gPhotoEmpty.get(0, 0, w, h, 0xFF22344A, 0xFF3E7E8C));
+                c.drawRect(0, 0, w, h, p);
+                reset();
+                p.setShader(new RadialGradient(w * 0.5f, h * 0.42f, Math.max(w, h) * 0.62f,
+                        0x334CA1AF, 0x00000000, Shader.TileMode.CLAMP));
                 c.drawRect(0, 0, w, h, p);
                 reset();
                 p.setTypeface(Ui.MED);
@@ -1169,19 +1913,32 @@ final class StandBy {
                 p.setColor(0xB3FFFFFF);
                 center(c, "Add photos to the GlassHome/photos folder", w / 2f, h * 0.9f);
             }
+            // soft top and bottom vignettes: the clock sits in the dark part, the picture keeps its depth
             reset();
-            p.setShader(new LinearGradient(0, 0, 0, h * 0.5f, 0x66000000, 0x00000000, Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, w, h * 0.5f, p);
+            p.setShader(gPhotoTop.get(0, 0, 0, h * 0.48f, 0x80000000, 0x00000000));
+            c.drawRect(0, 0, w, h * 0.48f, p);
+            reset();
+            p.setShader(gPhotoBottom.get(0, h * 0.58f, 0, h, 0x00000000, 0x66000000));
+            c.drawRect(0, h * 0.58f, w, h, p);
+
             reset();
             p.setTextAlign(Paint.Align.RIGHT);
             p.setTypeface(Ui.SEMI);
-            p.setTextSize(h * 0.06f);
+            p.setTextSize(h * 0.058f);
             p.setColor(0xFFFFFFFF);
-            p.setShadowLayer(h * 0.01f, 0, h * 0.003f, 0x66000000);
-            c.drawText(fmt("EEEE, d MMMM", now, null), w * 0.95f, h * 0.12f, p);
+            p.setShadowLayer(h * 0.014f, 0, h * 0.004f, 0x8C000000);
+            p.setLetterSpacing(0.01f);
+            c.drawText(dEEEEdMMMM, w * 0.95f, h * 0.12f, p);
+            reset();
             p.setTypeface(Ui.D_SEMI);
             p.setTextSize(h * 0.26f);
-            c.drawText(time(now), w * 0.955f, h * 0.36f, p);
+            String tm = time(now);
+            float cap = capH(), base = h * 0.36f;
+            p.setShader(gPhotoTime.get(0, base - cap, 0, base, 0xFFFFFFFF, 0xD6FFFFFF));
+            p.setShadowLayer(h * 0.022f, 0, h * 0.006f, 0x80000000);
+            p.setTextAlign(Paint.Align.RIGHT);
+            c.drawText(tm, w * 0.955f, base, p);
+            reset();
         }
 
         // ---------------------------------------------------- Widgets
@@ -1214,18 +1971,14 @@ final class StandBy {
             card(c, r, 0xFF1C1C1E);
             float H = r.height(), pad = H * 0.13f, as = H - 2 * pad;
             RectF ar = new RectF(r.left + pad, r.top + pad, r.left + pad + as, r.top + pad + as);
+            // soft drop shadow under the cover, then the art itself
             reset();
-            if (has && art != null) {
-                android.graphics.BitmapShader sh = new android.graphics.BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                Matrix mx = new Matrix();
-                float sc = Math.max(as / art.getWidth(), as / art.getHeight());
-                mx.setScale(sc, sc);
-                mx.postTranslate(ar.left - (art.getWidth() * sc - as) / 2f, ar.top - (art.getHeight() * sc - as) / 2f);
-                sh.setLocalMatrix(mx);
-                p.setShader(sh);
-            } else p.setShader(new LinearGradient(0, ar.top, 0, ar.bottom, 0xFFFB5C74, 0xFFFA233B, Shader.TileMode.CLAMP));
-            c.drawRoundRect(ar, as * 0.12f, as * 0.12f, p);
-            if (!has || art == null) { float gl = as * 0.45f; Glyphs.draw(c, Glyphs.MUSIC, ar.centerX() - gl / 2f, ar.centerY() - gl / 2f, gl, 0xFFFFFFFF); }
+            tmp.set(ar);
+            tmp.offset(0, H * 0.035f);
+            p.setColor(0x33000000);
+            float rad = coverCorner(has ? art : null, as, as * 0.12f);
+            c.drawRoundRect(tmp, rad, rad, p);
+            cover(c, ar, as * 0.12f, has ? art : null, gArtSheen, 0x24FFFFFF);
 
             float inner = r.right - pad - (ar.right + pad);                  // width right of the cover
             float tx = ar.right + pad, tw = inner * 0.40f;                     // title + timeline block
@@ -1263,7 +2016,7 @@ final class StandBy {
             int[] glyphs = {Glyphs.PREV, playing ? Glyphs.PAUSE : Glyphs.PLAY, Glyphs.NEXT};
             for (int i = 0; i < 3; i++) {
                 float x = cx + (i - 1) * gap, sz = i == 1 ? gl * 1.3f : gl;
-                Glyphs.draw(c, glyphs[i], x - sz / 2f, cy - sz / 2f, sz, 0xFFFFFFFF);
+                playerButton(c, i, x, cy, sz, glyphs[i], 0xFFFFFFFF, i == 1 ? sz * 0.86f : 0f);
                 hit[i].set(x - gap / 2f, cy - H * 0.3f, x + gap / 2f, cy + H * 0.3f);
             }
 
@@ -1284,18 +2037,7 @@ final class StandBy {
             card(c, r, 0xFF1C1C1E);
             float H = r.height(), pad = H * 0.09f, as = Math.min(H - 2 * pad, r.width() * 0.36f);
             RectF ar = new RectF(r.left + pad, r.centerY() - as / 2f, r.left + pad + as, r.centerY() + as / 2f);
-            reset();
-            if (has && art != null) {
-                android.graphics.BitmapShader sh = new android.graphics.BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                Matrix mx = new Matrix();
-                float sc = Math.max(as / art.getWidth(), as / art.getHeight());
-                mx.setScale(sc, sc);
-                mx.postTranslate(ar.left - (art.getWidth() * sc - as) / 2f, ar.top - (art.getHeight() * sc - as) / 2f);
-                sh.setLocalMatrix(mx);
-                p.setShader(sh);
-            } else p.setShader(new LinearGradient(0, ar.top, 0, ar.bottom, 0xFFFB5C74, 0xFFFA233B, Shader.TileMode.CLAMP));
-            c.drawRoundRect(ar, as * 0.1f, as * 0.1f, p);
-            if (!has || art == null) { float g = as * 0.45f; Glyphs.draw(c, Glyphs.MUSIC, ar.centerX() - g / 2f, ar.centerY() - g / 2f, g, 0xFFFFFFFF); }
+            cover(c, ar, as * 0.1f, has ? art : null, null, 0);
 
             float tx = ar.right + pad, tw = r.right - pad - tx;
             reset();
@@ -1321,7 +2063,7 @@ final class StandBy {
             int[] glyphs = {Glyphs.PREV, playing ? Glyphs.PAUSE : Glyphs.PLAY, Glyphs.NEXT};
             for (int i = 0; i < 3; i++) {
                 float bx = cx + (i - 1) * gap, sz = i == 1 ? g * 1.25f : g;
-                Glyphs.draw(c, glyphs[i], bx - sz / 2f, cy - sz / 2f, sz, 0xFFFFFFFF);
+                playerButton(c, i, bx, cy, sz, glyphs[i], 0xFFFFFFFF, 0f);
                 hit[i].set(bx - gap / 2f, cy - H * 0.11f, bx + gap / 2f, cy + H * 0.11f);
             }
 
@@ -1338,27 +2080,45 @@ final class StandBy {
         private float cornerR;
 
         private void card(Canvas c, RectF r, int color) {
-            reset();
-            p.setColor(color);
             float rad = cornerR > 0 ? cornerR : r.height() * 0.11f;
+            boolean wide = r.width() > r.height() * 1.25f;
+            reset();
+            p.setShader((wide ? gCardWide : gCardSq).get(0, r.top, 0, r.bottom, Icons.lighten(color, 0.075f), color));
             c.drawRoundRect(r, rad, rad, p);
+            sheen(c, wide ? gCardWideSheen : gCardSqSheen, r, rad, 0x12FFFFFF, 0.48f);
+            rim(c, r, rad, 0x1FFFFFFF, Math.max(1f, r.height() * 0.007f));
         }
 
         private void clockWidget(Canvas c, RectF r, Date now) {
             card(c, r, 0xFF1C1C1E);
             float cx = r.centerX(), cy = r.centerY(), rad = Math.min(r.width(), r.height()) * 0.42f;
+            // soft orange halo and a subtle dial bowl give the small clock depth
             reset();
-            p.setColor(0xFF000000);
-            c.drawCircle(cx, cy, rad, p);
+            p.setShader(rWidgetBg.get(cx, cy, rad * 1.42f, 0x2EFF9F0A, 0x00000000));
+            c.drawCircle(cx, cy, rad * 1.42f, p);
+            reset();
+            p.setShader(rWidgetDial.get(cx, cy, rad * 1.03f, 0xFF18181B, 0xFF050506));
+            c.drawCircle(cx, cy, rad * 1.03f, p);
+            reset();
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeWidth(rad * 0.007f);
+            p.setColor(0x26FFFFFF);
+            c.drawCircle(cx, cy, rad * 1.01f, p);
             for (int i = 0; i < 60; i++) {
                 if (i % 5 == 0) continue;
                 double a = Math.PI * 2 * i / 60;
-                p.setColor(0x4DFFFFFF);
-                p.setStrokeWidth(rad * 0.012f);
-                c.drawLine(cx + (float) Math.sin(a) * rad * 0.90f, cy - (float) Math.cos(a) * rad * 0.90f,
-                        cx + (float) Math.sin(a) * rad * 0.95f, cy - (float) Math.cos(a) * rad * 0.95f, p);
+                p.setColor(0x47FFFFFF);
+                p.setStrokeWidth(rad * 0.011f);
+                c.drawLine(cx + (float) Math.sin(a) * rad * 0.905f, cy - (float) Math.cos(a) * rad * 0.905f,
+                        cx + (float) Math.sin(a) * rad * 0.955f, cy - (float) Math.cos(a) * rad * 0.955f, p);
+            }
+            for (int i = 0; i < 12; i++) {
+                double a = Math.PI * 2 * i / 12;
+                p.setColor(0xD9FFFFFF);
+                p.setStrokeWidth(rad * 0.019f);
+                c.drawLine(cx + (float) Math.sin(a) * rad * 0.88f, cy - (float) Math.cos(a) * rad * 0.88f,
+                        cx + (float) Math.sin(a) * rad * 0.955f, cy - (float) Math.cos(a) * rad * 0.955f, p);
             }
             reset();
             p.setTypeface(Ui.D_MED);
@@ -1366,36 +2126,41 @@ final class StandBy {
             p.setColor(0xFFFFFFFF);
             for (int i = 1; i <= 12; i++) {
                 double a = Math.PI * 2 * i / 12;
-                center(c, String.valueOf(i), cx + (float) Math.sin(a) * rad * 0.76f, cy - (float) Math.cos(a) * rad * 0.76f);
+                center(c, String.valueOf(i), cx + (float) Math.sin(a) * rad * 0.75f, cy - (float) Math.cos(a) * rad * 0.75f);
             }
-            Calendar k = Calendar.getInstance();
-            k.setTime(now);
             // seconds with their fraction: the second hand sweeps smoothly like the iPhone, no tick
-            float s = k.get(Calendar.SECOND) + k.get(Calendar.MILLISECOND) / 1000f, m = k.get(Calendar.MINUTE) + s / 60f, hr = k.get(Calendar.HOUR) + m / 60f;
+            float s = cal.get(Calendar.SECOND) + cal.get(Calendar.MILLISECOND) / 1000f, m = cal.get(Calendar.MINUTE) + s / 60f, hr = cal.get(Calendar.HOUR) + m / 60f;
             hand(c, cx, cy, hr / 12f, rad * 0.48f, rad * 0.06f, 0xFFFFFFFF, true);
             hand(c, cx, cy, m / 60f, rad * 0.76f, rad * 0.045f, 0xFFFFFFFF, true);
             hand(c, cx, cy, s / 60f, rad * 0.84f, rad * 0.016f, 0xFFFF9F0A, false);
+            double sa = Math.PI * 2 * (s / 60f);
+            float tipX = cx + (float) Math.sin(sa) * rad * 0.84f, tipY = cy - (float) Math.cos(sa) * rad * 0.84f;
+            reset();
+            p.setColor(0x29FF9F0A); c.drawCircle(tipX, tipY, rad * 0.06f, p);
+            p.setColor(0x59FF9F0A); c.drawCircle(tipX, tipY, rad * 0.034f, p);
+            p.setColor(0xFFFF9F0A); c.drawCircle(tipX, tipY, rad * 0.018f, p);
             reset();
             p.setColor(0xFFFF9F0A);
-            c.drawCircle(cx, cy, rad * 0.035f, p);
+            c.drawCircle(cx, cy, rad * 0.04f, p);
             p.setColor(0xFF000000);
-            c.drawCircle(cx, cy, rad * 0.014f, p);
+            c.drawCircle(cx, cy, rad * 0.016f, p);
         }
 
         private void calendarWidget(Canvas c, RectF r, Date now) {
             card(c, r, 0xFF1C1C1E);
             float pad = r.width() * 0.08f;
             RectF in = new RectF(r.left + pad, r.top + pad, r.right - pad, r.bottom - pad * 0.8f);
-            Calendar k = Calendar.getInstance();
-            int today = k.get(Calendar.DAY_OF_MONTH);
+            int today = cal.get(Calendar.DAY_OF_MONTH);
             reset();
             p.setTypeface(Ui.BOLD);
             p.setTextSize(in.height() * 0.075f);
             p.setColor(0xFFFF453A);
-            p.setLetterSpacing(0.02f);
-            c.drawText(new SimpleDateFormat("MMMM", Locale.ENGLISH).format(k.getTime()).toUpperCase(Locale.ENGLISH), in.left, in.top + in.height() * 0.07f, p);
+            p.setLetterSpacing(0.035f);
+            c.drawText(dMonthUp, in.left, in.top + in.height() * 0.07f, p);
             String[] wd = {"S", "M", "T", "W", "T", "F", "S"};
             float cell = in.width() / 7f, y0 = in.top + in.height() * 0.21f;
+            Calendar k = Calendar.getInstance();
+            k.setTime(now);
             k.set(Calendar.DAY_OF_MONTH, 1);
             int first = k.get(Calendar.DAY_OF_WEEK) - 1, days = k.getActualMaximum(Calendar.DAY_OF_MONTH);
             int weeks = (first + days + 6) / 7;
@@ -1405,13 +2170,20 @@ final class StandBy {
             p.setTextSize(in.height() * 0.055f);
             p.setColor(0x8CFFFFFF);
             for (int i = 0; i < 7; i++) center(c, wd[i], in.left + cell * (i + 0.5f), y0);
-            p.setTextSize(in.height() * 0.068f);
+            float cellR = Math.min(cell, row);
             for (int d = 1; d <= days; d++) {
                 int idx = first + d - 1;
                 float cx = in.left + cell * (idx % 7 + 0.5f), cy = y0 + row * (idx / 7 + 1);
                 if (d == today) {
-                    p.setColor(0xFFFF453A);
-                    c.drawCircle(cx, cy, Math.min(cell, row) * 0.46f, p);
+                    float rr = cellR * 0.46f;
+                    reset();
+                    p.setShader(rTodayGlow.get(cx, cy, cellR * 0.88f, 0x66FF453A, 0x00FF453A));
+                    c.drawCircle(cx, cy, cellR * 0.88f, p);
+                    reset();
+                    p.setShader(gCalToday.get(cx, cy - rr, cx, cy + rr, 0xFFFF6B5F, 0xFFE4332A));
+                    c.drawCircle(cx, cy, rr, p);
+                    reset();
+                    p.setTextSize(in.height() * 0.068f);
                     p.setTypeface(Ui.BOLD);
                     p.setColor(0xFFFFFFFF);
                 } else {
@@ -1422,33 +2194,85 @@ final class StandBy {
             }
         }
 
+        /** Live animated sky and precipitation behind the screensaver Weather widget. */
+        private final LiveWeather.Scene weatherScene = new LiveWeather.Scene();
+
         private void weatherWidget(Canvas c, RectF r) {
             float rad = cornerR > 0 ? cornerR : r.height() * 0.11f;
+            boolean known = !wxTemp.isEmpty();
+            int glyph = known ? wxGlyph : Glyphs.CLOUD;
             reset();
-            weatherScene.draw(c, r, rad, data == null || data.temp() == null || data.temp().isEmpty() ? Glyphs.CLOUD : data.weatherGlyph());
+            weatherScene.draw(c, r, rad, known ? glyph : Glyphs.CLOUD, !weatherOn(style));
+            // faint glass darkening at the foot of the card so the condition text always reads
+            reset();
+            p.setShader(gWxScrim.get(0, r.top, 0, r.bottom, 0x00000000, 0x40000000));
+            c.drawRoundRect(r, rad, rad, p);
+            reset();
+            rim(c, r, rad, 0x33FFFFFF, Math.max(1f, r.height() * 0.006f));
             float pad = r.width() * 0.08f;
-            String temp = data == null ? "" : data.temp(), place = data == null ? "" : data.place();
-            boolean known = temp != null && !temp.isEmpty();
+            String place = data == null ? "" : data.place();
             reset();
             p.setTypeface(Ui.SEMI);
-            p.setTextSize(r.height() * 0.07f);
-            p.setColor(0xFFFFFFFF);
+            p.setTextSize(r.height() * 0.068f);
+            p.setColor(0xE6FFFFFF);
             c.drawText(place == null || place.isEmpty() ? "My Location" : place, r.left + pad, r.top + pad + r.height() * 0.05f, p);
+            // temperature and the glass condition pill cross-fade when the weather changes
+            long ms = SystemClock.uptimeMillis();
+            float f = wxAnim(ms);
+            if (f < 1f) {
+                drawWxWidgetInfo(c, r, pad, 1f - f, -r.height() * 0.024f * f, wxPrevTemp, wxPrevLabel, wxPrevGlyph);
+            }
+            drawWxWidgetInfo(c, r, pad, f, r.height() * 0.024f * (1f - f), wxTemp, wxLabel, wxGlyph);
+            reset();
+        }
+
+        private void drawWxWidgetInfo(Canvas c, RectF r, float pad, float alpha, float dy, String temp, String label, int glyph) {
+            if (alpha <= 0.004f) return;
+            reset();
+            boolean known = temp != null && !temp.isEmpty();
+            String tv = known ? temp.replace("C", "").replace("°°", "°") : "--";
             p.setTypeface(Ui.D_LIGHT);
             p.setTextSize(r.height() * 0.30f);
-            c.drawText(known ? temp.replace("C", "").replace("°°", "°") : "--", r.left + pad * 0.85f, r.top + pad + r.height() * 0.36f, p);
-            if (known) {
-                float g = r.height() * 0.13f;
-                Glyphs.draw(c, data.weatherGlyph(), r.left + pad, r.bottom - pad - g * 1.6f, g, 0xFFFFFFFF);
+            p.setColor(alpha(0xFFFFFFFF, alpha));
+            c.drawText(tv, r.left + pad * 0.85f, r.top + pad + r.height() * 0.36f + dy, p);
+            // Liquid Glass pill around the condition label (and its glyph)
+            String lab = known ? (label == null ? "" : label) : "Weather unavailable";
+            float pillH = r.height() * 0.135f;
+            float gp = known && !lab.isEmpty() ? r.height() * 0.060f : 0f;
+            reset();
+            p.setTypeface(Ui.SEMI);
+            p.setTextSize(r.height() * 0.058f);
+            float tw = p.measureText(lab);
+            float padX = pillH * 0.40f, gap = gp > 0 ? pillH * 0.20f : 0f;
+            float pw = padX * 2f + (gp > 0 ? gp + gap : 0f) + tw;
+            float px = r.left + pad * 0.85f, py = r.bottom - pad - pillH + dy * 0.5f, prad = pillH / 2f;
+            reset();
+            p.setColor(0xFFFFFFFF);
+            p.setAlpha(Math.round(alpha * 0.17f));
+            tmp.set(px, py, px + pw, py + pillH);
+            c.drawRoundRect(tmp, prad, prad, p);
+            reset();
+            p.setStyle(Paint.Style.STROKE);
+            float sw = Math.max(1f, r.height() * 0.0038f);
+            p.setStrokeWidth(sw);
+            p.setColor(0xFFFFFFFF);
+            p.setAlpha(Math.round(alpha * 0.30f));
+            float in = sw / 2f;
+            tmp.set(px + in, py + in, px + pw - in, py + pillH - in);
+            c.drawRoundRect(tmp, Math.max(0f, prad - in), Math.max(0f, prad - in), p);
+            float x = px + padX;
+            if (gp > 0) {
+                Glyphs.draw(c, glyph, x, py + (pillH - gp) * 0.5f, gp, alpha(0xF4F8FF, alpha));
+                x += gp + gap;
             }
             reset();
             p.setTypeface(Ui.SEMI);
-            p.setTextSize(r.height() * 0.065f);
-            p.setColor(0xFFFFFFFF);
-            c.drawText(known ? condition(data.weatherGlyph()) : "Weather unavailable", r.left + pad, r.bottom - pad, p);
+            p.setTextSize(r.height() * 0.058f);
+            p.setColor(alpha(0xFFFFFFFF, alpha));
+            p.getFontMetrics(fm);
+            c.drawText(lab, x, py + pillH / 2f - (fm.ascent + fm.descent) / 2f, p);
+            reset();
         }
-
-        private final LiveWeather.Scene weatherScene = new LiveWeather.Scene();
 
         private String condition(int g) {
             switch (g) {
@@ -1472,20 +2296,7 @@ final class StandBy {
             card(c, r, 0xFF1C1C1E);
             float pad = r.width() * 0.08f, as = r.height() * 0.46f;
             RectF ar = new RectF(r.left + pad, r.top + pad, r.left + pad + as, r.top + pad + as);
-            reset();
-            if (has && art != null) {
-                BitmapShader sh = new BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                Matrix mx = new Matrix();
-                float sc = Math.max(as / art.getWidth(), as / art.getHeight());
-                mx.setScale(sc, sc);
-                mx.postTranslate(ar.left, ar.top);
-                sh.setLocalMatrix(mx);
-                p.setShader(sh);
-            } else {
-                p.setShader(new LinearGradient(0, ar.top, 0, ar.bottom, 0xFFFB5C74, 0xFFFA233B, Shader.TileMode.CLAMP));
-            }
-            c.drawRoundRect(ar, as * 0.12f, as * 0.12f, p);
-            if (!has || art == null) { float g = as * 0.5f; Glyphs.draw(c, Glyphs.MUSIC, ar.centerX() - g / 2f, ar.centerY() - g / 2f, g, 0xFFFFFFFF); }
+            cover(c, ar, as * 0.12f, has ? art : null, null, 0);
             // playing bars, top-right like iOS
             if (has && data.playing()) {
                 reset();
