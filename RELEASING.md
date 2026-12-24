@@ -34,4 +34,4 @@ adb -s emulator-5556 reverse --remove tcp:8876
 adb -s emulator-5556 shell am force-stop com.glasshome.launcher
 ```
 
-The switch is global to the emulator and read at launcher creation. It is not an intent extra. Public builds ignore it. Without it, personal builds never check or show an update.
+The switch is global to the emulator and read at launcher creation. It is not an intent extra. Public builds ignore it. Without it, personal builds check the published version like everyone else (since 1.9.3).

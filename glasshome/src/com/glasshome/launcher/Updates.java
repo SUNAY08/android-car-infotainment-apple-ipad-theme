@@ -34,7 +34,7 @@ final class Updates {
     private int installed;
     private long next, later;
     private int dismissed;
-    private boolean started, waiting, returned, online;
+    private boolean started, waiting, returned, online, wanted;
     private volatile boolean destroyed;
     private UpdateTransfer job;
     private Uri ready;
@@ -56,22 +56,23 @@ final class Updates {
         WORK.execute(new Runnable() {
             @Override public void run() {
                 try {
-                    if (release) {
+                    // On a test build this setting may point at a local copy of the update file; a release never looks at it.
+                    String test = release ? null : Settings.Global.getString(a.getContentResolver(), "glasshome_update_url");
+                    boolean local = UpdateInfo.local(test) || test != null && test.startsWith("https://");
+                    if (!local) {
+                        // Everyone, the owner's own build too: the published version.
                         // Prefer the Cloudflare mailbox mirror (same origin as counting): many units cannot open GitHub.
                         String origin = Stats.readOrigin(a.getAssets());
                         if (origin != null) {
                             source = origin + "/v1/update.json";
                             fallback = UpdateInfo.LATEST;
                         } else source = UpdateInfo.LATEST;
-                    } else {
-                        source = Settings.Global.getString(a.getContentResolver(), "glasshome_update_url");
-                        if (!UpdateInfo.local(source) && (source == null || !source.startsWith("https://"))) return;
-                    }
+                    } else source = test;
                     PackageInfo p = a.getPackageManager().getPackageInfo(a.getPackageName(), 0);
                     installed = p.versionCode;
                     version = p.versionName;
-                    prefs = a.getSharedPreferences(release ? "updates" : "updates_test", 0);
-                    if (!release && !source.equals(prefs.getString("source", "")))
+                    prefs = a.getSharedPreferences(local ? "updates_test" : "updates", 0);
+                    if (local && !source.equals(prefs.getString("source", "")))
                         prefs.edit().clear().putString("source", source).commit();
                     automatic = prefs.getBoolean("auto", true);
                     checked = prefs.getLong("checked", 0);
@@ -90,6 +91,7 @@ final class Updates {
                         schedule();
                         network();
                         refresh();
+                        if (wanted) { wanted = false; open(); }
                     } });
                 } catch (Exception e) { Log.w("GlassHome", "Updates unavailable"); }
             }
@@ -112,6 +114,9 @@ final class Updates {
     }
 
     boolean ready() { return started; }
+
+    /** Asked for before the start-up read is done: the screen opens by itself when it is. */
+    void openSoon() { wanted = true; }
 
     /**
      * The unit has just gone online (car started, Wi-Fi joined, or joined again after a drop).
