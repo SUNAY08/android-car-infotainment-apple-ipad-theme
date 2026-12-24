@@ -15,6 +15,19 @@ final class Glyphs {
 
     private Glyphs() {}
 
+    /** What a button that shows only this symbol is called, for a screen reader. */
+    static String name(int glyph) {
+        switch (glyph) {
+            case PHONE: return "Call"; case EQ: return "Equalizer"; case GEAR: return "Settings"; case MUSIC: return "Music";
+            case GRID: case APPS4: return "Apps"; case PREV: return "Previous"; case NEXT: return "Next";
+            case PLAY: return "Play"; case PAUSE: return "Pause"; case WIFI: return "Wi-Fi"; case BT: return "Bluetooth";
+            case SEARCH: return "Search"; case BACK: return "Back"; case NAV: return "Navigation"; case HOME: return "Home";
+            case SPEAKER: return "Volume"; case LIST: return "Lyrics"; case COVERS: return "Album covers"; case QUOTE: return "Lyrics";
+            case CRESCENT: return "Dark Mode"; case EXIT: return "Exit"; case SUN: return "Brightness"; case CAMERA: return "Camera";
+            default: return null;
+        }
+    }
+
     private static final double SYNODIC = 29.530588853;         // days from one new moon to the next
     private static final long NEW_MOON_2000 = 947182440000L;    // a known new moon: 6 Jan 2000, 18:14 UTC
 

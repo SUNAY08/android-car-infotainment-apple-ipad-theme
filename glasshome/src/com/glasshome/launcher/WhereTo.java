@@ -27,6 +27,7 @@ final class WhereTo {
     private LinearLayout list;
     private TextView status;
     private GlassKeyboard keys;
+    private int seq;                                            // newest request wins; stale answers are dropped
 
     WhereTo(MainActivity a, FrameLayout root) { this.a = a; this.root = root; }
 
@@ -54,12 +55,16 @@ final class WhereTo {
             TextView end = Ui.text(a, 17, 0xFFFF453A, Ui.SEMI);
             end.setText("End Route");
             end.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(14), Ui.dp(10));
+            end.setClickable(true);
+            Ui.pressable(end, 0.93f);
             end.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { RouteHub.end(); close(); } });
             head.addView(end);
         }
         TextView cancel = Ui.text(a, 18, BLUE, Ui.SEMI);
         cancel.setText("Cancel");
         cancel.setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(4), Ui.dp(10));
+        cancel.setClickable(true);
+        Ui.pressable(cancel, 0.93f);
         cancel.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { close(); } });
         head.addView(cancel);
         panel.addView(head, new LinearLayout.LayoutParams(-1, -2));
@@ -79,6 +84,7 @@ final class WhereTo {
         field.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(19));
         field.setSingleLine(true);
         field.setPadding(Ui.dp(10), Ui.dp(12), 0, Ui.dp(12));
+        Ui.pressable(field, 0.99f);
         box.addView(field, MainActivity.lp(0, -2, 1));
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
         bl.topMargin = Ui.dp(10);
@@ -135,8 +141,15 @@ final class WhereTo {
             @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
             @Override public void afterTextChanged(Editable e) {
                 field.removeCallbacks(suggest);
-                if (e.length() == 0) showRecents();
-                else if (e.toString().trim().length() >= 3) field.postDelayed(suggest, 450);   // suggestions as you type
+                seq++;
+                String q = e.toString().trim();
+                if (q.length() == 0) showRecents();
+                else if (q.length() < 3) {
+                    status.setText("Type at least 3 letters for suggestions");
+                    list.removeAllViews();
+                } else {
+                    field.postDelayed(suggest, 450);                 // suggestions as you type
+                }
             }
         });
         showRecents();
@@ -148,8 +161,14 @@ final class WhereTo {
         final FrameLayout o = overlay;
         if (o == null) return;
         overlay = null;
+        cancelPending();
         if (keys != null) keys.hide();
-        o.animate().alpha(0f).setDuration(150).withEndAction(new Runnable() { @Override public void run() { root.removeView(o); } }).start();
+        // Remove at once rather than fading: picking a destination starts Google Maps in the same tap, and a fade
+        // that is paused while Glass Home is in the background could leave the sheet (and its keyboard) on screen
+        // over the nav page when it comes back.
+        o.animate().cancel();
+        o.setVisibility(View.GONE);
+        root.removeView(o);
     }
 
     private void showRecents() {
@@ -158,16 +177,25 @@ final class WhereTo {
         fill(r);
     }
 
+    /** Clears a stale list if the sheet is closed while a request is still out. */
+    void cancelPending() {
+        if (field != null) field.removeCallbacks(suggest);
+        seq++;
+    }
+
     private final Runnable suggest = new Runnable() {
         @Override public void run() {
-            if (overlay == null) return;
+            if (overlay == null || field == null) return;
             final String q = field.getText().toString().trim();
             if (q.length() < 3) return;
+            final int my = ++seq;
             status.setText("Suggestions\u2026");
             RouteHub.suggest(q, new RouteHub.Found() {
                 @Override public void onFound(List<RouteHub.Place> places, String error) {
-                    if (overlay == null || !q.equals(field.getText().toString().trim())) return;
-                    status.setText(places.isEmpty() ? "Press Search to look further" : "SUGGESTIONS");
+                    if (overlay == null || my != seq || !q.equals(field.getText().toString().trim())) return;
+                    if (error != null) status.setText(error);
+                    else if (places.isEmpty()) status.setText("No suggestions \u2014 press Search to look further");
+                    else status.setText("SUGGESTIONS");
                     fill(places);
                 }
             });
@@ -178,13 +206,14 @@ final class WhereTo {
 
     private void nearby(int kind) {
         field.removeCallbacks(suggest);
+        final int my = ++seq;
         boolean along = RouteHub.active() && RouteHub.snapped != null;
         String what = RouteHub.NEARBY[kind][0].replaceAll("^\\S+\\s+", "");
         status.setText((along ? what + " along your route\u2026" : what + " near you\u2026").toUpperCase(Locale.US));
         list.removeAllViews();
         RouteHub.nearby(kind, new RouteHub.Found() {
             @Override public void onFound(List<RouteHub.Place> places, String error) {
-                if (overlay == null) return;
+                if (overlay == null || my != seq) return;
                 boolean along = !places.isEmpty() && places.get(0).ahead >= 0;
                 status.setText(error != null ? error : along ? "ALONG YOUR ROUTE \u2014 TAP TO ADD A STOP" : "NEAR YOU");
                 asStops = along && RouteHub.dest != null;
@@ -196,14 +225,20 @@ final class WhereTo {
 
     private void search() {
         field.removeCallbacks(suggest);
-        String q = field.getText().toString().trim();
-        if (q.length() < 2) return;
+        final String q = field.getText().toString().trim();
+        if (q.length() < 2) {
+            status.setText("Type at least 2 letters to search");
+            return;
+        }
+        final int my = ++seq;
         status.setText("Searching\u2026");
         list.removeAllViews();
         RouteHub.search(q, new RouteHub.Found() {
             @Override public void onFound(List<RouteHub.Place> places, String error) {
-                if (overlay == null) return;
-                status.setText(error != null ? error : "RESULTS");
+                if (overlay == null || my != seq || !q.equals(field.getText().toString().trim())) return;
+                if (error != null) status.setText(error);
+                else if (places.isEmpty()) status.setText("No places found \u2014 try a different name");
+                else status.setText("RESULTS");
                 fill(places);
             }
         });

@@ -137,6 +137,8 @@ final class ConnectSheet {
         TextView more = Ui.text(a, 18, BLUE, Ui.MED);
         more.setText("More settings");
         more.setPadding(Ui.dp(16), Ui.dp(14), Ui.dp(16), Ui.dp(14));
+        more.setClickable(true);
+        Ui.pressable(more, 0.95f);
         more.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 close();
@@ -145,13 +147,15 @@ final class ConnectSheet {
             }
         });
         head.addView(more);
-        TextView done = Ui.text(a, 20, BLUE, Ui.SEMI);
+        TextView done = Ui.text(a, 18, Ui.WHITE, Ui.SEMI);
         done.setText("Done");
         done.setGravity(Gravity.CENTER);
         done.setMinWidth(Ui.dp(96));
         done.setMinHeight(Ui.dp(52));
-        done.setBackground(new Ui.Glass(Ui.dp(16), 0x33FFFFFF));
+        done.setBackground(new Ui.Glass(Ui.dp(26), 0xFF0A84FF));          // the same blue capsule on every sheet
         done.setPadding(Ui.dp(18), Ui.dp(10), Ui.dp(18), Ui.dp(10));
+        done.setClickable(true);
+        Ui.pressable(done);
         done.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { close(); } });
         head.addView(done);
         panel.addView(head, new LinearLayout.LayoutParams(-1, -2));
@@ -262,14 +266,16 @@ final class ConnectSheet {
         TextView t = Ui.text(a, 19, Ui.WHITE, Ui.SEMI);
         t.setText(label);
         t.setGravity(Gravity.CENTER);
+        t.setClickable(true);
+        Ui.pressable(t, 0.95f);
         t.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { select(which); } });
         return t;
     }
 
     private void select(int which) {
         tab = which;
-        tabWifi.setBackground(which == WIFI ? new Ui.Glass(Ui.dp(18), 0x80636366) : null);
-        tabBt.setBackground(which == BT ? new Ui.Glass(Ui.dp(18), 0x80636366) : null);
+        Ui.fill(tabWifi, Ui.dp(18), which == WIFI ? 0x80636366 : 0);
+        Ui.fill(tabBt, Ui.dp(18), which == BT ? 0x80636366 : 0);
         tabWifi.setTextColor(which == WIFI ? Ui.WHITE : SUB);
         tabBt.setTextColor(which == BT ? Ui.WHITE : SUB);
         if (which == WIFI) try { wm.startScan(); } catch (Throwable ignored) {}
@@ -512,6 +518,8 @@ final class ConnectSheet {
         s.setMinHeight(Ui.dp(64));
         s.setPadding(Ui.dp(18), Ui.dp(18), Ui.dp(18), Ui.dp(18));
         s.setBackground(pressBg());
+        s.setClickable(true);
+        Ui.pressable(s);
         s.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 try {
@@ -731,6 +739,7 @@ final class ConnectSheet {
             pw.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(19));
             pw.setSingleLine(true);
             pw.setPadding(0, Ui.dp(14), 0, Ui.dp(14));
+            Ui.pressable(pw, 0.99f);
             pw.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             pw.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
                     | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
@@ -738,6 +747,8 @@ final class ConnectSheet {
             final TextView eye = Ui.text(a, 15, BLUE, Ui.MED);
             eye.setText("Show");
             eye.setPadding(Ui.dp(12), Ui.dp(14), Ui.dp(12), Ui.dp(14));
+            eye.setClickable(true);
+            Ui.pressable(eye, 0.93f);
             eye.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     boolean hidden = (pw.getInputType() & InputType.TYPE_TEXT_VARIATION_PASSWORD) == InputType.TYPE_TEXT_VARIATION_PASSWORD;
@@ -753,15 +764,14 @@ final class ConnectSheet {
             bl.topMargin = Ui.dp(18);
             top.addView(box, bl);
             // Join only lights up once the password is long enough for Wi-Fi (8+)
-            go.setAlpha(0.35f);
+            go.setAlpha(0.4f);
             go.setEnabled(false);
             pw.addTextChangedListener(new android.text.TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence x, int st, int c, int af) {}
                 @Override public void onTextChanged(CharSequence x, int st, int b, int c) {}
                 @Override public void afterTextChanged(android.text.Editable e) {
                     boolean ok = e.length() >= 8;
-                    go.setEnabled(ok);
-                    go.setAlpha(ok ? 1f : 0.35f);
+                    if (ok != go.isEnabled()) Ui.enable(go, ok);
                     if (keys != null) keys.setGoEnabled(ok);
                 }
             });
@@ -783,6 +793,8 @@ final class ConnectSheet {
         cancel.setText("Cancel");
         cancel.setGravity(Gravity.CENTER);
         cancel.setBackground(pressBg());
+        cancel.setClickable(true);
+        Ui.pressable(cancel);
         cancel.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { dismissDialog(); } });
         btns.addView(cancel, MainActivity.lp(0, Ui.dp(64), 1));
         View vbar = new View(a);
@@ -791,6 +803,8 @@ final class ConnectSheet {
         go.setText(action);
         go.setGravity(Gravity.CENTER);
         go.setBackground(pressBg());
+        go.setClickable(true);
+        Ui.pressable(go);
         final EditText f = field;
         go.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -869,6 +883,8 @@ final class ConnectSheet {
         top.addView(tx, MainActivity.lp(0, -2, 1));
         if (flip != null) {
             top.addView(toggle(which, on, flip));
+            top.setClickable(true);
+            Ui.pressable(top, 0.985f);
             top.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { flip.run(); } });
         }
         hero.addView(top, new LinearLayout.LayoutParams(-1, -2));
@@ -1021,7 +1037,11 @@ final class ConnectSheet {
         }
         if (tap != null) {
             r.setClickable(true);
-            r.setBackground(pressBg());
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setColor(0);
+            bg.setCornerRadius(Ui.dp(16));
+            r.setBackground(bg);
+            Ui.pressable(r, 0.99f);
             r.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { tap.run(); } });
         }
         return r;
@@ -1059,37 +1079,14 @@ final class ConnectSheet {
 
     /** iOS switch: slides and turns green, carrying its position across list rebuilds. */
     private View toggle(final int which, final boolean on, final Runnable flip) {
-        final float target = on ? 1f : 0f;
-        final float[] pos = {togglePos[which] < 0 ? target : togglePos[which]};
-        View v = new View(a) {
-            final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            @Override protected void onDraw(Canvas c) {
-                if (Math.abs(pos[0] - target) > 0.01f) { pos[0] += (target - pos[0]) * 0.28f; postInvalidateOnAnimation(); }
-                else pos[0] = target;
-                togglePos[which] = pos[0];
-                // big switch drawn in the middle; the padding around it is extra touch area
-                float l = getPaddingLeft(), t = getPaddingTop();
-                float w = getWidth() - l - getPaddingRight(), h = getHeight() - t - getPaddingBottom(), r = h / 2f, k = pos[0];
-                p.setColor(mix(0xFF39393D, 0xFF34C759, k));
-                c.drawRoundRect(l, t, l + w, t + h, r, r, p);
-                float cx = l + r + k * (w - 2 * r), cy = t + r;
-                p.setColor(0x40000000);
-                c.drawCircle(cx, cy + Ui.dp(1.5f), r - Ui.dp(3), p);
-                p.setColor(0xFFFFFFFF);
-                c.drawCircle(cx, cy, r - Ui.dp(3.5f), p);
-            }
+        Toggle v = new Toggle(a, on, which == WIFI ? "Wi-Fi" : "Bluetooth") {
+            @Override protected void onDraw(Canvas c) { super.onDraw(c); togglePos[which] = at(); }
         };
+        if (togglePos[which] >= 0) v.from(togglePos[which]);
         v.setPadding(Ui.dp(8), Ui.dp(8), Ui.dp(4), Ui.dp(8));
         v.setLayoutParams(MainActivity.sized(120, 80));
         v.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { flip.run(); } });
         return v;
-    }
-
-    private static int mix(int c0, int c1, float t) {
-        int a0 = c0 >>> 24, r0 = (c0 >> 16) & 255, g0 = (c0 >> 8) & 255, b0 = c0 & 255;
-        int a1 = c1 >>> 24, r1 = (c1 >> 16) & 255, g1 = (c1 >> 8) & 255, b1 = c1 & 255;
-        return ((int) (a0 + (a1 - a0) * t) << 24) | ((int) (r0 + (r1 - r0) * t) << 16)
-                | ((int) (g0 + (g1 - g0) * t) << 8) | (int) (b0 + (b1 - b0) * t);
     }
 
     /** Wi-Fi strength fan (0..3), with a small lock when it needs a password. */

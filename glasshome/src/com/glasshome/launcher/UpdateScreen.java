@@ -10,12 +10,10 @@ import android.text.TextPaint;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.widget.CompoundButton;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 
 import java.text.SimpleDateFormat;
@@ -43,6 +41,21 @@ final class UpdateScreen {
         TextView t = Ui.text(a, size, Ui.WHITE, Ui.MED);
         t.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
         return t;
+    }
+
+    /** Words with the theme's own switch behind them (Android's old one looked nothing like the rest). */
+    private View switchRow(String words, boolean on, Toggle.Changed changed) {
+        LinearLayout row = new LinearLayout(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = label(16);
+        t.setText(words);
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(t, MainActivity.lp(0, -2, 1));
+        Toggle s = new Toggle(a, on, words).onChange(changed);
+        s.setPadding(Ui.dp(14), Ui.dp(7), 0, Ui.dp(7));                 // switch 58x34, finger area 72x48
+        row.addView(s, MainActivity.sized(72, 48));
+        return row;
     }
 
     private TextView button(String text, boolean blue, View.OnClickListener click) {
@@ -75,6 +88,7 @@ final class UpdateScreen {
         private float bodySize, scroll, maxScroll, downY, downScroll;
         private boolean dragging;
         private int pressed;
+        private final Motion.Press press = new Motion.Press();
 
         Prompt() {
             super(a);
@@ -96,6 +110,7 @@ final class UpdateScreen {
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight();
             if (w < 2 || h < 2) return;
+            if (press.step()) postInvalidateOnAnimation();
             Gearware.background(c, w, h, paint);
             float u = Math.min(w / Fit.BASE_W, h / Fit.BASE_H);
             float left = (w - Fit.BASE_W * u) / 2f, top = (h - Fit.BASE_H * u) / 2f;
@@ -121,8 +136,8 @@ final class UpdateScreen {
             float btnW = 250 * u, gap = 18 * u, pair = btnW * 2 + gap, bx = x + (col - pair) / 2f;
             later.set(bx, btnTop, bx + btnW, btnTop + btnH);
             update.set(bx + btnW + gap, btnTop, bx + pair, btnTop + btnH);
-            pill(c, later, "Later", false, pressed == 1, u);
-            pill(c, update, "Update", true, pressed == 2, u);
+            pill(c, later, "Later", false, press.of(1), u);
+            pill(c, update, "Update", true, press.of(2), u);
         }
 
         private void notes(Canvas c, float x, float y, float width, float height, float size) {
@@ -156,8 +171,10 @@ final class UpdateScreen {
             return baseline + fm.descent;
         }
 
-        private void pill(Canvas c, RectF box, String label, boolean main, boolean down, float u) {
-            paint.setColor(main ? (down ? 0xFF084FC4 : BLUE) : (down ? 0x4DFFFFFF : 0x2EFFFFFF));
+        private void pill(Canvas c, RectF box, String label, boolean main, float down, float u) {
+            c.save();
+            c.scale(1f - 0.05f * down, 1f - 0.05f * down, box.centerX(), box.centerY());
+            paint.setColor(main ? Motion.mix(BLUE, 0xFF084FC4, down) : Motion.mix(0x2EFFFFFF, 0x59FFFFFF, down));
             c.drawRoundRect(box, box.height() / 2f, box.height() / 2f, paint);
             paint.setTypeface(Ui.MED);
             paint.setTextSize(22 * u);
@@ -165,6 +182,7 @@ final class UpdateScreen {
             paint.setTextAlign(Paint.Align.CENTER);
             Paint.FontMetrics fm = paint.getFontMetrics();
             c.drawText(label, box.centerX(), box.centerY() - (fm.ascent + fm.descent) / 2f, paint);
+            c.restore();
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
@@ -172,6 +190,7 @@ final class UpdateScreen {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     pressed = later.contains(x, y) ? 1 : update.contains(x, y) ? 2 : 0;
+                    if (pressed != 0) press.down(pressed);
                     dragging = pressed == 0 && notesBox.contains(x, y) && maxScroll > 0;
                     downY = y;
                     downScroll = scroll;
@@ -183,12 +202,14 @@ final class UpdateScreen {
                         invalidate();
                     } else if (pressed == 1 && !later.contains(x, y) || pressed == 2 && !update.contains(x, y)) {
                         pressed = 0;
+                        press.up();
                         invalidate();
                     }
                     break;
                 case MotionEvent.ACTION_UP:
                     int was = pressed;
                     pressed = 0;
+                    press.up();
                     dragging = false;
                     if (was == 1 && later.contains(x, y)) updates.postpone();
                     else if (was == 2 && update.contains(x, y)) updates.update();
@@ -196,6 +217,7 @@ final class UpdateScreen {
                     break;
                 case MotionEvent.ACTION_CANCEL:
                     pressed = 0;
+                    press.up();
                     dragging = false;
                     invalidate();
                     break;
@@ -293,17 +315,9 @@ final class UpdateScreen {
         name.setText("Updates");
         name.setPadding(0, 0, 0, 0);
         head.addView(name, MainActivity.lp(0, -2, 1));
-        Switch automatic = new Switch(a);
-        automatic.setText("Automatic");
-        automatic.setTextColor(0xFFC7C7CC);
-        automatic.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(15));
-        automatic.setChecked(updates.automatic);
-        automatic.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override public void onCheckedChanged(CompoundButton b, boolean on) { updates.toggle(on); }
-        });
-        automatic.setSingleLine(true);
-        automatic.setPadding(Ui.dp(8), 0, 0, 0);
-        head.addView(automatic, new LinearLayout.LayoutParams(-2, Ui.dp(40)));
+        head.addView(switchRow("Automatic", updates.automatic, new Toggle.Changed() {
+            @Override public void to(boolean on) { updates.toggle(on); }
+        }));
         box.addView(head);
 
         installed = label(15);
@@ -313,17 +327,9 @@ final class UpdateScreen {
 
         box.addView(hairline(), new LinearLayout.LayoutParams(-1, Ui.dp(1)));
 
-        Switch counted = new Switch(a);
-        counted.setText("Count this unit (daily, no ID)");
-        counted.setTextColor(Ui.WHITE);
-        counted.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(15));
-        counted.setSingleLine(true);
-        counted.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        counted.setChecked(Ping.enabled(a));
-        counted.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override public void onCheckedChanged(CompoundButton b, boolean on) { Ping.setEnabled(a, on); }
-        });
-        box.addView(counted, new LinearLayout.LayoutParams(-1, Ui.dp(42)));
+        box.addView(switchRow("Count this unit (daily, no ID)", Ping.enabled(a), new Toggle.Changed() {
+            @Override public void to(boolean on) { Ping.setEnabled(a, on); }
+        }), new LinearLayout.LayoutParams(-1, -2));
 
         box.addView(hairline(), new LinearLayout.LayoutParams(-1, Ui.dp(1)));
 
@@ -435,8 +441,7 @@ final class UpdateScreen {
         if (busy != paintedBusy || checking != paintedChecking) {
             paintedBusy = busy;
             paintedChecking = checking;
-            check.setEnabled(!busy && !checking);
-            check.setAlpha(check.isEnabled() ? 1f : 0.45f);
+            Ui.enable(check, !busy && !checking);
             check.setText(checking ? "Checking…" : "Check for updates");
         }
         if (perm != paintedPerm) {

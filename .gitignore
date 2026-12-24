@@ -22,6 +22,8 @@ _old/
 
 # personal: your car's start screen pictures/video, map keys, pictures you added for yourself
 glasshome/assets/welcome-*
+glasshome/assets/wallpaper-default.jpg
+glasshome/assets/music-placeholder.png
 glasshome/assets/maps-key.txt
 glasshome/assets/traffic-key.txt
 glasswalls/assets/picks/

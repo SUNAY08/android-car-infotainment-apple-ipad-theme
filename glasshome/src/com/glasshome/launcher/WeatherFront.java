@@ -145,9 +145,9 @@ final class WeatherFront extends View {
         if (mode != WeatherLayer.SNOW && now - lastScan > 500) { scan(); lastScan = now; }
 
         switch (mode) {
-            case WeatherLayer.RAIN: falling(c, dt, w, h, Math.round(32 + 56 * back.level()), 1f); rain(c, dt, 2.6f * back.level(), false); break;
-            case WeatherLayer.DRIZZLE: falling(c, dt, w, h, Math.round(24 + 28 * back.level()), 0.6f); rain(c, dt, 1.0f * back.level(), false); break;
-            case WeatherLayer.STORM: if (back.hail()) hail(c, dt); else { falling(c, dt, w, h, 96, 1.3f); rain(c, dt, 3.4f * back.level(), true); }
+            case WeatherLayer.RAIN: falling(c, dt, w, h, Math.round(22 + 74 * back.level()), 1f); rain(c, dt, 2.8f * back.level(), false); break;
+            case WeatherLayer.DRIZZLE: falling(c, dt, w, h, Math.round(16 + 30 * back.level()), 0.6f); rain(c, dt, 0.9f * back.level(), false); break;
+            case WeatherLayer.STORM: if (back.hail()) hail(c, dt); else { falling(c, dt, w, h, Math.round(88 + 18 * back.level()), 1.3f); rain(c, dt, 3.4f * back.level(), true); }
                 lightning(c); break;
             case WeatherLayer.SNOW: snowFall(c, dt, w, h); break;
             case WeatherLayer.FOG: fog(c, w, h, now); steam(c, w, h); break;

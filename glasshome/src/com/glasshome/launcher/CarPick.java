@@ -271,6 +271,7 @@ final class CarPick {
         private RectF[] modelBoxes = new RectF[0];
         Brand brand;
         private int pressed = -1;                    // tile / model index; -2 skip, -3 back
+        private final Motion.Press press = new Motion.Press();
         private final long t0 = SystemClock.uptimeMillis();
         private boolean done;
         /** Read once (and on refresh), not on every frame: they look at files. */
@@ -311,7 +312,7 @@ final class CarPick {
             float u = Math.min(w / Fit.BASE_W, h / Fit.BASE_H);
             float left = (w - Fit.BASE_W * u) / 2f, top = (h - Fit.BASE_H * u) / 2f;
             float t = (SystemClock.uptimeMillis() - t0) / 1000f;
-            if (t < 3f) postInvalidateOnAnimation();
+            if (press.step() | t < 3f) postInvalidateOnAnimation();
             float in = Math.min(1f, t / 0.5f);
 
             String title = brand == null ? (settings ? "Start Screen" : "Which car do you drive?") : brand.name;
@@ -326,22 +327,22 @@ final class CarPick {
 
             // top corners: Back (models only) and Skip
             skip.set(left + 1110 * u, top + 26 * u, left + 1250 * u, top + 70 * u);
-            pill(c, skip, settings ? "Done" : "Skip", pressed == -2, u, settings ? 0xFF0A66FF : 0xFF2A2D33);
+            pill(c, skip, settings ? "Done" : "Skip", press.of(-2), u, settings ? 0xFF0A66FF : 0xFF2A2D33);
             if (settings && brand == null) {                 // your own video, and a look at it
                 boolean own = ownVideo;
                 float y0 = top + 650 * u, y1 = top + 700 * u, bw = 260 * u, g = 16 * u;
                 float total = own ? bw * 3 + g * 2 : bw * 2 + g, x0 = left + (Fit.BASE_W * u - total) / 2f;
                 mine.set(x0, y0, x0 + bw, y1);
-                pill(c, mine, own ? "Change My Video\u2026" : "Use My Own Video\u2026", pressed == -4, u, 0xFF2A2D33);
-                if (own) { builtIn.set(mine.right + g, y0, mine.right + g + bw, y1); pill(c, builtIn, "Remove My Video", pressed == -5, u, 0xFF2A2D33); }
+                pill(c, mine, own ? "Change My Video\u2026" : "Use My Own Video\u2026", press.of(-4), u, 0xFF2A2D33);
+                if (own) { builtIn.set(mine.right + g, y0, mine.right + g + bw, y1); pill(c, builtIn, "Remove My Video", press.of(-5), u, 0xFF2A2D33); }
                 else builtIn.setEmpty();
                 float px = (own ? builtIn.right : mine.right) + g;
                 play.set(px, y0, px + bw, y1);
-                pill(c, play, "\u25B6  Preview", pressed == -6, u, 0xFF0A66FF);
+                pill(c, play, "\u25B6  Preview", press.of(-6), u, 0xFF0A66FF);
             } else { mine.setEmpty(); builtIn.setEmpty(); play.setEmpty(); }
             if (brand != null) {
                 backBox.set(left + 30 * u, top + 26 * u, left + 170 * u, top + 70 * u);
-                pill(c, backBox, "\u2039  Makers", pressed == -3, u, 0xFF2A2D33);
+                pill(c, backBox, "\u2039  Makers", press.of(-3), u, 0xFF2A2D33);
             } else backBox.setEmpty();
 
             if (brand == null) drawMakers(c, left, top, u, t);
@@ -361,20 +362,22 @@ final class CarPick {
                 RectF box = tiles[i];
                 box.set(rowLeft + col * (gw + gap), areaTop + r * (th + gap), rowLeft + col * (gw + gap) + gw, areaTop + r * (th + gap) + th);
                 float appear = Math.max(0f, Math.min(1f, (t - 0.05f * i) / 0.4f));
-                tile(c, box, BRANDS[i], appear, pressed == i, BRANDS[i] == now, u, t - 0.05f * i);
+                tile(c, box, BRANDS[i], appear, press.of(i), BRANDS[i] == now, u, t - 0.05f * i);
             }
         }
 
-        private void tile(Canvas c, RectF box, Brand b, float a, boolean down, boolean current, float u, float t) {
-            float rad = 18 * u;
+        private void tile(Canvas c, RectF box, Brand b, float a, float down, boolean current, float u, float t) {
+            float rad = 18 * u, lit = current ? 1f : down;
+            c.save();
+            c.scale(1f - 0.05f * down, 1f - 0.05f * down, box.centerX(), box.centerY());
             p.setShader(new LinearGradient(0, box.top, 0, box.bottom, 0xFF15171B, 0xFF0B0C0E, Shader.TileMode.CLAMP));
             p.setAlpha(Math.round(255 * a));
             c.drawRoundRect(box, rad, rad, p);
             p.setShader(null);
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(Math.max(1f, (current || down ? 2.5f : 1f) * u));
-            p.setColor(current || down ? b.glow : 0x26FFFFFF);
-            p.setAlpha(Math.round((current || down ? 255 : 60) * a));
+            p.setStrokeWidth(Math.max(1f, (1f + 1.5f * lit) * u));
+            p.setColor(Motion.mix(0xFFFFFFFF, b.glow | 0xFF000000, lit));
+            p.setAlpha(Math.round((60 + 195 * lit) * a));
             c.drawRoundRect(box, rad, rad, p);
             p.setStyle(Paint.Style.FILL);
             p.setColor(0xFFFFFFFF);
@@ -385,6 +388,7 @@ final class CarPick {
             drawBadge(c, getContext(), b, badge, a, shine, p);
             c.restore();
             text(c, b.name, box.centerX(), box.bottom - box.height() * 0.1f, 14 * u, Ui.MED, 0xFFC7CDD6, Paint.Align.CENTER, a);
+            c.restore();
         }
 
         private void drawModels(Canvas c, float left, float top, float u) {
@@ -402,14 +406,16 @@ final class CarPick {
                 box.set(rowLeft + col * (bw + gap), areaTop + r * (bh + gap), rowLeft + col * (bw + gap) + bw, areaTop + r * (bh + gap) + bh);
                 String m = i < brand.models.length ? brand.models[i] : OTHER_MODEL;
                 boolean on = m.equals(current);
-                pill(c, box, i < brand.models.length ? m : "Other / not listed", pressed == i, u, on ? CarPick.withAlpha(brand.glow, 0xCC) : 0xFF1C1F24);
+                pill(c, box, i < brand.models.length ? m : "Other / not listed", press.of(i), u, on ? CarPick.withAlpha(brand.glow, 0xCC) : 0xFF1C1F24);
             }
         }
 
-        private void pill(Canvas c, RectF box, String label, boolean down, float u, int fill) {
+        private void pill(Canvas c, RectF box, String label, float down, float u, int fill) {
             float rad = box.height() / 2f;
+            c.save();
+            c.scale(1f - 0.05f * down, 1f - 0.05f * down, box.centerX(), box.centerY());
             p.setShader(null);
-            p.setColor(down ? 0xFF3A3F48 : fill);
+            p.setColor(Motion.mix(fill, Icons.lighten(fill, 0.18f), down));
             c.drawRoundRect(box, rad, rad, p);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(Math.max(1f, u));
@@ -422,6 +428,7 @@ final class CarPick {
             q.setTextSize(size);
             while (q.measureText(label) > box.width() - 20 * u && size > 8) { size -= 1; q.setTextSize(size); }
             text(c, label, box.centerX(), box.centerY() + size * 0.36f, size, Ui.MED, 0xFFFFFFFF, Paint.Align.CENTER, 1f);
+            c.restore();
         }
 
         private void text(Canvas c, String s, float x, float y, float size, android.graphics.Typeface f, int color, Paint.Align al, float a) {
@@ -448,12 +455,13 @@ final class CarPick {
         @Override public boolean onTouchEvent(MotionEvent e) {
             int h = hit(e.getX(), e.getY());
             switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN: pressed = h; invalidate(); return true;
-                case MotionEvent.ACTION_MOVE: if (h != pressed && pressed != -1) { pressed = -1; invalidate(); } return true;
-                case MotionEvent.ACTION_CANCEL: pressed = -1; invalidate(); return true;
+                case MotionEvent.ACTION_DOWN: pressed = h; if (h != -1) press.down(h); invalidate(); return true;
+                case MotionEvent.ACTION_MOVE: if (h != pressed && pressed != -1) { pressed = -1; press.up(); invalidate(); } return true;
+                case MotionEvent.ACTION_CANCEL: pressed = -1; press.up(); invalidate(); return true;
                 case MotionEvent.ACTION_UP:
                     int was = pressed;
                     pressed = -1;
+                    press.up();
                     if (was != -1 && was == h) tap(was);
                     invalidate();
                     return true;

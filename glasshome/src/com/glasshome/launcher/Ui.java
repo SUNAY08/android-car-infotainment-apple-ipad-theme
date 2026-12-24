@@ -15,6 +15,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
 
 /** Glass drawable, wallpaper, glyph view and text helpers. */
@@ -71,23 +72,51 @@ final class Ui {
     }
 
     /**
+     * The corner radius really drawn. A button whose radius is nearly half its height was meant to be a capsule (or a
+     * circle): it gets fully round ends, so buttons of slightly different heights no longer have slightly different corners.
+     */
+    static float corner(float r, float w, float h) {
+        float half = Math.min(w, h) / 2f;
+        return r >= half * 0.85f ? half : r;
+    }
+
+    /** Gives a view a glass background of this colour; a view that already has that glass glides to the new colour. */
+    static void fill(View v, float radius, int color) {
+        Drawable b = v.getBackground();
+        if (b instanceof Glass && ((Glass) b).radius() == radius) ((Glass) b).glideTo(color);
+        else v.setBackground(new Glass(radius, color));
+    }
+
+    /** Enabled or not, for every button the same: a disabled one fades back and doesn't answer. */
+    static void enable(View v, boolean on) {
+        v.setEnabled(on);
+        android.animation.ObjectAnimator a = android.animation.ObjectAnimator.ofFloat(v, "alpha", v.getAlpha(), on ? 1f : 0.4f);
+        a.setAutoCancel(true);
+        a.setDuration(180).start();
+    }
+
+    /**
      * Liquid-glass card: translucent fill, a soft light sheen across the top half, a bright rim along the top
      * edge and a faint dark line along the bottom, so the card reads as a raised pane of glass.
      * (Real blur is too heavy for this unit.) Pair with {@link #lift} for the shadow underneath.
      */
-    static final class Glass extends Drawable {
+    static final class Glass extends Drawable implements RoundRadius {
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG),
                 top = new Paint(Paint.ANTI_ALIAS_FLAG), sheen = new Paint(Paint.ANTI_ALIAS_FLAG),
                 foot = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final float r;
-        private final int base;
+        private int base;
         private boolean selected;
+        /** 1 = a pane of glass, 0 = nothing there (a tab that isn't chosen). */
+        private float presence;
+        private android.animation.ValueAnimator glide;
         private int shadeKey = Integer.MIN_VALUE;
         private final RectF b = new RectF();
 
         Glass(float radius, int fillColor) {
             r = radius;
             base = fillColor;
+            presence = fillColor >>> 24 == 0 ? 0f : 1f;
             fill.setColor(fillColor);
             edge.setStyle(Paint.Style.STROKE);
             edge.setStrokeWidth(Math.max(1, dp(1)));
@@ -104,14 +133,40 @@ final class Ui {
 
         void setSelected(boolean s) { selected = s; fill.setColor(s ? 0x4DFFFFFF : base); invalidateSelf(); }
 
+        @Override public float radius() { return r; }
+
+        /** Changes colour smoothly (on / off, chosen / not chosen). A clear colour makes the whole pane fade away. */
+        void glideTo(int color) {
+            if (color == base) return;
+            final int from = fill.getColor(), to = color;
+            final float p0 = presence, p1 = color >>> 24 == 0 ? 0f : 1f;
+            base = color;
+            if (glide != null) glide.cancel();
+            glide = android.animation.ValueAnimator.ofFloat(0f, 1f);
+            glide.setDuration(190);
+            glide.setInterpolator(new android.view.animation.DecelerateInterpolator());
+            glide.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+                @Override public void onAnimationUpdate(android.animation.ValueAnimator a) {
+                    float t = (Float) a.getAnimatedValue();
+                    // from or to nothing: only the opacity changes, never through black
+                    int f = p0 == 0f ? to & 0x00FFFFFF : from, g = p1 == 0f ? from & 0x00FFFFFF : to;
+                    fill.setColor(Motion.mix(f, g, t));
+                    presence = p0 + (p1 - p0) * t;
+                    invalidateSelf();
+                }
+            });
+            glide.start();
+        }
+
         /** Nearly opaque: a real shadow under it looks right. See-through glass would show the shadow inside it. */
         boolean solid() { return (base >>> 24) >= 0xD0; }
 
         @Override public void draw(Canvas c) {
+            if (presence <= 0.004f) return;
             b.set(getBounds());
             float inset = Math.max(top.getStrokeWidth(), foot.getStrokeWidth()) / 2f;
             b.inset(inset, inset);
-            float rad = Math.min(r, Math.min(b.width(), b.height()) / 2f);
+            float rad = corner(r, b.width(), b.height());
             int key = (Math.round(b.width()) * 31) ^ (Math.round(b.height()) * 17) ^ Math.round(b.top);
             if (key != shadeKey) {
                 shadeKey = key;
@@ -125,6 +180,9 @@ final class Ui {
                 foot.setColor(0xFFFFFFFF);
                 foot.setShader(new LinearGradient(0, b.bottom - fade * 0.55f, 0, b.bottom, 0x00000000, 0x22000000, Shader.TileMode.CLAMP));
             }
+            int al = Math.round(255 * presence);
+            sheen.setAlpha(al);
+            top.setAlpha(al);
             c.drawRoundRect(b, rad, rad, fill);
             c.drawRoundRect(b, rad, rad, sheen);
             c.drawRoundRect(b, rad, rad, top);
@@ -133,7 +191,7 @@ final class Ui {
         /** The real rounded shape: anything clipped to this view follows the curve, never the rectangle. */
         @Override public void getOutline(android.graphics.Outline o) {
             android.graphics.Rect b = getBounds();
-            o.setRoundRect(b.left, b.top, b.right, b.bottom, Math.min(r, Math.min(b.width(), b.height()) / 2f));
+            o.setRoundRect(b.left, b.top, b.right, b.bottom, corner(r, b.width(), b.height()));
             o.setAlpha(0.55f);
         }
 
@@ -216,6 +274,8 @@ final class Ui {
         return d;
     }
 
+    private static final RectF SHADOW = new RectF();            // (UI thread only)
+
     /** Draws an icon picture with depth into r: its soft shadow below, then the glossy icon. */
     static void drawDepth(Canvas c, Bitmap b, RectF r, Paint bmp, Paint shadowPaint) {
         Object[] d = depth(b);
@@ -223,7 +283,8 @@ final class Ui {
         Bitmap g = (Bitmap) d[0], s = (Bitmap) d[1];
         if (s != null) {
             float k = r.width() / b.getWidth(), m = (Integer) d[2] * k, dy = r.width() * 0.06f;
-            c.drawBitmap(s, null, new RectF(r.left - m, r.top - m + dy, r.left - m + s.getWidth() * k, r.top - m + dy + s.getHeight() * k), shadowPaint);
+            SHADOW.set(r.left - m, r.top - m + dy, r.left - m + s.getWidth() * k, r.top - m + dy + s.getHeight() * k);
+            c.drawBitmap(s, null, SHADOW, shadowPaint);
         }
         c.drawBitmap(g, null, r, bmp);
     }
@@ -266,7 +327,7 @@ final class Ui {
         boolean seeThrough = bg == null || (bg instanceof Glass && !((Glass) bg).solid());
         v.setOutlineProvider(new android.view.ViewOutlineProvider() {
             @Override public void getOutline(View x, android.graphics.Outline o) {
-                o.setRoundRect(0, 0, x.getWidth(), x.getHeight(), Math.min(radius, Math.min(x.getWidth(), x.getHeight()) / 2f));
+                o.setRoundRect(0, 0, x.getWidth(), x.getHeight(), corner(radius, x.getWidth(), x.getHeight()));
                 o.setAlpha(0.55f);
             }
         });
@@ -409,38 +470,269 @@ final class Ui {
         c.drawCircle(x, y, r, p);
     }
 
-    /** Draws one glyph, centred. */
+    /** Draws one glyph, centred. A change of symbol (play / pause) is a short cross-fade. */
     static class GlyphView extends View {
         int glyph, color;
         float scale = 1f;
+        private final Swap swap = new Swap();
 
         GlyphView(Context c, int glyph, int color) { super(c); this.glyph = glyph; this.color = color; }
 
-        void set(int g) { if (g != glyph) { glyph = g; invalidate(); } }
+        void set(int g) { if (g != glyph) { swap.from(glyph, this); glyph = g; invalidate(); } }
+
+        /** A button without words says what its symbol means. */
+        @Override public CharSequence getContentDescription() {
+            CharSequence own = super.getContentDescription();
+            return own != null || !hasOnClickListeners() ? own : Glyphs.name(glyph);
+        }
 
         @Override protected void onDraw(Canvas c) {
             float s = Math.min(getWidth(), getHeight()) * scale;
-            Glyphs.draw(c, glyph, (getWidth() - s) / 2f, (getHeight() - s) / 2f, s, color);
+            swap.draw(c, this, glyph, getWidth() / 2f, getHeight() / 2f, s, color);
         }
     }
 
-    private static final android.view.animation.Interpolator SPRING = new android.view.animation.OvershootInterpolator(2.6f);
+    /** One symbol turning into another: the old one shrinks away while the new one grows in. */
+    static final class Swap {
+        private int old = -1;
+        private final Motion.Ease k = new Motion.Ease(1f);
 
-    /**
-     * Touch feedback, like iOS 26: the button grows a little as the finger lands (you feel you are holding it),
-     * then springs back to its size when the finger lifts. Animated on the GPU, so it stays smooth on this unit.
-     */
-    static void pressable(View v) {
+        void from(int glyph, View host) { if (host.isShown()) { old = glyph; k.snap(0f); k.to = 1f; } }
+
+        void draw(Canvas c, View host, int glyph, float cx, float cy, float s, int color) {
+            if (k.step(18f)) host.postInvalidateOnAnimation(); else old = -1;
+            if (old >= 0) {
+                float f = 1f - k.v, z = s * (0.7f + 0.3f * f);
+                Glyphs.draw(c, old, cx - z / 2f, cy - z / 2f, z, seen(color, f));
+            }
+            float z = old >= 0 ? s * (0.7f + 0.3f * k.v) : s;
+            Glyphs.draw(c, glyph, cx - z / 2f, cy - z / 2f, z, old >= 0 ? seen(color, k.v) : color);
+        }
+
+        private static int seen(int color, float a) { return Math.round((color >>> 24) * a) << 24 | color & 0x00FFFFFF; }
+    }
+
+    private static final android.view.animation.Interpolator SPRING = new android.view.animation.OvershootInterpolator(2.6f);
+    private static final android.view.animation.Interpolator TAP_SPRING = new android.view.animation.OvershootInterpolator(1.35f);
+
+    /** Backgrounds that know their corner radius (so the pressed highlight follows the exact glass shape). */
+    interface RoundRadius { float radius(); }
+
+    /** Sink-and-spring press feedback: a quick 6% squeeze, a soft highlight, then a smooth spring release. */
+    static void pressable(View v) { pressable(v, 0.94f); }
+
+    /** Finger areas that reach past a small button's own edge (px), for {@link ButtonAudit}. */
+    static final java.util.WeakHashMap<View, Integer> REACH = new java.util.WeakHashMap<>();
+
+    /** A small button stays small to look at but takes taps from dp further around it; host is a view around it with room (one per host). */
+    static void reach(final View v, final ViewGroup host, float dp) {
+        final int px = dp(dp);
+        REACH.put(v, px);
+        v.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View x, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                host.post(new Runnable() { @Override public void run() {
+                    if (!v.isAttachedToWindow() || !host.isAttachedToWindow()) return;
+                    android.graphics.Rect a = new android.graphics.Rect(0, 0, v.getWidth(), v.getHeight());
+                    host.offsetDescendantRectToMyCoords(v, a);
+                    a.inset(-px, -px);
+                    host.setTouchDelegate(new android.view.TouchDelegate(a, v));
+                } });
+            }
+        });
+    }
+
+    static void pressable(View v, float scale) {
+        if (v == null) return;
         // Android 8+ paints the old theme's yellow selector on a tapped/focused view; we have our own press effect
         if (android.os.Build.VERSION.SDK_INT >= 26) v.setDefaultFocusHighlightEnabled(false);
+        final PressFx fx = fx(v, scale);
+        if (fx.installed) return;
+        fx.installed = true;
         v.setOnTouchListener(new View.OnTouchListener() {
             @Override public boolean onTouch(View view, MotionEvent e) {
                 int a = e.getActionMasked();
-                if (a == MotionEvent.ACTION_DOWN) zoom(view, true, 1.18f);
-                else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) zoom(view, false, 1f);
+                if (a == MotionEvent.ACTION_DOWN) {
+                    if (view.isEnabled() && (view.isClickable() || view.isLongClickable())) fx.down();
+                } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                    fx.up();
+                } else if (a == MotionEvent.ACTION_MOVE && fx.held) {
+                    float x = e.getX(), y = e.getY();
+                    boolean inside = x >= -dp(10) && y >= -dp(10) && x <= view.getWidth() + dp(10) && y <= view.getHeight() + dp(10);
+                    if (!inside) fx.up();
+                }
+                return false;                               // never swallow the click
+            }
+        });
+        v.setOnHoverListener(new View.OnHoverListener() {       // a mouse over the button: lit a little
+            @Override public boolean onHover(View view, MotionEvent e) {
+                int a = e.getActionMasked();
+                if (a == MotionEvent.ACTION_HOVER_ENTER && view.isEnabled()) fx.rest(HOVER);
+                else if (a == MotionEvent.ACTION_HOVER_EXIT) fx.rest(0f);
                 return false;
             }
         });
+        v.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View view, boolean has) { fx.focus(has && keyNavigation); }
+        });
+    }
+
+    private static final float HOVER = 0.4f;
+    /** The arrow or Tab keys are being used (keyboard, remote): only then the focused button gets a ring. */
+    static boolean keyNavigation;
+
+    static boolean hasPressFx(View v) { return fxOf(v) != null; }
+
+    /** Press feedback for views that handle their own touch events/listeners. */
+    static void pressFx(View v, boolean down, float scale) {
+        if (v == null) return;
+        PressFx fx = fx(v, scale);
+        if (down) fx.down(); else fx.up();
+    }
+
+    /**
+     * A slider is held: {@code grows} (the capsule around it, or the slider itself) swells and the slider lights up.
+     * One call for both, because two animations on the same view used to cancel each other.
+     */
+    static void grab(View slider, View grows, boolean on, float k) {
+        zoom(grows != null ? grows : slider, on, k);
+        PressFx fx = fx(slider, 1f);
+        if (on) fx.light(1f, 90); else fx.light(fx.rest, 240);
+    }
+
+    private static PressFx fxOf(View v) {
+        Object t = v.getTag(R_FX);
+        return t instanceof PressFx ? (PressFx) t : null;
+    }
+
+    private static PressFx fx(View v, float scale) {
+        PressFx fx = fxOf(v);
+        if (fx == null) {
+            fx = new PressFx(v);
+            v.setTag(R_FX, fx);
+        }
+        fx.scale = scale;
+        return fx;
+    }
+
+    /**
+     * Pressed look for any view: an overlay highlight that follows the view's rounded glass shape (without
+     * touching its background or gloss foreground), plus a quick scale-down that springs back on release.
+     */
+    private static final class PressFx extends Drawable {
+        /** A tap shorter than this still shows the whole press, instead of a twitch. */
+        private static final long MIN_PRESS = 85;
+        private final View host;
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF r = new RectF();
+        float scale = 0.94f;
+        private float level;                          // 0..1 highlight strength
+        private float rest;                           // where it goes back to: 0, or a little light under a mouse
+        private boolean focused;
+        boolean installed, held;
+        private long downAt;
+        private android.animation.ValueAnimator fade;
+        private boolean added;
+        private final Runnable release = new Runnable() { @Override public void run() { letGo(); } };
+
+        PressFx(View v) {
+            host = v;
+            fill.setColor(0xFFFFFFFF);
+            rim.setStyle(Paint.Style.STROKE);
+            rim.setColor(0xFFFFFFFF);
+        }
+
+        private void attach() {
+            if (added) return;
+            try { host.getOverlay().add(this); added = true; } catch (Throwable ignored) {}
+        }
+
+        void down() {
+            if (host.getWidth() <= 0 || host.getHeight() <= 0) return;
+            host.removeCallbacks(release);
+            held = true;
+            downAt = android.os.SystemClock.uptimeMillis();
+            light(1f, 45);
+            host.animate().scaleX(scale).scaleY(scale).setStartDelay(0).setDuration(80)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+        }
+
+        void up() {
+            if (!held) return;
+            held = false;
+            long left = MIN_PRESS - (android.os.SystemClock.uptimeMillis() - downAt);
+            if (left > 0) host.postDelayed(release, left); else letGo();
+        }
+
+        private void letGo() {
+            if (held) return;
+            host.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(290).setInterpolator(TAP_SPRING).start();
+            light(rest, 210);
+        }
+
+        void rest(float level) { rest = level; if (!held) light(level, 140); }
+
+        void focus(boolean on) {
+            if (focused == on) return;
+            focused = on;
+            attach();
+            setBounds(0, 0, host.getWidth(), host.getHeight());
+            invalidateSelf();
+        }
+
+        void light(float to, int ms) {
+            if (fade != null) fade.cancel();
+            fade = null;
+            if (level == to) return;
+            attach();
+            setBounds(0, 0, host.getWidth(), host.getHeight());
+            fade = android.animation.ValueAnimator.ofFloat(level, to);
+            fade.setDuration(ms);
+            fade.setInterpolator(new android.view.animation.DecelerateInterpolator());
+            fade.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+                @Override public void onAnimationUpdate(android.animation.ValueAnimator a) {
+                    level = (Float) a.getAnimatedValue();
+                    invalidateSelf();
+                }
+            });
+            fade.start();
+        }
+
+        @Override public void draw(Canvas c) {
+            if (level <= 0.004f && !focused) return;
+            int w = host.getWidth(), h = host.getHeight();
+            if (w <= 0 || h <= 0) return;
+            r.set(0, 0, w, h);                        // the overlay is squeezed together with the view: same edges, always
+            float min = Math.min(w, h) * 0.5f;
+            android.graphics.drawable.Drawable bg = host.getBackground();
+            float rad;
+            if (bg instanceof RoundRadius) rad = corner(((RoundRadius) bg).radius(), w, h);
+            else if (bg instanceof android.graphics.drawable.GradientDrawable) {
+                android.graphics.drawable.GradientDrawable g = (android.graphics.drawable.GradientDrawable) bg;
+                boolean n = android.os.Build.VERSION.SDK_INT >= 24;
+                rad = n && g.getShape() == android.graphics.drawable.GradientDrawable.OVAL ? min
+                        : n && g.getCornerRadius() > 0 ? Math.min(g.getCornerRadius(), min) : Math.min(dp(14), min);
+            } else if (bg == null) rad = min;         // text / glyph: a soft round cap behind it
+            else rad = Math.min(dp(16), min);
+            float line = Math.max(1f, density);
+            if (level > 0.004f) {
+                fill.setAlpha(Math.round(level * (bg == null ? 34 : 52)));
+                c.drawRoundRect(r, rad, rad, fill);
+                rim.setStrokeWidth(line);
+                rim.setAlpha(Math.round(level * 64));
+                r.inset(line / 2f, line / 2f);
+                c.drawRoundRect(r, Math.max(0f, rad - line / 2f), Math.max(0f, rad - line / 2f), rim);
+            }
+            if (focused) {
+                r.set(line, line, w - line, h - line);
+                rim.setStrokeWidth(line * 2f);
+                rim.setAlpha(230);
+                c.drawRoundRect(r, Math.max(0f, rad - line), Math.max(0f, rad - line), rim);
+            }
+        }
+
+        @Override public void setAlpha(int a) {}
+        @Override public void setColorFilter(ColorFilter cf) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
     /** Grows a view while it is held or dragged (k = how much), or springs it back to its size (on = false). */
@@ -499,4 +791,6 @@ final class Ui {
 
     /** View tag key for the parents' clipping kept while a button is held. */
     private static final int R_CLIP = 0x7f0c5e01;
+    /** View tag key for the shared pressed feedback. */
+    private static final int R_FX = 0x7f0c5e02;
 }

@@ -164,6 +164,7 @@ final class Gearware {
         private final Button go, see, back;
         private final Bitmap[] pictures = new Bitmap[FEATURES.length];
         private Button pressed;
+        private final Motion.Press press = new Motion.Press();
         private long shownAt;
         /** The second page, with the features. */
         boolean features;
@@ -225,7 +226,7 @@ final class Gearware {
                 restartTimer();
             }
             draw(c, getWidth(), getHeight(), Math.min(1f, (now - shownAt) / 1000f / FADE_S));
-            if (now - shownAt < FADE_S * 1000) postInvalidateOnAnimation();
+            if (press.step() | now - shownAt < FADE_S * 1000) postInvalidateOnAnimation();
         }
 
         /** Laid out on 1280 x 720 and centred, so every screen shape shows the same page. */
@@ -300,11 +301,14 @@ final class Gearware {
         }
 
         private void button(Canvas c, Button b, float u) {
-            boolean down = pressed == b;
-            p.setColor(b.main ? (down ? 0xFF084FC4 : BLUE) : (down ? 0x4DFFFFFF : 0x2EFFFFFF));
+            float down = press.of(b.hashCode());
+            c.save();
+            c.scale(1f - 0.05f * down, 1f - 0.05f * down, b.box.centerX(), b.box.centerY());
+            p.setColor(b.main ? Motion.mix(BLUE, 0xFF084FC4, down) : Motion.mix(0x2EFFFFFF, 0x59FFFFFF, down));
             float round = (b.box.bottom - b.box.top) / 2f;
             c.drawRoundRect(b.box, round, round, p);
             text(c, b.label, b.box.centerX(), b.box.top + round + 8 * u, 23 * u, Ui.MED, 0xFFFFFFFF, Paint.Align.CENTER);
+            c.restore();
         }
 
         private void text(Canvas c, String s, float x, float y, float size, android.graphics.Typeface f, int color, Paint.Align align) {
@@ -347,6 +351,7 @@ final class Gearware {
         private void press(Button b) {
             if (pressed == b) return;
             pressed = b;
+            if (b != null) press.down(b.hashCode()); else press.up();
             invalidate();
         }
 

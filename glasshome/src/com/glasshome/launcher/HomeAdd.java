@@ -102,6 +102,7 @@ final class HomeAdd {
         t.setText(TABS[which]);
         t.setGravity(Gravity.CENTER);
         t.setClickable(true);
+        Ui.pressable(t, 0.95f);
         t.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { open(which); } });
         return t;
     }
@@ -117,7 +118,7 @@ final class HomeAdd {
     }
 
     private void open(int which) {
-        for (int i = 0; i < tabs.length; i++) tabs[i].setBackground(i == which ? new Ui.Glass(Ui.dp(13), 0x40FFFFFF) : null);
+        for (int i = 0; i < tabs.length; i++) Ui.fill(tabs[i], Ui.dp(13), i == which ? 0x40FFFFFF : 0);
         body.removeAllViews();
         List<Row> rows = which == WIDGETS ? widgetRows() : which == DOCK ? dockRows() : appRows();
         body.addView(list(rows, which == WIDGETS), new FrameLayout.LayoutParams(-1, -1));
@@ -207,7 +208,14 @@ final class HomeAdd {
         g.setVerticalSpacing(Ui.dp(wide ? 10 : 14));
         g.setHorizontalSpacing(Ui.dp(wide ? 14 : 4));
         g.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        g.setSelector(new android.graphics.drawable.ColorDrawable(0));
+        android.graphics.drawable.GradientDrawable itemPressed = new android.graphics.drawable.GradientDrawable();
+        itemPressed.setColor(0x30FFFFFF);
+        itemPressed.setCornerRadius(Ui.dp(18));
+        android.graphics.drawable.StateListDrawable itemSel = new android.graphics.drawable.StateListDrawable();
+        itemSel.addState(new int[]{android.R.attr.state_pressed}, itemPressed);
+        itemSel.addState(new int[]{}, new android.graphics.drawable.ColorDrawable(0x00000000));
+        g.setSelector(itemSel);
+        g.setDrawSelectorOnTop(true);
         g.setPadding(0, Ui.dp(6), 0, Ui.dp(16));
         g.setClipToPadding(false);
         g.setVerticalScrollBarEnabled(false);

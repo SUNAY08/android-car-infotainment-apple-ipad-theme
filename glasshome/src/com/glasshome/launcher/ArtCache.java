@@ -41,6 +41,8 @@ final class ArtCache {
         @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
     };
     private static final Set<String> PENDING = new HashSet<>();
+    /** Bumped by forget(): a worker that started before the forget must not refill the old cover. */
+    private static final java.util.HashMap<String, Integer> GEN = new java.util.HashMap<>();
     /** key -> time it may be tried again (network trouble: 1 min; song not in iTunes: 1 hour). */
     private static final java.util.HashMap<String, Long> FAILED = new java.util.HashMap<>();
     /** The playing song never waits behind Up Next: it has its own lane. */
@@ -64,8 +66,14 @@ final class ArtCache {
     static void forget(Context c, String key) {
         if (key == null) return;
         MEM.remove(key);
-        synchronized (PENDING) { PENDING.remove(key); FAILED.remove(key); }
+        synchronized (PENDING) {
+            PENDING.remove(key);
+            FAILED.remove(key);
+            Integer g = GEN.get(key);
+            GEN.put(key, g == null ? 1 : g + 1);
+        }
         if (key.equals(hdKey)) { hdKey = null; hdBmp = null; }
+        if (key.equals(hdWant)) hdWant = null;
         try { file(c, key).delete(); file(c, key + "#hd").delete(); } catch (Throwable ignored) {}
     }
 
@@ -106,8 +114,9 @@ final class ArtCache {
                             Bitmap m = u == null ? null : big(app, u);
                             if (m != null && (catalogue || alike(small, m))) b = m;
                         }
-                        if (b != null && side(b) > smallSide) save(f, b);
+                        if (b != null && key.equals(hdWant) && side(b) > smallSide) save(f, b);
                     }
+                    if (!key.equals(hdWant)) return;
                     if (b != null && side(b) <= smallSide) b = null;     // no better than the one on screen
                 } catch (Throwable t) {
                     android.util.Log.w("GlassHome", "large cover: " + t);
@@ -118,7 +127,7 @@ final class ArtCache {
                         if (!key.equals(hdKey) || fb == null) return;
                         android.util.Log.i("GlassHome", "large cover " + fb.getWidth() + "x" + fb.getHeight());
                         hdBmp = fb;
-                        done.run();
+                        if (done != null) try { done.run(); } catch (Throwable ignored) {}
                     }
                 });
             }
@@ -175,7 +184,11 @@ final class ArtCache {
         }
     }
 
-    static void put(String key, Bitmap b) { if (b != null && MEM.get(key) == null) MEM.put(key, b); }
+    static void put(String key, Bitmap b) {
+        if (key == null || b == null) return;
+        synchronized (PENDING) { FAILED.remove(key); }
+        if (MEM.get(key) == null) MEM.put(key, b);
+    }
 
     /** The playing song: fetched straight away, iTunes allowed. */
     static void want(Context c, String key, Uri icon, String title, String artist, Runnable done) {
@@ -189,10 +202,19 @@ final class ArtCache {
     static void want(final Context c, final String key, final Uri icon, final String title, final String artist, final Runnable done,
                      final boolean urgent, final boolean itunes) {
         if (key == null || key.equals("|") || MEM.get(key) != null) return;
+        final int gen;
         synchronized (PENDING) {
+            long nowMs = System.currentTimeMillis();
             Long retryAt = FAILED.get(key);
-            if (PENDING.contains(key) || (retryAt != null && System.currentTimeMillis() < retryAt)) return;
+            if (PENDING.contains(key) || (retryAt != null && nowMs < retryAt)) return;
+            if (FAILED.size() > 240) {                              // keep the retry notes from growing forever
+                java.util.Iterator<java.util.Map.Entry<String, Long>> it = FAILED.entrySet().iterator();
+                while (it.hasNext()) if (it.next().getValue() < nowMs) it.remove();
+                if (FAILED.size() > 500) FAILED.clear();
+            }
             PENDING.add(key);
+            Integer g = GEN.get(key);
+            gen = g == null ? 0 : g;
         }
         final Context app = c.getApplicationContext();
         (urgent ? NOW : LATER).execute(new Runnable() {
@@ -202,21 +224,36 @@ final class ArtCache {
                 try {
                     File f = file(app, key);
                     if (f.exists()) b = BitmapFactory.decodeFile(f.getPath(), opts565());
-                    if (b == null && icon != null) b = fromUri(app, icon);
-                    if (b == null && itunes) {
-                        if (!urgent) spaceOut();
-                        b = fromItunes(title, artist);
+                    if (b == null && icon != null) {
+                        try { b = fromUri(app, icon); } catch (Throwable t) { why = TROUBLE; }
                     }
-                    if (b != null && !f.exists()) save(f, b);
+                    if (b == null && itunes) {
+                        why = NOT_FOUND;                            // catalogue says "not here" => hold off longer
+                        if (!urgent) spaceOut();
+                        try { b = fromItunes(title, artist); } catch (Throwable t) { why = TROUBLE; }
+                    }
+                    if (b != null) {
+                        boolean fresh;
+                        synchronized (PENDING) { Integer g = GEN.get(key); fresh = (g == null ? 0 : g) == gen; }
+                        if (fresh && !f.exists()) save(f, b);
+                        synchronized (PENDING) { Integer g = GEN.get(key); if ((g == null ? 0 : g) != gen) f.delete(); }
+                    }
                 } catch (Throwable t) {
                     why = TROUBLE;                                  // no network / iTunes said "too many": try again soon
                 }
                 final Bitmap fb = b;
-                final long retry = System.currentTimeMillis() + (why == TROUBLE ? 60_000L : itunes ? 3_600_000L : 120_000L);
+                final int fwhy = why;
+                final long retry = System.currentTimeMillis() + (fwhy == TROUBLE ? 60_000L : itunes ? 3_600_000L : 120_000L);
                 UI.post(new Runnable() {
                     @Override public void run() {
-                        synchronized (PENDING) { PENDING.remove(key); if (fb == null) FAILED.put(key, retry); else FAILED.remove(key); }
-                        if (fb != null) { MEM.put(key, fb); if (done != null) done.run(); }
+                        synchronized (PENDING) {
+                            Integer g = GEN.get(key);
+                            if ((g == null ? 0 : g) != gen) return;   // forgotten while this was in flight
+                            PENDING.remove(key);
+                            if (fb == null) FAILED.put(key, retry); else FAILED.remove(key);
+                            if (fb != null && MEM.get(key) == null) MEM.put(key, fb);
+                        }
+                        if (fb != null && done != null) done.run();
                     }
                 });
             }
@@ -262,16 +299,16 @@ final class ArtCache {
         try { return scaled(BitmapFactory.decodeStream(in, null, opts565())); } finally { in.close(); }
     }
 
-    private static Bitmap fromUri(Context c, Uri u) {
+    private static Bitmap fromUri(Context c, Uri u) throws Exception {
+        String s = u.getScheme() == null ? "" : u.getScheme();
+        if (s.startsWith("http")) {
+            HttpURLConnection h = (HttpURLConnection) new URL(u.toString()).openConnection();
+            h.setConnectTimeout(8000);
+            h.setReadTimeout(8000);
+            h.setRequestProperty("User-Agent", "GlassHome/1.0");
+            return decode(h.getInputStream());           // network error -> TROUBLE (not "no such song")
+        }
         try {
-            String s = u.getScheme() == null ? "" : u.getScheme();
-            if (s.startsWith("http")) {
-                HttpURLConnection h = (HttpURLConnection) new URL(u.toString()).openConnection();
-                h.setConnectTimeout(8000);
-                h.setReadTimeout(8000);
-                h.setRequestProperty("User-Agent", "GlassHome/1.0");
-                return decode(h.getInputStream());
-            }
             return decode(c.getContentResolver().openInputStream(u));
         } catch (Throwable t) {
             return null;
@@ -308,34 +345,37 @@ final class ArtCache {
                 return a.replace("100x100bb", px + "x" + px + "bb");
             }
         }
-        String[] dz = deezer(t, artist);                                       // not on iTunes: Deezer
+        String[] dz = deezerStrict(t, artist);                                 // not on iTunes: Deezer
         return dz != null && dz[0] != null && !dz[0].isEmpty() ? dz[0] : null;
     }
 
     /**
      * Deezer's public search (no key): a second catalogue when iTunes has no match (it carries a lot of Indian
-     * music). Returns {coverUrl, durationMs} or null.
+     * music). Returns {coverUrl, durationMs} or null. Throws when the service can't be reached.
      */
-    static String[] deezer(String title, String artist) {
-        try {
-            String t = title == null ? "" : title.trim(), a = artist == null ? "" : artist.trim();
-            if (t.isEmpty()) return null;
-            String[] qs = a.isEmpty() ? new String[]{t} : new String[]{"track:\"" + t + "\" artist:\"" + a + "\"", t + " " + a, t};
-            for (String q : qs) {
-                JSONObject o = new JSONObject(get("https://api.deezer.com/search?limit=5&q=" + Uri.encode(q)));
-                JSONArray r = o.optJSONArray("data");
-                if (r == null || r.length() == 0) continue;
-                for (int i = 0; i < r.length(); i++) {
-                    JSONObject s = r.getJSONObject(i);
-                    JSONObject who = s.optJSONObject("artist");
-                    if (!matches(t, a, s.optString("title", ""), who == null ? "" : who.optString("name", ""))) continue;
-                    JSONObject al = s.optJSONObject("album");
-                    String cover = al == null ? null : al.optString("cover_xl", al.optString("cover_big", null));
-                    return new String[]{cover, String.valueOf(s.optLong("duration", 0) * 1000L)};
-                }
+    static String[] deezerStrict(String title, String artist) throws Exception {
+        String t = title == null ? "" : title.trim(), a = artist == null ? "" : artist.trim();
+        if (t.isEmpty()) return null;
+        String[] qs = a.isEmpty() ? new String[]{t} : new String[]{"track:\"" + t + "\" artist:\"" + a + "\"", t + " " + a, t};
+        for (String q : qs) {
+            JSONObject o = new JSONObject(get("https://api.deezer.com/search?limit=5&q=" + Uri.encode(q)));
+            JSONArray r = o.optJSONArray("data");
+            if (r == null || r.length() == 0) continue;
+            for (int i = 0; i < r.length(); i++) {
+                JSONObject s = r.getJSONObject(i);
+                JSONObject who = s.optJSONObject("artist");
+                if (!matches(t, a, s.optString("title", ""), who == null ? "" : who.optString("name", ""))) continue;
+                JSONObject al = s.optJSONObject("album");
+                String cover = al == null ? null : al.optString("cover_xl", al.optString("cover_big", null));
+                return new String[]{cover, String.valueOf(s.optLong("duration", 0) * 1000L)};
             }
-        } catch (Exception ignored) {}
+        }
         return null;
+    }
+
+    /** Same, for callers that can't handle an exception (null when unreachable). */
+    static String[] deezer(String title, String artist) {
+        try { return deezerStrict(title, artist); } catch (Exception ignored) { return null; }
     }
 
 

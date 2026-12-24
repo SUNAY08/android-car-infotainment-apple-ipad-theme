@@ -70,7 +70,7 @@ final class AppLibrary {
         FrameLayout bottom = new FrameLayout(c);
         capsule = new LinearLayout(c);
         capsule.setGravity(Gravity.CENTER);
-        capsule.setBackground(new Ui.Glass(Ui.dp(16), 0x33FFFFFF));
+        capsule.setBackground(new Ui.Glass(Ui.dp(18), 0x33FFFFFF));
         capsule.setPadding(Ui.dp(16), 0, Ui.dp(18), 0);
         capsule.addView(new Ui.GlyphView(c, Glyphs.SEARCH, 0xFFFFFFFF), new LinearLayout.LayoutParams(Ui.dp(16), Ui.dp(16)));
         TextView st = Ui.text(c, 15, 0xFFFFFFFF, Ui.MED);
@@ -83,7 +83,7 @@ final class AppLibrary {
         capsule.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { host.search(); }
         });
-        FrameLayout.LayoutParams cpl = new FrameLayout.LayoutParams(-2, Ui.dp(32));
+        FrameLayout.LayoutParams cpl = new FrameLayout.LayoutParams(-2, Ui.dp(36));
         cpl.gravity = Gravity.CENTER;
         bottom.addView(capsule, cpl);
         dots = new Dots(c);

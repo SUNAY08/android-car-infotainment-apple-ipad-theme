@@ -196,7 +196,8 @@ final class CoverFlow extends View {
             if (t == null) continue;
             float a = Math.min(1f, Math.abs(p));
             float angle = -Math.signum(p) * a * ANGLE;
-            float scale = 1f - a * (1f - SIDE_SCALE);
+            boolean isPress = pressing && i == pressed;
+            float scale = (1f - a * (1f - SIDE_SCALE)) * (isPress ? 0.95f : 1f);
             float x = cx + xFor(p);
             float fade = Math.abs(p) > 3.4f ? Math.max(0f, (4.6f - Math.abs(p)) / 1.2f) : 1f;
             m.reset();
@@ -214,6 +215,10 @@ final class CoverFlow extends View {
             c.save();
             c.concat(m);
             c.drawBitmap(t[0], 0, 0, paint);
+            if (isPress) {                                                      // soft glass highlight on the held cover
+                pressPaint.setColor(0x33FFFFFF);
+                c.drawRoundRect(0, 0, size, size, size * 0.06f, size * 0.06f, pressPaint);
+            }
             c.drawBitmap(t[1], 0, size * (1f + GAP), paint);
             c.restore();
         }
@@ -225,6 +230,24 @@ final class CoverFlow extends View {
     private float downX, startOffset;
     private long downAt;
     private boolean dragging;
+    // press feedback: the touched cover sinks slightly and lights up until the finger lifts
+    private int pressed = -1;
+    private boolean pressing;
+    private final Paint pressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    /** Which cover sits under x (nearest centre), or -1. */
+    private int coverAt(float x) {
+        if (items.isEmpty() || size <= 0) return -1;
+        float cx = getWidth() / 2f;
+        if (Math.abs(x - cx) < size * 0.5f) return center;
+        int best = center;
+        float bestD = Float.MAX_VALUE;
+        for (int i = 0; i < items.size(); i++) {
+            float d = Math.abs(cx + xFor(i - center - offset) - x);
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best;
+    }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
         if (items.isEmpty() || size <= 0) return false;
@@ -235,10 +258,18 @@ final class CoverFlow extends View {
                 startOffset = offset;
                 h.removeCallbacks(anim);
                 getParent().requestDisallowInterceptTouchEvent(true);
+                pressing = true;
+                pressed = coverAt(downX);
+                invalidate();
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 float dx = e.getX() - downX;
-                if (!dragging && Math.abs(dx) > touchSlop) dragging = true;
+                if (!dragging && Math.abs(dx) > touchSlop) {
+                    dragging = true;
+                    pressing = false;
+                    pressed = -1;
+                    invalidate();
+                }
                 if (dragging) {
                     offset = startOffset - dx / near();
                     // resist pulling past the ends
@@ -251,6 +282,9 @@ final class CoverFlow extends View {
             case MotionEvent.ACTION_UP: {
                 float dx = e.getX() - downX;
                 long dt = SystemClock.uptimeMillis() - downAt;
+                pressing = false;
+                pressed = -1;
+                invalidate();
                 if (!dragging) { tap(e.getX()); return true; }
                 dragging = false;
                 float speed = dx / Math.max(1, dt);          // px per ms; a quick flick counts too
@@ -261,6 +295,9 @@ final class CoverFlow extends View {
             }
             case MotionEvent.ACTION_CANCEL:
                 dragging = false;
+                pressing = false;
+                pressed = -1;
+                invalidate();
                 animateTo(0f);
                 return true;
         }

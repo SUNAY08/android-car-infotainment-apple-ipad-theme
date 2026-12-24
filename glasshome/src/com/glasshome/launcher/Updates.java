@@ -319,6 +319,9 @@ final class Updates {
         visibility();
     }
 
+    /** Test builds: the page itself, without a check behind it. */
+    void preview() { screen.open(); if (showing()) screen.render(); }
+
     void open() {
         if (!started) return;
         message = "";

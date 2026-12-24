@@ -58,7 +58,8 @@ final class TopBanner {
     private final WindowManager wm;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Actions actions;
-    private final FrameLayout root, body;
+    private final DimLayout root;
+    private final FrameLayout body;
     private final Sheet sheet;
     private final LinearLayout callRow, volRow;
     private final TextView avatar, name, sub;
@@ -77,7 +78,7 @@ final class TopBanner {
         ctx = c;
         actions = a;
         wm = (WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
-        root = new FrameLayout(c);
+        root = new DimLayout(c);
         // The banner is drawn at its 1280 x 720 size and scaled to the screen (see Fit).
         body = new FrameLayout(c);
         body.setPivotX(0);
@@ -132,6 +133,7 @@ final class TopBanner {
         Ui.pressable(decline);
         Ui.pressable(accept);
         callRow.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { actions.openPhone(); } });
+        Ui.pressable(callRow, 0.985f);
         body.addView(callRow, new FrameLayout.LayoutParams(W, H_CALL - 6));
 
         // ---- volume: the glass card fills its window
@@ -150,12 +152,14 @@ final class TopBanner {
                 float f = Math.max(0f, Math.min(1f, e.getX() / Math.max(1, v.getWidth())));
                 if (a == android.view.MotionEvent.ACTION_DOWN || a == android.view.MotionEvent.ACTION_MOVE) {
                     dragging = true;
-                    volBar.snap(f);
+                    volBar.setActive(true);
+                    volBar.to(f);
                     volIcon.level(f);
                     actions.volume(f);
                     ui.removeCallbacks(volGone);
                 } else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
                     dragging = false;
+                    volBar.setActive(false);
                     actions.volumeDone();
                     ui.removeCallbacks(volGone);
                     ui.postDelayed(volGone, HOLD);
@@ -402,6 +406,9 @@ final class TopBanner {
         }
     };
 
+    /** Same theme dim/brighten factor as the launcher root, applied once to the whole banner window. */
+    void setThemeDim(float f) { root.setThemeDim(f); }
+
     void destroy() {
         dead = true;                                            // a late volume message must not put the window up again
         callUp = volUp = shown = false;
@@ -505,8 +512,9 @@ final class TopBanner {
     private static final class VolBar extends View {
         private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF r = new RectF();
-        private float level, shown;
-        private ValueAnimator anim;
+        private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Motion.Ease shown = new Motion.Ease(), grow = new Motion.Ease();
+        private boolean active;
 
         VolBar(Context c) {
             super(c);
@@ -514,34 +522,42 @@ final class TopBanner {
             fill.setColor(0xFFFFFFFF);
         }
 
-        void snap(float f) {
-            if (anim != null) anim.cancel();
-            level = shown = f;
+        void setActive(boolean on) {
+            if (active == on) return;
+            active = on;
+            grow.to = on ? 1f : 0f;
             invalidate();
         }
 
-        void to(float f) {
-            level = f;
-            if (anim != null) anim.cancel();
-            anim = ValueAnimator.ofFloat(shown, f);
-            anim.setDuration(160);
-            anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-                @Override public void onAnimationUpdate(ValueAnimator a) { shown = (float) a.getAnimatedValue(); invalidate(); }
-            });
-            anim.start();
-        }
+        /** Straight there, for a banner that is only just coming up. */
+        void snap(float f) { shown.snap(f); invalidate(); }
+
+        /** Glides there; right behind the finger while it is dragged. */
+        void to(float f) { shown.to = f; invalidate(); }
 
         /** Tahoe's slider: one thin rounded track, the level filled in, ends round. */
         @Override protected void onDraw(Canvas c) {
+            boolean more = shown.step(active ? 38f : 14f);
+            more |= grow.step(20f);
+            if (more) postInvalidateOnAnimation();
             boolean dark = Theme.dark;
-            track.setColor(dark ? 0x3DFFFFFF : 0x2E000000);
+            float k = grow.v;
+            track.setColor(dark ? Motion.mix(0x3DFFFFFF, 0x66FFFFFF, k) : Motion.mix(0x2E000000, 0x52000000, k));
             fill.setColor(dark ? 0xFFFFFFFF : 0xFF1D1D1F);
-            float h = 16, y = (getHeight() - h) / 2f, w = getWidth();
+            float h = 16 + 6 * k, y = (getHeight() - h) / 2f, w = getWidth();
             r.set(0, y, w, y + h);
             c.drawRoundRect(r, h / 2f, h / 2f, track);
-            if (shown <= 0.001f) return;
-            r.set(0, y, Math.max(h, w * shown), y + h);
+            if (shown.v <= 0.001f) return;
+            float end = Math.max(h, w * shown.v);
+            r.set(0, y, end, y + h);
             c.drawRoundRect(r, h / 2f, h / 2f, fill);
+            if (k > 0f) {                                      // bright thumb + soft halo while dragging
+                float cx = Math.min(w - h / 2f, Math.max(h / 2f, end - h / 2f)), cy = getHeight() / 2f, tr = h * (0.5f + 0.32f * k);
+                glow.setColor(dark ? 0x40FFFFFF : 0x33000000);
+                c.drawCircle(cx, cy, tr * (1f + 0.55f * k), glow);
+                glow.setColor(fill.getColor());
+                c.drawCircle(cx, cy, tr, glow);
+            }
         }
     }
 

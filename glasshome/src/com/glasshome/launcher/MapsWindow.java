@@ -87,9 +87,12 @@ final class MapsWindow {
         shown = false;
         try {
             Intent i = new Intent(c, MainActivity.class);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            // Start from the application context (not an Activity caller token): that reliably moves the
+            // singleTask launcher's background task back over Google Maps instead of queuing a pending intent.
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             i.putExtra("keep", true);                         // stay on the screen you're on
-            c.startActivity(i);
+            Context appCtx = c.getApplicationContext();
+            (appCtx != null ? appCtx : c).startActivity(i);
         } catch (Throwable ignored) {}
     }
 

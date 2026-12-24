@@ -99,6 +99,7 @@ final class PhoneScreen {
         search.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Ui.sp(18));
         search.setSingleLine(true);
         search.setPadding(Ui.dp(10), 0, 0, 0);
+        Ui.pressable(search, 0.99f);
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int x, int y, int z) {}
             @Override public void onTextChanged(CharSequence s, int x, int y, int z) {}
@@ -111,7 +112,14 @@ final class PhoneScreen {
 
         list = new ListView(a);
         list.setDivider(null);
-        list.setSelector(new android.graphics.drawable.ColorDrawable(0x1FFFFFFF));
+        android.graphics.drawable.GradientDrawable rowPressed = new android.graphics.drawable.GradientDrawable();
+        rowPressed.setColor(0x2EFFFFFF);
+        rowPressed.setCornerRadius(Ui.dp(16));
+        android.graphics.drawable.StateListDrawable rowSel = new android.graphics.drawable.StateListDrawable();
+        rowSel.addState(new int[]{android.R.attr.state_pressed}, rowPressed);
+        rowSel.addState(new int[]{}, new android.graphics.drawable.ColorDrawable(0x00000000));
+        list.setSelector(rowSel);
+        list.setDrawSelectorOnTop(true);
         list.setVerticalScrollBarEnabled(false);
         list.setAdapter(adapter);
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
@@ -195,13 +203,14 @@ final class PhoneScreen {
         t.setText(s);
         t.setGravity(Gravity.CENTER);
         t.setClickable(true);
+        Ui.pressable(t, 0.96f);
         return t;
     }
 
     private void selectTab(boolean contactsTab) {
         showingContacts = contactsTab;
-        tabRecents.setBackground(contactsTab ? null : new Ui.Glass(Ui.dp(18), 0x40FFFFFF));
-        tabContacts.setBackground(contactsTab ? new Ui.Glass(Ui.dp(18), 0x40FFFFFF) : null);
+        Ui.fill(tabRecents, Ui.dp(18), contactsTab ? 0 : 0x40FFFFFF);
+        Ui.fill(tabContacts, Ui.dp(18), contactsTab ? 0x40FFFFFF : 0);
         ((View) search.getParent()).setVisibility(contactsTab ? View.VISIBLE : View.GONE);
     }
 
@@ -245,6 +254,7 @@ final class PhoneScreen {
         float g = s * 0.46f;
         Glyphs.draw(c, glyph, (s - g) / 2f, (s - g) / 2f, g, Ui.WHITE, color);
         iv.setImageBitmap(bm);
+        iv.setContentDescription(Glyphs.name(glyph));
         iv.setClickable(true);
         Ui.pressable(iv);
         return iv;

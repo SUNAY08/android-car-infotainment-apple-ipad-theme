@@ -139,6 +139,11 @@ final class HomeWidgets {
         tl.leftMargin = Ui.dp(14);
         top.addView(t, tl);
         top.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.showMusicScreen(); } });
+        android.graphics.drawable.GradientDrawable topBg = new android.graphics.drawable.GradientDrawable();
+        topBg.setColor(0);
+        topBg.setCornerRadius(Ui.dp(16));
+        top.setBackground(topBg);
+        Ui.pressable(top, 0.97f);
         c.addView(top, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout ctl = new LinearLayout(a);
         final Ui.GlyphView play = button(Glyphs.PLAY, 1);
@@ -246,6 +251,11 @@ final class HomeWidgets {
             tl.leftMargin = Ui.dp(12);
             s.addView(t, tl);
             s.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.showMusicScreen(); } });
+            android.graphics.drawable.GradientDrawable sBg = new android.graphics.drawable.GradientDrawable();
+            sBg.setColor(0);
+            sBg.setCornerRadius(Ui.dp(16));
+            s.setBackground(sBg);
+            Ui.pressable(s, 0.97f);
             c.addView(s, MainActivity.lp(0, -1, 1));
         }
         final Ui.GlyphView play = button(Glyphs.PLAY, 1);
@@ -313,6 +323,7 @@ final class HomeWidgets {
             c.addView(next, nl);
         }
         c.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.showMusicScreen(); } });
+        Ui.pressable(c, 0.975f);
         live.put(LYRICS, new Runnable() {
             @Override public void run() {
                 now.removeCallbacks(this);
@@ -364,7 +375,7 @@ final class HomeWidgets {
     // ------------------------------------------------------------ screensaver
 
     /** Faces that make a good small picture. Photos, album and lyrics need more than this widget has. */
-    private static final int[] FACES = {StandBy.DIGITAL, StandBy.ANALOG, StandBy.WIDGETS, StandBy.SOLAR, StandBy.WORLD, StandBy.FLOAT, StandBy.BLACK};
+    private static final int[] FACES = {StandBy.DIGITAL, StandBy.ANALOG, StandBy.WIDGETS, StandBy.SOLAR, StandBy.WORLD, StandBy.FLOAT, StandBy.BLACK, StandBy.RAIN, StandBy.SNOW};
 
     /** Small pictures of the screensaver's faces, yours first. They are drawn once a minute, not live: the real ones move. */
     private View saver(int cols, int rows, int pw, int ph) {
@@ -462,31 +473,55 @@ final class HomeWidgets {
 
     // ------------------------------------------------------------ weather and speed
 
+    private static void fadeText(TextView v, String s) {
+        if (v == null || s == null || s.contentEquals(v.getText())) return;
+        v.animate().cancel();
+        v.setText(s);
+        v.setAlpha(0.35f);
+        v.setTranslationY(Ui.dp(2));
+        v.animate().alpha(1f).translationY(0f).setDuration(220).start();
+    }
+
     private View weather(final boolean wide) {
         LinearLayout c = a.card(LinearLayout.HORIZONTAL, 18);
         c.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout t = new LinearLayout(a);
         t.setOrientation(LinearLayout.VERTICAL);
-        final TextView place = Ui.text(a, 17, Ui.WHITE, Ui.MED), temp = Ui.text(a, 44, Ui.WHITE, Ui.D_MED);
+        final TextView place = Ui.text(a, 17, Ui.WHITE, Ui.MED), temp = Ui.text(a, 42, Ui.WHITE, Ui.D_MED);
+        final TextView cond = Ui.text(a, 14, 0xCCFFFFFF, Ui.REG);
+        cond.setText("Clear");
+        cond.setEllipsize(android.text.TextUtils.TruncateAt.END);
         // the glyph stands still here: the moving one redraws all the icons with it, 15 times a second
         final Ui.GlyphView g = new Ui.GlyphView(a, Glyphs.SUN, 0xFFFFD60A);
         t.addView(place);
+        LinearLayout row = new LinearLayout(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-2, -2);
-        tl.topMargin = Ui.dp(6);
-        t.addView(temp, tl);
+        tl.topMargin = Ui.dp(2);
+        t.addView(row, tl);
         if (!wide) {
-            LinearLayout.LayoutParams gl = MainActivity.sized(42, 42);
-            gl.topMargin = Ui.dp(8);
-            t.addView(g, gl);
+            row.addView(g, MainActivity.sized(40, 40));
         }
+        row.addView(temp);
+        LinearLayout cl = new LinearLayout(a);
+        cl.setOrientation(LinearLayout.VERTICAL);
+        cl.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+        clp.leftMargin = Ui.dp(8);
+        cl.addView(cond, clp);
+        // a small glass pill with the condition label, echoing the home screen capsule
+        cond.setPadding(Ui.dp(14), Ui.dp(5), Ui.dp(14), Ui.dp(5));
+        cond.setBackground(new Ui.Glass(Ui.dp(16), 0x22FFFFFF));
+        row.addView(cl);
         c.addView(t, MainActivity.lp(0, -2, 1));
-        if (wide) c.addView(g, MainActivity.sized(92, 92));
+        if (wide) c.addView(g, MainActivity.sized(88, 88));
         live.put(WEATHER, new Runnable() {
             @Override public void run() {
                 StandBy.Data d = StandBy.data;
                 if (d == null) return;
-                place.setText(d.place().isEmpty() ? "Weather" : d.place());
-                temp.setText(d.temp().isEmpty() ? "--\u00B0" : d.temp().replace("C", ""));
+                fadeText(place, d.place().isEmpty() ? "Weather" : d.place());
+                fadeText(temp, d.temp().isEmpty() ? "--\u00B0" : d.temp().replace("C", ""));
+                fadeText(cond, WeatherNow.label(WeatherNow.current().code));
                 g.color = a.weatherColor();
                 g.set(d.weatherGlyph());
                 g.invalidate();

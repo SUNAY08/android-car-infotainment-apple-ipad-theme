@@ -100,14 +100,16 @@ final class MusicUi {
         private boolean playing;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         PlayButton(Context c) { super(c); setClickable(true); Ui.pressable(this); }
-        void set(boolean on) { if (on != playing) { playing = on; invalidate(); } }
+        private final Ui.Swap swap = new Ui.Swap();
+        void set(boolean on) { if (on != playing) { swap.from(playing ? Glyphs.PAUSE : Glyphs.PLAY, this); playing = on; invalidate(); } }
+        @Override public CharSequence getContentDescription() { return playing ? "Pause" : "Play"; }
         @Override protected void onDraw(Canvas c) {
             float s = Math.min(getWidth(), getHeight());
             p.setColor(0xFFFFFFFF);
             c.drawCircle(getWidth() / 2f, getHeight() / 2f, s / 2f, p);
             float g = s * 0.42f;
             float dx = playing ? 0 : s * 0.03f;
-            Glyphs.draw(c, playing ? Glyphs.PAUSE : Glyphs.PLAY, (getWidth() - g) / 2f + dx, (getHeight() - g) / 2f, g, 0xFF1C1C1E);
+            swap.draw(c, this, playing ? Glyphs.PAUSE : Glyphs.PLAY, getWidth() / 2f + dx, getHeight() / 2f, g, 0xFF1C1C1E);
         }
     }
 
@@ -124,6 +126,7 @@ final class MusicUi {
             e.setStyle(Paint.Style.STROKE);
             e.setStrokeWidth(Math.max(1, Ui.dp(1)));
             e.setColor(0x33FFFFFF);
+            setContentDescription(Glyphs.name(glyph));
         }
         @Override protected void onDraw(Canvas c) {
             float s = Math.min(getWidth(), getHeight()), cx = getWidth() / 2f, cy = getHeight() / 2f;
@@ -176,14 +179,29 @@ final class MusicUi {
         }
     }
 
-    /** Apple Music's play / pause: a plain white glyph, no circle. */
+    /** Apple Music play / pause matching the Screen Saver player: a 63dp glyph inside a 116dp glass circle. */
     static final class PlainPlay extends View {
         private boolean playing;
-        PlainPlay(Context c) { super(c); setClickable(true); Ui.pressable(this); }
-        void set(boolean on) { if (on != playing) { playing = on; invalidate(); } }
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), t = new Paint(Paint.ANTI_ALIAS_FLAG);
+        PlainPlay(Context c) {
+            super(c);
+            setClickable(true);
+            Ui.pressable(this);
+            t.setColor(0x2E000000);
+            p.setStyle(Paint.Style.STROKE);
+            p.setColor(0x42FFFFFF);
+        }
+        private final Ui.Swap swap = new Ui.Swap();
+        void set(boolean on) { if (on != playing) { swap.from(playing ? Glyphs.PAUSE : Glyphs.PLAY, this); playing = on; invalidate(); } }
+        @Override public CharSequence getContentDescription() { return playing ? "Pause" : "Play"; }
         @Override protected void onDraw(Canvas c) {
-            float s = Math.min(getWidth(), getHeight()) * 0.62f;
-            Glyphs.draw(c, playing ? Glyphs.PAUSE : Glyphs.PLAY, (getWidth() - s) / 2f, (getHeight() - s) / 2f, s, 0xFFFFFFFF);
+            float s = Math.min(getWidth(), getHeight());
+            // at a 128dp box: glyph 63dp, glass circle radius 58dp = Screen Saver's playBack(sz * 0.92)
+            float g = s * 0.492f, rad = g * 0.92f, cx = getWidth() / 2f, cy = getHeight() / 2f;
+            c.drawCircle(cx, cy, rad, t);
+            p.setStrokeWidth(Math.max(1f, rad * 0.055f));
+            c.drawCircle(cx, cy, rad, p);
+            swap.draw(c, this, playing ? Glyphs.PAUSE : Glyphs.PLAY, cx, cy, g, 0xFFFFFFFF);
         }
     }
 
@@ -203,81 +221,192 @@ final class MusicUi {
         @Override protected void onMeasure(int w, int h) { super.onMeasure(h, h); }
     }
 
-    /** iPhone-style vertical volume pill: drag up / down. Uses the music volume. */
+    /**
+     * The volume / brightness slider, everywhere: an iPhone-style capsule that fills up, or (horizontal) a thin line
+     * between a small and a big symbol. What it shows glides to its level: closely behind the finger while it is held,
+     * calmly when the level changes elsewhere or when you tap far away, so it never jumps.
+     */
     static final class VolumeSlider extends View {
         interface Listener { void onLevel(float f); void onRelease(); }
+        /** Levels the finger can tell apart: a finger resting on the glass doesn't send the same level again and again. */
+        private static final int STEPS = 100;
         private float level = 0.5f;
+        private final Motion.Ease shown = new Motion.Ease(), grow = new Motion.Ease();
+        private boolean drawn, dragging;
+        private int sent = -1;
         private Listener listener;
-        private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Path clip = new android.graphics.Path();
+        private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG),
+                rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF box = new android.graphics.RectF();
+        private static final int TRACK = 0x33FFFFFF, FILLED = 0xF7FFFFFF;
+        /** Track above, fill below, one pixel of blend between them; moved to the level by its matrix. */
+        private final android.graphics.LinearGradient split = new android.graphics.LinearGradient(0, -0.5f, 0, 0.5f,
+                TRACK, FILLED, android.graphics.Shader.TileMode.CLAMP);
+        private final android.graphics.Matrix at = new android.graphics.Matrix();
+
         VolumeSlider(Context c) {
             super(c);
-            bg.setColor(0x33FFFFFF);
-            fill.setColor(0xF2FFFFFF);
+            rim.setStyle(Paint.Style.STROKE);
+            rim.setColor(0x33FFFFFF);
         }
         /** Apple Music style: a thin line between a small and a big speaker, drag left / right. */
         boolean horizontal;
+        /** Music page: exact Screen Saver sizes (6.5dp bar, 8.75dp thumb, 23dp / 34.6dp speakers). */
+        boolean saverStyle;
+        /** saverStyle: dp beside the track, where the speakers stand (the seek bar next to it uses the same). */
+        static final float SAVER_LEFT = 56f, SAVER_RIGHT = 66f;
         int glyph = Glyphs.SPEAKER;                 // SUN for the brightness slider
         int tint;                                   // Control Center: the symbol's own colour (yellow sun, blue speaker); 0 = grey/white
         View zoomView;                              // what grows while dragged (the glass capsule around it); null = the slider itself
+        /** Told when the level was changed from elsewhere (the car's keys, another slider). */
+        Listener outside;
         void setListener(Listener l) { listener = l; }
-        /** Another volume slider that shows the same level (the home card's line follows the music screen's). */
-        VolumeSlider follower;
-        void set(float f) {
-            if (!dragging) { level = clamp(f); invalidate(); }
-            if (follower != null && follower != this) follower.set(f);
+        /** Other sliders that show the same level (the home card, home widgets, the Dock's pop-up). */
+        private final java.util.ArrayList<VolumeSlider> followers = new java.util.ArrayList<>();
+        void addFollower(VolumeSlider s) {
+            if (s == null || s == this || followers.contains(s)) return;
+            followers.add(s);
         }
+        void removeFollower(VolumeSlider s) { followers.remove(s); }
+        void set(float f) {
+            if (!dragging && level != clamp(f)) {
+                level = clamp(f);
+                invalidate();
+                if (outside != null) outside.onLevel(level);
+            }
+            for (int i = 0; i < followers.size(); i++) {
+                VolumeSlider s = followers.get(i);
+                if (s != null && s != this) s.set(f);
+            }
+        }
+        boolean isDragging() { return dragging; }
         float level() { return level; }
-        private float barLeft() { return getHeight() * 1.1f; }
-        private float barRight() { return getWidth() - getHeight() * 1.2f; }
-        private boolean dragging;
+        private float barLeft() { return horizontal && saverStyle ? Ui.dp(SAVER_LEFT) : getHeight() * 1.1f; }
+        private float barRight() { return horizontal && saverStyle ? getWidth() - Ui.dp(SAVER_RIGHT) : getWidth() - getHeight() * 1.2f; }
         private static float clamp(float f) { return Math.max(0f, Math.min(1f, f)); }
+
+        /** The user's own change: tells the listener once per step. */
+        private void move(float f) {
+            level = clamp(f);
+            invalidate();
+            int step = Math.round(level * STEPS);
+            if (step == sent) return;
+            sent = step;
+            if (listener != null) listener.onLevel(level);
+        }
+
         @Override public boolean onTouchEvent(android.view.MotionEvent e) {
             int a = e.getActionMasked();
             if (a == android.view.MotionEvent.ACTION_DOWN) {
                 dragging = true;
+                sent = -1;
                 getParent().requestDisallowInterceptTouchEvent(true);
-                Ui.zoom(zoomView != null ? zoomView : this, true, horizontal ? 1.10f : 1.14f);   // grows under the finger
+                Ui.grab(this, zoomView, true, horizontal ? 1.06f : 1.08f);   // grows under the finger
             }
             if (a == android.view.MotionEvent.ACTION_DOWN || a == android.view.MotionEvent.ACTION_MOVE) {
-                level = horizontal ? clamp((e.getX() - barLeft()) / Math.max(1f, barRight() - barLeft()))
-                        : clamp(1f - e.getY() / getHeight());
-                invalidate();
-                if (listener != null) listener.onLevel(level);
-                return true;
-            }
-            if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) {
+                move(horizontal ? (e.getX() - barLeft()) / Math.max(1f, barRight() - barLeft()) : 1f - e.getY() / getHeight());
+            } else if (dragging && (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL)) {
                 dragging = false;
-                Ui.zoom(zoomView != null ? zoomView : this, false, 1f);
+                Ui.grab(this, zoomView, false, 1f);
                 invalidate();
                 if (listener != null) listener.onRelease();
-                return true;
             }
             return true;
         }
-        @Override protected void onDraw(Canvas c) {
-            if (horizontal) {
-                float h = getHeight(), l = barLeft(), r = barRight(), cy = h / 2f, t = dragging ? h * 0.30f : h * 0.18f;
-                bg.setColor(0x40FFFFFF);
-                fill.setColor(dragging ? 0xFFFFFFFF : 0xD9FFFFFF);
-                c.drawRoundRect(new android.graphics.RectF(l, cy - t / 2f, r, cy + t / 2f), t / 2f, t / 2f, bg);
-                if (level > 0) c.drawRoundRect(new android.graphics.RectF(l, cy - t / 2f, l + (r - l) * level, cy + t / 2f), t / 2f, t / 2f, fill);
-                float s1 = h * 0.5f, s2 = h * 0.72f;
-                Glyphs.draw(c, glyph, l - h * 0.85f, cy - s1 / 2f, s1, 0x99FFFFFF);
-                Glyphs.draw(c, glyph, r + h * 0.3f, cy - s2 / 2f, s2, 0x99FFFFFF);
-                return;
-            }
-            float w = getWidth(), h = getHeight(), r = w * 0.5f;            // capsule: fully round ends, like iOS
-            clip.reset();
-            clip.addRoundRect(new android.graphics.RectF(0, 0, w, h), r, r, android.graphics.Path.Direction.CW);
-            c.save();
-            c.clipPath(clip);
-            c.drawRect(0, 0, w, h, bg);
-            c.drawRect(0, h * (1 - level), w, h, fill);
-            c.restore();
-            float g = w * 0.46f;
-            int col = tint != 0 ? tint : level > 0.12f ? 0xFF3A3A3C : 0xFFFFFFFF;
-            Glyphs.draw(c, glyph, (w - g) / 2f, h - g - w * 0.25f, g, col);
+
+        private final Runnable wheelDone = new Runnable() { @Override public void run() { if (listener != null) listener.onRelease(); } };
+
+        /** A mouse wheel over the slider: 5% a notch. */
+        @Override public boolean onGenericMotionEvent(android.view.MotionEvent e) {
+            if (e.getActionMasked() != android.view.MotionEvent.ACTION_SCROLL || dragging) return super.onGenericMotionEvent(e);
+            move(level + 0.05f * e.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL));
+            removeCallbacks(wheelDone);
+            postDelayed(wheelDone, 300);
+            return true;
         }
+
+        @Override protected void onDraw(Canvas c) {
+            shown.to = level;
+            if (!drawn) { shown.snap(level); drawn = true; }
+            grow.to = dragging ? 1f : 0f;
+            boolean more = shown.step(dragging ? 38f : 13f);
+            more |= grow.step(20f);
+            if (more) postInvalidateOnAnimation();
+            if (horizontal) line(c); else capsule(c);
+        }
+
+        private void line(Canvas c) {
+            float h = getHeight(), l = barLeft(), r = barRight(), s1, s2, gap1, gap2, thin, thick;
+            if (saverStyle) {
+                thin = Ui.dp(6.5f); thick = Ui.dp(9.5f);
+                s1 = Ui.dp(23.04f); s2 = Ui.dp(34.56f); gap1 = Ui.dp(14f); gap2 = gap1;
+            } else {
+                thin = Math.max(2, Math.round(h * 0.18f)); thick = h * 0.30f;
+                s1 = h * 0.5f; s2 = h * 0.72f; gap1 = h * 0.35f; gap2 = h * 0.3f;
+            }
+            float cy = track(box, l, r, h, thin, thick, grow.v), t = box.height(), x = l + (r - l) * shown.v;
+            bg.setColor(0x40FFFFFF);
+            c.drawRoundRect(box, t / 2f, t / 2f, bg);
+            fill.setColor(Motion.mix(saverStyle ? 0xF2FFFFFF : 0xE6FFFFFF, 0xFFFFFFFF, grow.v));
+            if (shown.v > 0f) {
+                box.right = Math.max(l + t, x);
+                c.drawRoundRect(box, t / 2f, t / 2f, fill);
+            }
+            if (saverStyle) thumb(c, fill, x, cy, t);
+            Glyphs.draw(c, glyph, l - gap1 - s1, cy - s1 / 2f, s1, 0x99FFFFFF);
+            Glyphs.draw(c, glyph, r + gap2, cy - s2 / 2f, s2, 0x99FFFFFF);
+        }
+
+        /** Control Center's capsule: one smooth-edged shape, with the symbol dark on the fill and white above it. */
+        private void capsule(Canvas c) {
+            float w = getWidth(), h = getHeight(), r = Math.min(w, h) * 0.5f, y = Math.round(h * (1 - shown.v) * 2f) / 2f;
+            box.set(0, 0, w, h);
+            at.setTranslate(0, y);
+            split.setLocalMatrix(at);
+            fill.setColor(0xFFFFFFFF);
+            fill.setShader(split);
+            c.drawRoundRect(box, r, r, fill);
+            fill.setShader(null);
+            if (zoomView == null) {                                      // on its own (not inside a glass capsule): its own rim
+                float line = Math.max(1f, Ui.density);
+                rim.setStrokeWidth(line);
+                box.inset(line / 2f, line / 2f);
+                c.drawRoundRect(box, r - line / 2f, r - line / 2f, rim);
+            }
+            float g = w * 0.46f, gx = (w - g) / 2f, gy = h - g - w * 0.25f;
+            if (tint != 0) { Glyphs.draw(c, glyph, gx, gy, g, tint); return; }
+            if (y > gy) {
+                c.save();
+                c.clipRect(0, 0, w, y);
+                Glyphs.draw(c, glyph, gx, gy, g, 0xFFFFFFFF);
+                c.restore();
+            }
+            if (y < gy + g) {
+                c.save();
+                c.clipRect(0, y, w, h);
+                Glyphs.draw(c, glyph, gx, gy, g, 0xFF3A3A3C);
+                c.restore();
+            }
+        }
+    }
+
+    /**
+     * The line of a horizontal slider or seek bar in a view {@code h} high. At rest it stands on whole pixels (a line of
+     * 7 px centred on 34 had two blurred edges); {@code k} = 1 is its thicker, held shape. Returns the centre line.
+     */
+    static float track(android.graphics.RectF out, float l, float r, float h, float thin, float thick, float k) {
+        float t = thin + (thick - thin) * k, y = (h - t) / 2f;
+        if (k == 0f) y = Math.round(y);
+        out.set(l, y, r, y + t);
+        return y + t / 2f;
+    }
+
+    /** The round grip on a line of thickness t, with a soft shadow. */
+    static void thumb(Canvas c, Paint p, float x, float cy, float t) {
+        float r = Math.max(t * 1.35f, Ui.dp(2.5f));
+        p.setColor(0x3D000000);
+        c.drawCircle(x, cy, r * 1.35f, p);
+        p.setColor(0xF7FFFFFF);
+        c.drawCircle(x, cy, r, p);
     }
 }

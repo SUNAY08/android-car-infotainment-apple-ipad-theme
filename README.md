@@ -40,7 +40,7 @@ It isn't a skin or an icon pack. This theme is a complete home screen, written f
 
 | | |
 |---|---|
-| ![Rain](docs/screens/rain.jpg) | **Weather you can see.** Live weather from Open-Meteo drawn over the whole screen: rain streaks over the icons and drops running down the glass, thunderstorms with lightning, snow, drizzle, forest fog drifting over the icons, sun by day and stars at night. Updates every 15 minutes and when you have driven more than 8 km. |
+| ![Rain](docs/screens/rain.jpg) | **Weather you can see.** Live weather from Open-Meteo drawn over the whole screen: rain streaks over the icons and drops running down the glass, thunderstorms with real, irregular lightning, snow, drizzle, forest fog drifting over the icons, moving clouds, and real constellations at night, all over your own wallpaper. Intensity follows the reported weather automatically, and updates arrive every 15 minutes and after 8 km. |
 | ![Lyrics](docs/screens/lyrics.jpg) | **Music and synced lyrics.** Bluetooth music from your phone, or any player on the unit: title, artist, album art and the song's progress. Full-screen Now Playing with time-synced lyrics that scroll with the song (tap a line to jump to it). |
 | ![Volume](docs/screens/volume.jpg) | **Volume like macOS.** A glass volume card at the top. The speaker's sound waves follow the level, and you can drag it with your finger. It covers the unit's own volume box completely. |
 | ![Control Center](docs/screens/control-center.jpg) | **Control Center.** Swipe down from the top edge, as on an iPad. iPadOS 26-style liquid glass: each panel frosts the screen behind it, with a bright rim catching the light. Wi-Fi, Bluetooth, Location and Phone, a full Now Playing module (cover, waveform, the song's progress with time played and left, big controls, a volume line and where the sound is coming from), brightness and volume sliders, Dark Mode, StandBy, Auto Night, Equalizer, Lyrics, Settings and Navigation. Buttons grow under your finger and sliders grow while you drag them. |
@@ -172,7 +172,7 @@ Optional keys for Google map tiles and traffic: `./set-maps-key.sh AIza…`, `./
 |---|---|
 | `glasshome/src/.../MainActivity.java` (the app is called *iPad Theme* on the unit) | The launcher: home, music, phone, calls, volume, weather fetch |
 | `RainGL.java` | Rain on the glass (OpenGL ES 2.0, own thread) |
-| `WeatherLayer.java`, `WeatherFront.java`, `LiveWeather.java` | Sky, clouds, lightning, fog banks; rain and snow in front of the icons |
+| `WeatherLayer.java`, `WeatherFront.java`, `LiveWeather.java`, `WeatherNow.java` | Sky, clouds, lightning, fog banks; rain and snow in front of the icons; shared automatic weather state |
 | `MusicUi.java`, `Lyrics.java`, `BtMusic.java`, `ArtCache.java` | Now Playing, synced lyrics, Bluetooth song info, album art |
 | `TopBanner.java` | The glass volume card and the call banner |
 | `Tw.java`, `Safety.java` | The unit's TW command service (calls, volume, reverse status) and the reverse-camera guard |

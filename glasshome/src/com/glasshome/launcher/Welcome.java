@@ -241,6 +241,7 @@ final class Welcome {
         final Context c = root.getContext();
         try {
             final android.widget.VideoView vv = new android.widget.VideoView(c);
+            DimLayout.seeThrough(vv);
             o.addView(vv, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
             root.addView(o, new FrameLayout.LayoutParams(-1, -1));
             final Runnable kill = new Runnable() { @Override public void run() { if (showing == o) showing = null; try { vv.stopPlayback(); } catch (Throwable ignored) {} remove(o); } };

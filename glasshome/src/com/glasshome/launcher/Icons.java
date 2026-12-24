@@ -144,13 +144,20 @@ final class Icons {
             // Square source into square dest: uniform scale, full image visible, centred.
             c.drawBitmap(PLACEHOLDER_SRC, null, new Rect(0, 0, size, size), p);
             PLACEHOLDER_SIZES.put(size, b);
+            NOTE_TILES.put(b, true);
             return b;
         }
         // No picture bundled (the shared build never has one): the theme's own drawn tile.
         Bitmap b = drawnNoteTile(size);
         PLACEHOLDER_SIZES.put(size, b);
+        NOTE_TILES.put(b, true);
         return b;
     }
+
+    /** Is this the stand-in for a song without a picture, not a cover? */
+    static boolean isNoteTile(Bitmap b) { return b != null && NOTE_TILES.containsKey(b); }
+    /** Every tile handed out and still in use, also after {@link #trim}. */
+    private static final java.util.Map<Bitmap, Boolean> NOTE_TILES = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Bitmap, Boolean>());
 
     /** The theme's own stand-in cover: a dark tile, its note in a pink-to-red glow with a white sheen on top. */
     private static Bitmap drawnNoteTile(int size) {

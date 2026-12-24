@@ -89,7 +89,6 @@ public class MainActivity extends Activity {
     private TextView elapsed2, total2, elapsed1, total1;
     private MusicUi.VolumeSlider volume;
     private android.media.AudioManager audio;
-    private View timeRow2;
     private ProgressLine progress2;
     private ImageView wall;
     private WeatherLayer weatherLayer;
@@ -158,7 +157,7 @@ public class MainActivity extends Activity {
         wallWant = null;
         wall.setImageBitmap(baseWall);
         if (banner != null) banner.wallpaper(currentWall());
-        if (rainGL != null && rainGL.getVisibility() == View.VISIBLE) rainGL.background(baseWall);
+        wallpaperShown();
         if (k != null && !k.isEmpty() && pendingArt != null) themeFrom(pendingArt, k);
     }
 
@@ -178,7 +177,9 @@ public class MainActivity extends Activity {
     private void wallFilter(boolean animate) {
         int mode = weatherLayer == null ? WeatherLayer.NONE : weatherLayer.mode();
         boolean night = weatherLayer != null && weatherLayer.night();
-        String key = mode + "|" + night + "|" + Theme.dark;
+        boolean sky = liveSky();                               // the weather over the wallpaper brings its own light
+        if (sky) mode = WeatherLayer.NONE;
+        String key = mode + "|" + night + "|" + Theme.dark + "|" + sky;
         if (key.equals(wallMoodKey) && wallAnim == null) return;
         wallMoodKey = key;
         float sat = 1f, mul = 1f, ar = 0, ag = 0, ab = 0;
@@ -192,7 +193,7 @@ public class MainActivity extends Activity {
             case WeatherLayer.SNOW:        sat = 0.45f; mul = 0.95f; ar = 40; ag = 44; ab = 54; break;
             case WeatherLayer.FOG:         sat = 0.40f; mul = 0.70f; ar = 60; ag = 62; ab = 64; break;
         }
-        if (night && mode != WeatherLayer.CLEAR_NIGHT && mode != WeatherLayer.CLOUDS) mul *= 0.8f;
+        if (night && !sky && mode != WeatherLayer.CLEAR_NIGHT && mode != WeatherLayer.CLOUDS) mul *= 0.8f;
         android.graphics.ColorMatrix m = new android.graphics.ColorMatrix();
         m.setSaturation(sat);
         m.postConcat(new android.graphics.ColorMatrix(new float[]{mul, 0, 0, 0, ar, 0, mul, 0, 0, ag, 0, 0, mul, 0, ab, 0, 0, 0, 1, 0}));
@@ -223,11 +224,63 @@ public class MainActivity extends Activity {
         wallNow = mat.clone();
         boolean plain = java.util.Arrays.equals(mat, identity());
         android.graphics.ColorFilter f = plain ? null : new android.graphics.ColorMatrixColorFilter(mat);
-        wall.setColorFilter(f);
-        if (rainGL != null) rainGL.tint(plain ? null : mat.clone());
+        wall.setColorFilter(f);                          // the root DimLayout also dims this view
+        applyRainTint();
     }
     private boolean weatherPaused, rainFailed;
     private RainGL rainGL;
+
+    /** The window's glass: the live weather over the wallpaper (in the side panel only the wallpaper seen through a wet window). */
+    private void makeRain() {
+        if (rainGL != null) { rainGL.rain(false); root.removeView(rainGL); }
+        final RainGL g = new RainGL(this, liveWall);
+        rainGL = g;
+        g.setVisibility(View.GONE);
+        g.onFail = new Runnable() { @Override public void run() { if (rainGL != g) return; rainFailed = true; wall.setVisibility(View.VISIBLE); updateRain(); wallFilter(false); } };
+        g.onFirstFrame = new Runnable() {                       // it draws the wallpaper itself, behind the window:
+            @Override public void run() { if (rainGL == g && g.getVisibility() == View.VISIBLE) wall.setVisibility(View.INVISIBLE); }
+        };
+        g.onSettled = new Runnable() { @Override public void run() { if (rainGL == g) updateRain(); } };
+        root.addView(g, 1, new FrameLayout.LayoutParams(-1, -1));
+        if (weatherLayer != null) g.bolt = weatherLayer.bolt;
+    }
+
+    /** The weather is laid over the wallpaper, whichever it is, exactly as on the Screen Saver ({@link SaverWeather}). */
+    private boolean liveWall;
+    private boolean liveSky() { return liveWall && !rainFailed && WeatherNow.usable(); }
+
+    private void updateLive() {
+        SaverWeather.Look l = SaverWeather.Look.of(WeatherNow.current());
+        Bitmap pic = wallPicture();
+        // the music page has a background of its own in front of all this
+        boolean music = musicView != null && musicView.getVisibility() == View.VISIBLE, show = liveSky() && !weatherPaused && !music && pic != null;
+        // a clear day has nothing to lay over the wallpaper: once the last cloud and drop have gone, the wallpaper itself is back and the GPU rests
+        if (show && l.plain()) show = rainGL.getVisibility() == View.VISIBLE && !rainGL.settled();
+        weatherLayer.glassSky(liveSky());
+        if (show) {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            rainGL.pace(pm != null && pm.isPowerSaveMode(), false);
+            rainGL.look(l.sky());
+            if (l.falls == WeatherNow.RAIN) rainGL.setupScene(l.strength, l.drizzle, l.storm); else rainGL.dry();
+            if (pic != liveArt) rainGL.scene(liveArt = pic);
+            rainGL.cover(wall.getVisibility() == View.VISIBLE ? wallCover() : null);
+        } else wall.setVisibility(View.VISIBLE);
+        rainGL.rain(show);
+        android.util.Log.i("GlassHome", "weather over the wallpaper: " + (show ? "sky " + l.sky + (l.day ? " day" : " night") : "off") + ", falls " + l.falls + (l.storm ? ", storm" : "")
+                + ", cover " + l.cover);
+    }
+
+    /** The picture the weather lies over now. */
+    private Bitmap liveArt;
+
+    /** Another wallpaper, or the song's colours on it: the weather and the Screen Saver get it too. */
+    private void wallpaperShown() {
+        StandBy.wallpaper = wallPicture();
+        if (gallery != null) gallery.wallpaperChanged();
+        if (rainGL == null || weatherLayer == null) return;
+        if (liveWall) updateRain();
+        else if (rainGL.getVisibility() == View.VISIBLE) rainGL.background(StandBy.wallpaper);
+    }
 
     /**
      * Rain, drizzle or a storm: the rain falls over the whole screen (drawn by the front layer), and behind the
@@ -240,6 +293,7 @@ public class MainActivity extends Activity {
         WeatherFront.fallingRain = wet;
         WeatherLayer.fallingRain = wet;
         if (rainGL == null) return;
+        if (liveWall) { updateLive(); return; }
         boolean glass = wet && !rainFailed;
         rainGL.intensity(weatherLayer.level(), m == WeatherLayer.DRIZZLE, m == WeatherLayer.STORM);
         if (glass && rainGL.getVisibility() != View.VISIBLE) rainGL.background(currentWall());
@@ -250,16 +304,22 @@ public class MainActivity extends Activity {
     }
 
     /** The wallpaper as it shows now (picture and weather tint): stands in for the rain until it has drawn. */
-    private android.graphics.drawable.Drawable wallCover() {
+    private android.graphics.drawable.Drawable wallCover() { return wallCover(true); }
+
+    /** The wallpaper as it shows now; withTheme=false leaves the launcher's theme factor to the overlay window itself. */
+    private android.graphics.drawable.Drawable wallCover(boolean withTheme) {
         Bitmap b = currentWall();
         if (b == null) return null;
         android.graphics.drawable.BitmapDrawable d = new android.graphics.drawable.BitmapDrawable(getResources(), b);
-        if (!java.util.Arrays.equals(wallNow, identity())) d.setColorFilter(new android.graphics.ColorMatrixColorFilter(wallNow));
+        float[] eff = withTheme ? composeDim(wallNow, themeDimFactor) : wallNow;
+        if (!java.util.Arrays.equals(eff, identity())) d.setColorFilter(new android.graphics.ColorMatrixColorFilter(eff));
         return d;
     }
 
     /** The picture the wallpaper view shows now (the album-art one while music themes it). */
-    private Bitmap currentWall() {
+    private Bitmap currentWall() { return wallPicture(); }
+
+    private Bitmap wallPicture() {
         android.graphics.drawable.Drawable d = wall.getDrawable();
         if (d instanceof android.graphics.drawable.TransitionDrawable)
             d = ((android.graphics.drawable.TransitionDrawable) d).getDrawable(1);
@@ -334,6 +394,8 @@ public class MainActivity extends Activity {
     /** Thumbnail link from the playing app (YouTube sends this instead of a bitmap). */
     private Uri nowArtUri;
     private long btDur, btPosMs, btPosAt;
+    /** Last A2DP playing state the unit announced: 10 playing, 11 paused, -1 unknown. */
+    private int btAudioState = -1;
     private int twMax = 40;
     /** True once the unit's own service reports the volume: then it is the only volume source used. */
     private boolean twVolume;
@@ -351,6 +413,8 @@ public class MainActivity extends Activity {
     /** When you last turned the volume yourself (a one-step change from the keys), and when the voice began. */
     private long keyVolAt, navStartAt;
     private long navQuietAt, volRestoredAt;
+    private android.media.AudioManager.AudioPlaybackCallback navVoiceCb;
+    private boolean gone;
 
     private boolean navVoiceWindow() {
         return navSpeaking || android.os.SystemClock.elapsedRealtime() - navQuietAt < 3000;
@@ -363,9 +427,9 @@ public class MainActivity extends Activity {
     }
 
     private void watchNavVoice() {
-        if (audio == null || android.os.Build.VERSION.SDK_INT < 26) return;
+        if (audio == null || android.os.Build.VERSION.SDK_INT < 26 || navVoiceCb != null) return;
         try {
-            audio.registerAudioPlaybackCallback(new android.media.AudioManager.AudioPlaybackCallback() {
+            navVoiceCb = new android.media.AudioManager.AudioPlaybackCallback() {
                 @Override public void onPlaybackConfigChanged(java.util.List<android.media.AudioPlaybackConfiguration> cs) {
                     boolean voice = false;
                     for (android.media.AudioPlaybackConfiguration c : cs) {
@@ -385,8 +449,19 @@ public class MainActivity extends Activity {
                         ui.postDelayed(restoreVol, 1500);
                     }
                 }
-            }, ui);
-        } catch (Throwable t) { android.util.Log.w("GlassVol", "can't watch the navigation voice: " + t); }
+            };
+            audio.registerAudioPlaybackCallback(navVoiceCb, ui);
+        } catch (Throwable t) {
+            navVoiceCb = null;
+            android.util.Log.w("GlassVol", "can't watch the navigation voice: " + t);
+        }
+    }
+
+    private void unwatchNavVoice() {
+        if (audio != null && navVoiceCb != null) {
+            try { audio.unregisterAudioPlaybackCallback(navVoiceCb); } catch (Throwable ignored) {}
+        }
+        navVoiceCb = null;
     }
 
     private final Runnable restoreVol = new Runnable() {
@@ -434,6 +509,7 @@ public class MainActivity extends Activity {
             i.putExtra("bluetoothName", name == null || name.isEmpty() ? "phone" : name);
             sendBroadcast(i);
             // a music app playing on the unit itself would fight Bluetooth for the speakers: pause it
+            if (msm == null) return;
             List<MediaController> list = msm.getActiveSessions(new ComponentName(this, MediaListener.class));
             for (MediaController m : list) {
                 PlaybackState s = m.getPlaybackState();
@@ -485,13 +561,27 @@ public class MainActivity extends Activity {
     }
 
     private void setBtPlaying(boolean on) {
-        if (on) { markPlayed("bt"); if (btTitle == null) restoreBtSong(); }
+        if (on) {
+            if (btTitle == null) restoreBtSong();
+            markPlayed("bt");
+        }
         long now = SystemClock.elapsedRealtime();
-        if (btPlaying && !on) btPosMs += now - btPosAt;
-        if (!btPlaying && on) { btPosAt = now; btActiveAt = now; }
         boolean changed = btPlaying != on;
+        if (btPlaying && !on) { btPosMs += Math.max(0, now - btPosAt); btPosAt = now; }
+        if (!btPlaying && on) { btPosAt = now; btActiveAt = now; }
         btPlaying = on;
         if (changed) { saveBtSong(); btAsks = 0; }
+    }
+
+    /** Titles that are status lines from the Bluetooth stack, not a song. */
+    private static boolean validBtTitle(String t) {
+        if (t == null) return false;
+        String s = t.trim();
+        if (s.isEmpty()) return false;
+        String low = s.toLowerCase(Locale.US);
+        return !low.equals("unknown") && !low.equals("unknown artist") && !low.equals("<unknown>")
+                && !low.equals("bluetooth") && !low.contains("bluetooth audio disconnected")
+                && !low.contains("no media") && !low.contains("no song");
     }
 
     // The phone names a song once, when it starts. If the theme wasn't running then (Android closes it when RAM is
@@ -556,11 +646,23 @@ public class MainActivity extends Activity {
     private String btLook;
 
     private void btSongFromUnit(String title, String artist) {
-        if (isDestroyed() || !btPlaying || (btTitle != null && !btGuess) || title.isEmpty()) return;
-        if (title.equals(btTitle)) { btGuess = false; return; }  // the saved song was right: its position stays
+        if (gone || !validBtTitle(title)) return;
+        title = title.trim();
+        if (!btPhoneConnected() && !bt.streaming() && !btPlaying) return;   // the unit's app can hold an old answer
+        boolean phoneSound = audio != null && audio.isMusicActive() && !unitAppPlaying();
+        boolean playing = btAudioState == 10 || (btAudioState != 11 && (btPlaying || phoneSound));
+        if (title.equals(btTitle)) {                            // the saved/guessed song was right: its position stays
+            btGuess = false;
+            String ar = artist == null ? "" : artist.trim();
+            boolean changed = false;
+            if (!ar.isEmpty() && !ar.equals(btArtist)) { btArtist = ar; saveBtSong(); changed = true; }
+            if (playing && !btPlaying) { setBtPlaying(true); changed = true; }
+            if (changed) refreshMusic();
+            return;
+        }
+        if (btTitle != null && !btGuess) return;                // a real, newer broadcast already named this song
         if (title.equals(stashTitle)) return;                   // left over from before the phone went away: may not be this song
-        newBtSong(title, artist);
-        repickSource();
+        if (newBtSong(title, artist, playing)) repickSource();
     }
 
     /**
@@ -580,30 +682,66 @@ public class MainActivity extends Activity {
         }
     };
 
+    /** True when a real app on the unit (not the phone's A2DP link) is actually playing right now. */
+    private boolean unitAppPlaying() {
+        if (listenerAllowed && msm != null) {
+            try {
+                for (MediaController m : msm.getActiveSessions(new ComponentName(this, MediaListener.class))) {
+                    if (isBt(m)) continue;
+                    String p = m.getPackageName();
+                    if ("com.android.server.telecom".equals(p)) continue;
+                    PlaybackState s = m.getPlaybackState();
+                    if (s != null && (s.getState() == PlaybackState.STATE_PLAYING || s.getState() == PlaybackState.STATE_BUFFERING)) return true;
+                }
+                return false;
+            } catch (Throwable ignored) {}
+        }
+        if (controller != null && !isBt(controller)) {
+            try {
+                PlaybackState s = controller.getPlaybackState();
+                return s != null && (s.getState() == PlaybackState.STATE_PLAYING || s.getState() == PlaybackState.STATE_BUFFERING);
+            } catch (Throwable ignored) {}
+        }
+        return false;
+    }
+
     /** Asks the unit's Bluetooth itself instead of only waiting for its announcements, and retries a missing cover / length. */
     private void btCatchUp(boolean force) {
+        if (gone) return;
         long now = SystemClock.elapsedRealtime();
         if (!force && now - btCheckedAt < (btTitle == null ? 3000 : 10_000)) return;
         btCheckedAt = now;
-        if (audio == null || !btPhoneConnected()) return;
+        if (audio == null) return;
+        if (!btPhoneConnected()) {
+            if (!bt.streaming()) btAudioState = -1;
+            if (btPlaying && !bt.streaming()) { setBtPlaying(false); repickSource(); }
+            return;
+        }
         boolean sound = audio.isMusicActive();
-        PlaybackState s = controller == null || isBt(controller) ? null : controller.getPlaybackState();
-        boolean appPlays = s != null && (s.getState() == PlaybackState.STATE_PLAYING || s.getState() == PlaybackState.STATE_BUFFERING);
+        boolean appPlays = unitAppPlaying();
         boolean phoneSound = sound && !appPlays && (bt.streaming() || onlyPhoneSounds());
         String look = "sound " + sound + ", phone streaming " + phoneSound + ", app plays " + appPlays + ", known playing " + btPlaying;
         if (!look.equals(btLook)) { btLook = look; android.util.Log.i("GlassHome", "bt check: " + look); }
-        if (appPlays) return;                                   // music from the unit itself: not the phone's turn
+        if (appPlays) {                                         // music from the unit itself: not the phone's turn
+            if (btPlaying && !phoneSound) { setBtPlaying(false); repickSource(); }
+            return;
+        }
         boolean changed = false;
-        if (!btPlaying && phoneSound && !navVoiceWindow()) { setBtPlaying(true); changed = true; }      // its "playing" was missed
-        else if (btPlaying && btTitle == null && !sound) { setBtPlaying(false); changed = true; }
+        if (btAudioState == 10) {
+            if (!btPlaying) { setBtPlaying(true); changed = true; }
+        } else if (btAudioState == 11) {
+            if (btPlaying) { setBtPlaying(false); changed = true; }
+        } else if (!btPlaying && phoneSound && !navVoiceWindow()) { setBtPlaying(true); changed = true; }   // its "playing" was missed
+        else if (btPlaying && !sound) { setBtPlaying(false); changed = true; }
         if (btPlaying && (btTitle == null || btGuess || force)) {
             String[] song = bt.song();
             String before = btTitle;
-            if (song != null) newBtSong(song[0], song[1]);
-            else if (btTitle == null) restoreBtSong();
+            if (song != null) {
+                if (newBtSong(song[0], song[1])) changed |= !song[0].equals(before);
+            } else if (btTitle == null) restoreBtSong();
             // (this unit's Android keeps no song for bt.song(): its own Bluetooth app does)
             if ((btTitle == null || btGuess) && btAsks < 3 && now - btAskedAt >= 6000 && tw.askSong()) { btAskedAt = now; btAsks++; }
-            changed |= btTitle != null && !btTitle.equals(before);
+            if (btTitle != null && !btTitle.equals(before)) changed = true;
         }
         if (btTitle != null) {
             if (btArt == null) btArtLookup();                 // no internet when the song began: ArtCache / BtMusic limit how often
@@ -622,32 +760,54 @@ public class MainActivity extends Activity {
 
     /** Something changed on the Bluetooth side: look again at which source should be on screen. */
     private void repickSource() {
+        if (gone) return;
         if (!listenerAllowed || msm == null) { refreshMusic(); return; }
         try { pickController(msm.getActiveSessions(new ComponentName(this, MediaListener.class))); }
         catch (Throwable t) { refreshMusic(); }
     }
 
-    private void newBtSong(String title, String artist) {
+    private boolean newBtSong(String title, String artist) {
+        return newBtSong(title, artist, true);
+    }
+
+    /** A song announcement: marks it playing unless the caller knows the phone is paused. Returns true when it changed. */
+    private boolean newBtSong(String title, String artist, boolean markPlaying) {
+        if (!validBtTitle(title)) return false;
+        title = title.trim();
+        String ar = artist == null ? "" : artist.trim();
+        long now = SystemClock.elapsedRealtime();
+        boolean changed = false;
         btGuess = false;
+        lastSessionTitle = "";
         if (title.equals(btTitle)) {
-            if (artist != null && !artist.isEmpty()) btArtist = artist;
+            if (!ar.isEmpty() && !ar.equals(btArtist)) { btArtist = ar; changed = true; }
+            if (markPlaying && !btPlaying) { setBtPlaying(true); changed = true; }
+            else if (!markPlaying && btPlaying) { setBtPlaying(false); changed = true; }
             if (btArt == null) btArtLookup();                 // same song, still no cover: try again (cache limits how often)
             if (btDur == 0) btLengthLookup();                 // ...and still no length (BtMusic: at most once a minute)
-            return;
+            return changed;
         }
         btTitle = title;
         stashTitle = null;                                      // a real announcement: nothing to bring back
-        btArtist = artist == null ? "" : artist;
+        stashArtist = null; stashArt = null; stashDur = 0; stashPos = 0;
+        btArtist = ar;
         btArt = null;
         btDur = 0;
         btPosMs = 0;
-        btPosAt = SystemClock.elapsedRealtime();
-        btPlaying = true;
-        btActiveAt = btPosAt;                                   // a new phone song: Bluetooth is what you're listening to
-        markPlayed("bt");
+        btPosAt = now;
+        if (markPlaying) {
+            btPlaying = true;
+            btActiveAt = now;                                   // a new phone song: Bluetooth is what you're listening to
+            markPlayed("bt");
+            btAsks = 0;
+        } else if (btPlaying) {
+            btPlaying = false;
+        }
         saveBtSong();
+        // old song's cover lookup is already guarded by title; start the new one only when something is missing
         btArtLookup();
         btLengthLookup();
+        return true;
     }
 
     /** The song's length (and a second chance at the cover) from iTunes / Deezer: Bluetooth here sends neither. */
@@ -656,10 +816,10 @@ public class MainActivity extends Activity {
         String[] cl = MusicUi.clean(btTitle);
         bt.lookup(btTitle, cl[0] + " " + btWho(), cl[0], Ui.dp(320), new BtMusic.ArtListener() {
             @Override public void onArt(String forTitle, Bitmap art, long d) {
-                if (!forTitle.equals(btTitle)) return;
+                if (gone || forTitle == null || !forTitle.equals(btTitle)) return;
                 if (btArt == null && art != null) { btArt = art; ArtCache.put(btArtKey(), art); }
                 if (d > 0) { btDur = d; saveBtSong(); }
-                refreshMusic();
+                if (controller == null || isBt(controller)) refreshMusic();
             }
         });
     }
@@ -779,21 +939,31 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    /** The phone went (or came back): forget its last song, so an old title never shows as if playing now. */
+    /** The phone went (or Bluetooth turned off): forget its last song, so an old title never shows as if playing now. */
     private void forgetBtSong(String why) {
-        if (btTitle == null) return;
-        android.util.Log.i("GlassHome", "bt song forgotten (" + why + "): " + btTitle);
-        stashTitle = btTitle; stashArtist = btArtist; stashArt = btArt; stashDur = btDur;
-        stashPos = btPosMs + (btPlaying ? SystemClock.elapsedRealtime() - btPosAt : 0);
-        stashAt = SystemClock.elapsedRealtime();
+        boolean had = btTitle != null || btPlaying;
+        if (btTitle != null) {
+            android.util.Log.i("GlassHome", "bt song forgotten (" + why + "): " + btTitle);
+            stashTitle = btTitle; stashArtist = btArtist; stashArt = btArt; stashDur = btDur;
+            stashPos = btPosMs + (btPlaying ? Math.max(0, SystemClock.elapsedRealtime() - btPosAt) : 0);
+            stashAt = SystemClock.elapsedRealtime();
+        } else {
+            stashTitle = null; stashArtist = null; stashArt = null; stashDur = 0; stashPos = 0;
+        }
         btTitle = null;
         btArtist = null;
         btArt = null;
         lastSessionTitle = "";
+        btGuess = false;
         btDur = 0;
         btPosMs = 0;
-        setBtPlaying(false);
-        repickSource();
+        btPosAt = SystemClock.elapsedRealtime();
+        btAudioState = -1;
+        btPlaying = false;
+        btActiveAt = 0;
+        btAsks = 0;
+        try { getSharedPreferences("music", MODE_PRIVATE).edit().remove("btsong").apply(); } catch (Throwable ignored) {}
+        if (had) repickSource();
     }
 
     /** The song forgotten last, and when: a pause can look like the phone leaving (it lets go of the audio link). */
@@ -808,16 +978,16 @@ public class MainActivity extends Activity {
      */
     private void restoreBtSong() {
         if (btTitle != null) return;
-        boolean saved = false;
         if (stashTitle == null || SystemClock.elapsedRealtime() - stashAt > 20 * 60_000L) {
+            stashTitle = null; stashArtist = null; stashArt = null; stashDur = 0; stashPos = 0;
             if (!loadBtSong()) return;
-            saved = true;
         }
-        btGuess = saved;
+        if (!validBtTitle(stashTitle)) { stashTitle = null; return; }
+        btGuess = true;                                         // a remembered name, not a fresh announcement
         android.util.Log.i("GlassHome", "bt song back after resume: " + stashTitle);
         btTitle = stashTitle; btArtist = stashArtist; btArt = stashArt; btDur = stashDur;
         btPosMs = stashPos; btPosAt = SystemClock.elapsedRealtime();
-        stashTitle = null;
+        stashTitle = null; stashArtist = null; stashArt = null;
         markPlayed("bt");
         if (btArt == null) btArtLookup();
         if (btDur == 0) btLengthLookup();
@@ -838,16 +1008,16 @@ public class MainActivity extends Activity {
 
     /** Bluetooth sends no pictures: the cover comes from the same cache as Up Next (memory, disk, then iTunes). */
     private void btArtLookup() {
-        if (btTitle == null) return;
+        if (btTitle == null || gone) return;
         final String forTitle = btTitle, key = btArtKey();
         Bitmap b = ArtCache.get(this, key);
-        if (b != null) { btArt = b; refreshMusic(); return; }
+        if (b != null) { btArt = b; if (controller == null || isBt(controller)) refreshMusic(); return; }
         ArtCache.want(this, key, null, MusicUi.clean(btTitle)[0], btWho(), new Runnable() {
             @Override public void run() {
-                if (!forTitle.equals(btTitle)) return;
+                if (gone || !forTitle.equals(btTitle)) return;
                 Bitmap a = ArtCache.get(MainActivity.this, key);
                 android.util.Log.i("GlassHome", "bt cover " + (a != null ? "found" : "missing") + " for " + forTitle);
-                if (a != null) { btArt = a; refreshMusic(); }
+                if (a != null) { btArt = a; if (controller == null || isBt(controller)) refreshMusic(); }
             }
         });
     }
@@ -856,19 +1026,30 @@ public class MainActivity extends Activity {
     private final BroadcastReceiver btMusic = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             String act = i.getAction();
+            if (gone) return;
             android.util.Log.i("GlassHome", "bt music " + act + " " + i.getExtras());
-            if ("com.android.getelementattrrsp".equals(act)) {          // song info straight from the Bluetooth stack
-                String t = i.getStringExtra("trackTitle"), ar = i.getStringExtra("artist");
-                if (t != null && !t.trim().isEmpty()) newBtSong(t.trim(), ar == null ? "" : ar.trim());
-            } else if ("com.tw.btmusic.info".equals(act)) {
-                String t = i.getStringExtra("musicTitle"), ar = i.getStringExtra("musicaArtist");
-                if (t != null && !t.trim().isEmpty()) newBtSong(t.trim(), ar == null ? "" : ar.trim());
-            } else {
+            if ("com.android.getelementattrrsp".equals(act) || "com.tw.btmusic.info".equals(act)) {
+                if (!btPhoneConnected() && !bt.streaming() && !btLinkUp() && !btPlaying) return;   // stale broadcast after disconnect / BT off
+                String t = "com.android.getelementattrrsp".equals(act) ? i.getStringExtra("trackTitle") : i.getStringExtra("musicTitle");
+                String ar = "com.android.getelementattrrsp".equals(act) ? i.getStringExtra("artist") : i.getStringExtra("musicaArtist");
+                if (!validBtTitle(t)) return;
+                boolean playing = btAudioState == 10 || (btAudioState != 11 && (btPlaying || (audio != null && audio.isMusicActive() && !unitAppPlaying())));
+                if (newBtSong(t.trim(), ar == null ? "" : ar.trim(), playing)) repickSource();
+            } else if ("android.bluetooth.a2dpsink.profile.action.PLAYING_STATE_CHANGED".equals(act)) {
                 int st = i.getIntExtra("android.bluetooth.profile.extra.STATE", -1);
-                if (st == 10) { if (!btPlaying) acquireBtAudio(); setBtPlaying(true); }
-                else if (st == 11) setBtPlaying(false);
+                btAudioState = st == 10 ? 10 : st == 11 ? 11 : -1;
+                if (st == 10) {
+                    boolean was = btPlaying;
+                    if (!was) acquireBtAudio();
+                    setBtPlaying(true);
+                    repickSource();
+                } else if (st == 11 || st == 0) {
+                    setBtPlaying(false);
+                    repickSource();
+                }
+            } else {
+                repickSource();
             }
-            repickSource();             // YouTube may be on screen: the phone's song should take over (and back)
         }
     };
 
@@ -970,6 +1151,71 @@ public class MainActivity extends Activity {
         old.finishAndRemoveTask();
     }
 
+    /** Keeps every brightness indicator in step with Android's real system brightness. */
+    private final NightDim.Listener brightnessListener = new NightDim.Listener() {
+        @Override public void onBrightness(int level) { syncBrightnessUi(level); }
+    };
+    private final NightDim.DimListener dimListener = new NightDim.DimListener() {
+        @Override public void onThemeDim(float factor) { applyThemeDim(factor); }
+    };
+    private float themeDimFactor = 1f;
+
+    /** Unified theme factor: safely dims or brightens the UI/wallpaper colour matrix and rain shader, never overlays. */
+    private void applyThemeDim(float factor) {
+        float f = Float.isNaN(factor) ? 1f : Math.max(NightDim.MIN_THEME_FACTOR, Math.min(NightDim.MAX_THEME_FACTOR, factor));
+        themeDimFactor = f;
+        if (root instanceof DimLayout) ((DimLayout) root).setThemeDim(f);
+        if (banner != null) banner.setThemeDim(f);
+        if (gallery != null) gallery.themeDimmed();
+        applyRainTint();
+    }
+
+    private static float[] composeDim(float[] mat, float factor) {
+        float[] out = mat.clone();
+        if (Math.abs(factor - 1f) < 0.0005f) return out;
+        for (int row = 0; row < 3; row++)
+            for (int col = 0; col < 5; col++) out[row * 5 + col] *= factor;
+        return out;
+    }
+
+    /** RainGL is a SurfaceView outside the root window layer: its shader gets the same colour matrix and theme factor. */
+    private void applyRainTint() {
+        if (rainGL == null) return;
+        if (liveSky()) {                                 // dark mode darkens the wallpaper more than the weather over it
+            rainGL.base(wallNow[0]);
+            rainGL.tint(Math.abs(themeDimFactor - 1f) < 0.0005f ? null : composeDim(identity(), themeDimFactor));
+            return;
+        }
+        if (Math.abs(themeDimFactor - 1f) < 0.0005f) {
+            boolean plain = java.util.Arrays.equals(wallNow, identity());
+            rainGL.tint(plain ? null : wallNow.clone());
+        } else {
+            rainGL.tint(composeDim(wallNow, themeDimFactor));
+        }
+    }
+    private boolean brightnessDeniedNotified;
+
+    private void syncBrightnessUi(int level) {
+        int lvl = NightDim.clampLevel(level);
+        float f = NightDim.sliderValue(lvl);
+        if (briSlider != null) briSlider.set(f);
+        if (cc != null) cc.brightness(f);
+        if (brightnessPopupSlider != null && !brightnessPopupSlider.isDragging()) {
+            brightnessPopupSlider.set(f);
+            if (brightnessPopupPct != null) brightnessPopupPct.setText(NightDim.label(lvl));
+        }
+        if (appearance != null && appearance.view.getVisibility() == View.VISIBLE) appearance.refresh();
+    }
+
+    private void applyBrightnessPercent(int level) {
+        if (NightDim.get(this).setBrightness(level)) {
+            brightnessDeniedNotified = false;
+        } else if (!brightnessDeniedNotified) {
+            brightnessDeniedNotified = true;
+            Toast.makeText(this, NightDim.get(this).failureMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
     @Override protected void onCreate(Bundle b) {
         final long startedAt = SystemClock.elapsedRealtime();
         super.onCreate(b);
@@ -977,6 +1223,8 @@ public class MainActivity extends Activity {
         if (!isPanel()) ThemeMode.onOpened(this, getIntent());   // opening iPad Theme switches it on (see ThemeMode)
         if (!isPanel()) Stats.init(this);
         NightDim.start(this);
+        NightDim.get(this).addListener(brightnessListener);
+        NightDim.get(this).addDimListener(dimListener);
         AudioFx.init(this);                 // bring back the saved equalizer
         RouteHub.restore(this);             // a route picked in "Where to?" survives Glass Home being closed by the unit
         Ui.density = Fit.apply(this);      // fit any head-unit screen (designed on 1280 x 720)
@@ -1004,17 +1252,13 @@ public class MainActivity extends Activity {
         w.setAttributes(at);
         w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF000000));
 
-        root = new FrameLayout(this);
+        root = new DimLayout(this);
+        applyThemeDim(NightDim.get(this).themeFactor());
         wall = new ImageView(this);
         wall.setScaleType(ImageView.ScaleType.FIT_XY);
         root.addView(wall, new FrameLayout.LayoutParams(-1, -1));
-        rainGL = new RainGL(this);                             // rain: the wallpaper seen through a wet window (GPU)
-        rainGL.setVisibility(View.GONE);
-        rainGL.onFail = new Runnable() { @Override public void run() { rainFailed = true; wall.setVisibility(View.VISIBLE); updateRain(); } };
-        rainGL.onFirstFrame = new Runnable() {                  // the rain draws the wallpaper itself, behind the window:
-            @Override public void run() { if (rainGL.getVisibility() == View.VISIBLE) wall.setVisibility(View.INVISIBLE); }
-        };
-        root.addView(rainGL, new FrameLayout.LayoutParams(-1, -1));
+        liveWall = !isPanel();
+        makeRain();
         weatherLayer = new WeatherLayer(this);                 // sun / rain / clouds / stars over the wallpaper
         rainGL.bolt = weatherLayer.bolt;                       // a storm's lightning lights up the wet glass
         weatherLayer.mood = new Runnable() { @Override public void run() { wallFilter(true); updateRain(); } };
@@ -1076,6 +1320,7 @@ public class MainActivity extends Activity {
         setup = new SetupScreen(this);
         if (banner != null) banner.destroy();
         banner = new TopBanner(this, new TopBanner.Actions() {
+            // (theme dim factor is set below, once the banner is created)
             @Override public void answer() { tw.answer(); keepCallSmall(); }
             @Override public void hangUp() { tw.hangUp(); }
             @Override public void volume(float f) { MainActivity.this.setVolume(f); if (volume != null) volume.set(f); }
@@ -1083,11 +1328,14 @@ public class MainActivity extends Activity {
             @Override public boolean behind(android.graphics.Canvas c, boolean views, long since) {
                 int w = root.getWidth(), h = root.getHeight();
                 if (!resumed || isPanel() || w == 0 || h == 0) return false;
-                android.graphics.drawable.Drawable d = screensaverShowing() ? null : wallCover();
+                // The banner window has its own DimLayout: draw the scene untinted here so the theme factor applies once.
+                android.graphics.drawable.Drawable d = screensaverShowing() ? null : wallCover(false);
                 if (d == null) c.drawColor(0xFF000000); else { d.setBounds(0, 0, w, h); d.draw(c); }
                 if (views) {
                     int s = c.saveLayer(0, 0, w, h, null);       // its own layer: the rain's surface punches a hole when drawn
-                    try { root.draw(c); } catch (Throwable t) { android.util.Log.w("GlassHome", "volume capsule: wallpaper only: " + t); }
+                    try {
+                        if (root instanceof DimLayout) ((DimLayout) root).drawUntinted(c); else root.draw(c);
+                    } catch (Throwable t) { android.util.Log.w("GlassHome", "volume capsule: wallpaper only: " + t); }
                     c.restoreToCount(s);
                 }
                 float dim = NightDim.get(MainActivity.this).under(since);
@@ -1100,6 +1348,7 @@ public class MainActivity extends Activity {
                 showPhone();
             }
         });
+        banner.setThemeDim(themeDimFactor);
         musicView = buildMusicScreen();
         root.addView(home, new FrameLayout.LayoutParams(-1, -1));
         appearance = new AppearanceScreen(this);
@@ -1191,6 +1440,7 @@ public class MainActivity extends Activity {
         rf.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED);
         rf.addAction(android.bluetooth.BluetoothDevice.ACTION_NAME_CHANGED);
         rf.addAction("android.bluetooth.a2dp-sink.profile.action.CONNECTION_STATE_CHANGED");
+        rf.addAction("android.bluetooth.a2dpsink.profile.action.CONNECTION_STATE_CHANGED");
         rf.addAction("android.bluetooth.headsetclient.profile.action.CONNECTION_STATE_CHANGED");
         registerReceiver(radioReceiver, rf);
         registerReceiver(wallReceiver, new IntentFilter(WALL_ACTION));   // Glass Walls: "use the picture I just saved"
@@ -1275,7 +1525,8 @@ public class MainActivity extends Activity {
         }
         if (Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED)
             Welcome.prepareFolders(this);
-        if (briSlider != null) briSlider.set((NightDim.get(this).brightness() - 15) / 85f);
+        if (briSlider != null) syncBrightnessUi(NightDim.get(this).brightness());
+        applyThemeDim(NightDim.get(this).themeFactor());
         if (floatPanel != null) floatPanel.hide();          // home has its own music card
         MediaListener.ensureConnected(this);                // make sure Maps' turn-by-turn keeps arriving
         ui.removeCallbacks(netLoop);
@@ -1305,18 +1556,21 @@ public class MainActivity extends Activity {
         if (updates != null) { updates.schedule(); updates.visibility(); }
         listenWidgets();
         stopGps();
-        // keep following the song (Bluetooth play / pause, artwork) while the music panel floats over Maps
-        if (floatPanel == null || !floatPanel.showing()) ui.removeCallbacks(progressLoop);
+        // keep following the song in the background (Bluetooth play / pause, track changes, artwork, lyrics)
     }
 
     @Override protected void onDestroy() {
+        gone = true;
         super.onDestroy();
         if (updates != null) updates.destroy();
         Gearware.hideFrom(this);
         CarPick.hideFrom(this);
         ui.removeCallbacks(callWatch);
+        ui.removeCallbacks(progressLoop);
         if (banner != null) banner.destroy();
         wallWorker.shutdownNow();                       // no thread left behind if the launcher is restarted
+        unwatchNavVoice();
+        Lyrics.cancel(lyricsKey);
         try { unregisterReceiver(pkgReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(tickReceiver); } catch (Exception ignored) {}
         try { unregisterReceiver(radioReceiver); } catch (Exception ignored) {}
@@ -1328,9 +1582,12 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(callWatch);
         try { unregisterReceiver(accOffRx); } catch (Exception ignored) {}
         if (Theme.listener == themeListener) Theme.listener = null;
+        NightDim.get(this).removeListener(brightnessListener);
+        NightDim.get(this).removeDimListener(dimListener);
         try { unregisterReceiver(btMusic); } catch (Exception ignored) {}
         try { unregisterReceiver(homeKeyRx); } catch (Exception ignored) {}
         try { unregisterReceiver(volRx); } catch (Exception ignored) {}
+        if (current != null && current.get() == this) current.clear();
         stopMedia();
         bt.stop();
         if (connect != null) connect.destroy();
@@ -1355,7 +1612,11 @@ public class MainActivity extends Activity {
         // the user taps to leave or an explicit screen=welcome / screen=screensaver… is asked for.
         if (gallery != null && gallery.showing()) {
             if (sc != null && sc.startsWith("welcome")) gallery.stop();
-            else if (sc == null || !sc.startsWith("screensaver")) return;
+            else if (sc == null || !sc.startsWith("screensaver")) {
+                // test weather can still change live while the Screen Saver runs: the effect and its label follow at once
+                if (i != null && i.hasExtra("wx") && !isRelease()) testWeather(i);
+                return;
+            }
         }
         if (sc == null || !sc.startsWith("welcome")) Welcome.dismiss();          // Home always gets you out of the hello screen
         if (asksForScreen(i)) Gearware.hide();
@@ -1437,11 +1698,7 @@ public class MainActivity extends Activity {
         if (i != null && i.hasExtra("twvol")) tw.setVolume(i.getIntExtra("twvol", 10));   // test: the unit's own box
         if (i != null && i.hasExtra("demovol") && banner != null) banner.wallpaper(currentWall());
         if (i != null && i.hasExtra("demovol") && banner != null) banner.volume(i.getIntExtra("demovol", 20), 40);
-        if (i != null && i.hasExtra("wx")) {                // test: am start ... --ei wx <code> [--ez night true]; wx -1 = real weather
-            int code = i.getIntExtra("wx", -1);
-            testWx = code >= 0;
-            if (testWx && weatherLayer != null) weatherLayer.set(code, !i.getBooleanExtra("night", false));
-        }
+        if (i != null && i.hasExtra("wx")) testWeather(i);
         if (i != null && i.hasExtra("musiclay")) { testLay = i.getIntExtra("musiclay", 0); layMusic(true); }
         String sc = i == null ? null : i.getStringExtra("screen");
         if ("phone".equals(sc)) showPhone();
@@ -1455,9 +1712,16 @@ public class MainActivity extends Activity {
         else if ("screensaver-start".equals(sc)) gallery.start(StandBy.defaultStyle());
         else if ("screensaver-black".equals(sc)) gallery.start(StandBy.BLACK);
         else if ("screensaver-music".equals(sc)) gallery.start(StandBy.MUSIC);
+        else if ("screensaver-photos".equals(sc)) gallery.start(StandBy.PHOTOS);
+        else if ("screensaver-digital".equals(sc)) gallery.start(StandBy.DIGITAL);
+        else if ("screensaver-analog".equals(sc)) gallery.start(StandBy.ANALOG);
+        else if ("screensaver-float".equals(sc)) gallery.start(StandBy.FLOAT);
+        else if ("screensaver-widgets".equals(sc)) gallery.start(StandBy.WIDGETS);
         else if ("screensaver-lock".equals(sc)) gallery.start(StandBy.LOCK_ART);
         else if ("screensaver-lock-black".equals(sc)) gallery.start(StandBy.LOCK);
         else if ("screensaver-lyrics".equals(sc)) gallery.start(StandBy.LYRICS);
+        else if ("screensaver-rain".equals(sc)) gallery.start(StandBy.RAIN);
+        else if ("screensaver-snow".equals(sc)) gallery.start(StandBy.SNOW);
         else if ("welcome".equals(sc)) {
             // Only a hello that was just sent by boot or ignition. A restored old "welcome" (coming back
             // from CarPlay after the process was closed) must not play the video again.
@@ -1472,9 +1736,28 @@ public class MainActivity extends Activity {
         else if ("goodbye".equals(sc)) showWelcome(false, 6000);
         else if ("car".equals(sc)) CarPick.show(this, null);                // the "Which car do you drive?" page
         else if ("start-screen".equals(sc)) showStartScreen();
+        if (!isRelease()) testScreen(sc, i);
+    }
+
+    /** Test builds: opens sheets and pop-ups that have no page of their own, and checks the buttons on screen (ButtonAudit). */
+    private void testScreen(final String sc, Intent i) {
+        if ("control-center".equals(sc)) controlCenter().show();
+        else if ("equalizer".equals(sc)) eqSheet().show();
+        else if ("wifi".equals(sc)) connectSheet().show(ConnectSheet.WIFI);
+        else if ("bluetooth".equals(sc)) connectSheet().show(ConnectSheet.BT);
+        else if ("updates".equals(sc)) {
+            // (it only opens once this screen has the focus)
+            if (updates != null) ui.postDelayed(new Runnable() { @Override public void run() { updates.preview(); } }, 700);
+        }
+        else if ("setup".equals(sc) && setup != null) setup.show();
+        else if ("volume".equals(sc)) sliderPopup(false, root.getWidth() * 0.745f);
+        else if ("brightness".equals(sc)) sliderPopup(true, root.getWidth() * 0.65f);
+        if (i != null && i.getBooleanExtra("buttons", false))
+            ui.postDelayed(new Runnable() { @Override public void run() { ButtonAudit.run(root, sc); } }, 1500);
     }
 
     @Override public void onBackPressed() {
+        if (popup != null) { closePopup(); return; }
         if (updates != null && updates.prompting()) { updates.postpone(); return; }
         if (updates != null && updates.showing()) { updates.close(); return; }
         if (Gearware.showing()) { Gearware.back(this); return; }
@@ -1502,8 +1785,9 @@ public class MainActivity extends Activity {
         if (code == KeyEvent.KEYCODE_BACK && updates != null && (updates.prompting() || updates.showing())) return super.onKeyDown(code, e);
         // a page on top of everything gets Back first (onBackPressed), not the screen under it
         if (code == KeyEvent.KEYCODE_BACK && (Gearware.showing() || CarPick.showing() || (setup != null && setup.showing()))) return super.onKeyDown(code, e);
+        if (code == KeyEvent.KEYCODE_BACK && popup != null) { closePopup(); return true; }
         if (code == KeyEvent.KEYCODE_BACK && homeBack()) return true;
-        if (code == KeyEvent.KEYCODE_BACK && gallery.showing()) { gallery.leave(); return true; }
+        if (code == KeyEvent.KEYCODE_BACK && gallery.showing()) { if (!gallery.back()) gallery.leave(); return true; }
         if (code == KeyEvent.KEYCODE_BACK && appsBack()) return true;
         if (code == KeyEvent.KEYCODE_BACK && connect != null && connect.showing()) { connect.close(); return true; }
         if (code == KeyEvent.KEYCODE_BACK && eq != null && eq.showing()) { closeEq(); return true; }
@@ -1540,6 +1824,7 @@ public class MainActivity extends Activity {
         if (v != home) stopEditing();
         for (View x : new View[]{home, apps, phone.view, musicView, appearance.view, gallery.view, navScreen.view}) x.setVisibility(x == v ? View.VISIBLE : View.GONE);
         if (rainGL != null) rainGL.busyUi(v == musicView);              // lyrics scrolling: the rain gives way a little
+        if (liveWall && weatherLayer != null) updateRain();             // (it rests behind the music page)
         if (navScreen != null) navScreen.visible(v == navScreen.view);       // Google Maps in the box only on the nav page
     }
 
@@ -1632,9 +1917,18 @@ public class MainActivity extends Activity {
     private float ccY0;
     private boolean ccTrack;
 
+    /** Arrow or Tab keys show which button has the focus; a touch (or any other key, like the car's volume) doesn't. */
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        int k = e.getKeyCode();
+        if (e.getAction() == KeyEvent.ACTION_DOWN && (k == KeyEvent.KEYCODE_TAB || k >= KeyEvent.KEYCODE_DPAD_UP && k <= KeyEvent.KEYCODE_DPAD_RIGHT))
+            Ui.keyNavigation = true;
+        return super.dispatchKeyEvent(e);
+    }
+
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         int a = e.getActionMasked();
         if (a == MotionEvent.ACTION_DOWN) {
+            Ui.keyNavigation = false;
             ccY0 = e.getRawY();
             ccTrack = ccY0 < Ui.dp(36) && !overlayOpen() && !updatePrompt() && !gallery.showing() && (cc == null || !cc.showing())
                     && !on(homeClock, e);              // a swipe down on the time switches the clock, not the Control Center
@@ -1841,15 +2135,18 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ Control-Center-style pop-up sliders from the Dock
 
     private FrameLayout popup;
+    private MusicUi.VolumeSlider brightnessPopupSlider;
+    private TextView brightnessPopupPct;
     private final Runnable popupIdle = new Runnable() { @Override public void run() { closePopup(); } };
 
     /**
-     * A tall iOS Control Center slider that opens above the Dock button. Brightness: Android's own
-     * brightness slider doesn't reach this panel (the TW service owns the backlight), so this one works
-     * through Glass Home's see-through dimming layer, over every app. Volume: the unit's real volume.
+     * A tall iOS Control Center slider that opens above the Dock button. Brightness: the unit's real system
+     * brightness (through Settings.System, the same path Android's own control uses). Volume: the unit's real volume.
      */
     private void sliderPopup(final boolean brightness, float x) {
         closePopup();
+        popupKey = brightness ? Dock.BRIGHT : Dock.VOLUME;
+        Dock.open(popupKey, true);                                    // its Dock icon stays marked while this is open
         final FrameLayout o = new FrameLayout(this);
         o.setClickable(true);
         o.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { closePopup(); } });
@@ -1862,18 +2159,33 @@ public class MainActivity extends Activity {
         Ui.lift(panel, Ui.dp(32), 18);
         final TextView pct = Ui.text(this, 17, WHITE, Ui.SEMI);
         pct.setGravity(Gravity.CENTER);
+        pct.setFontFeatureSettings("tnum");                           // digits of one width: the number doesn't wobble
         panel.addView(pct, new LinearLayout.LayoutParams(-1, -2));
         final MusicUi.VolumeSlider sl = new MusicUi.VolumeSlider(this);
         sl.glyph = brightness ? Glyphs.SUN : Glyphs.SPEAKER;
-        float start = brightness ? (NightDim.get(this).brightness() - 15) / 85f : (volume != null ? volume.level() : 0.5f);
+        int brightLevel = brightness ? NightDim.get(this).brightness() : 0;
+        float start = brightness ? NightDim.sliderValue(brightLevel) : (volume != null ? volume.level() : 0.5f);
         sl.set(start);
-        pct.setText(Math.round(start * 100) + "%");
+        pct.setText(brightness ? NightDim.label(brightLevel) : Math.round(start * 100) + "%");
+        sl.setContentDescription(brightness ? "Brightness" : "Volume");
+        if (brightness) {
+            brightnessPopupSlider = sl;
+            brightnessPopupPct = pct;
+        } else if (volume != null) {                                    // the car's own keys move it too
+            volume.addFollower(sl);
+            volumePopupSlider = sl;
+            sl.outside = new MusicUi.VolumeSlider.Listener() {
+                @Override public void onLevel(float f) { pct.setText(Math.round(f * 100) + "%"); keepPopup(); }
+                @Override public void onRelease() {}
+            };
+        }
         sl.setListener(new MusicUi.VolumeSlider.Listener() {
             @Override public void onLevel(float f) {
                 ui.removeCallbacks(popupIdle);
-                pct.setText(Math.round(f * 100) + "%");
+                int shown = brightness ? NightDim.levelFromSlider(f) : Math.round(f * 100);
+                pct.setText(brightness ? NightDim.label(shown) : shown + "%");
                 if (brightness) {
-                    NightDim.get(MainActivity.this).setBrightness(15 + Math.round(f * 85));
+                    applyBrightnessPercent(shown);
                     if (briSlider != null) briSlider.set(f);
                 } else {
                     setVolume(f);
@@ -1881,8 +2193,9 @@ public class MainActivity extends Activity {
                 }
             }
             @Override public void onRelease() {
-                ui.postDelayed(popupIdle, 3500);
-                if (!brightness) { lastVolStep = -1; ui.postDelayed(new Runnable() { @Override public void run() { readVolume(); } }, 250); }
+                keepPopup();
+                if (brightness) syncBrightnessUi(NightDim.get(MainActivity.this).brightness());
+                else { lastVolStep = -1; ui.postDelayed(new Runnable() { @Override public void run() { readVolume(); } }, 250); }
             }
         });
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(Ui.dp(84), Ui.dp(230));
@@ -1902,19 +2215,36 @@ public class MainActivity extends Activity {
         o.addView(panel, pl);
         root.addView(o, new FrameLayout.LayoutParams(-1, -1));
         popup = o;
-        panel.setPivotY(Ui.dp(300));
-        panel.setPivotX(pw / 2f);
-        panel.setScaleX(0.85f); panel.setScaleY(0.85f); panel.setAlpha(0f);
-        panel.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f)).start();
+        panel.setPivotX(Math.max(0f, Math.min(pw, x - pl.leftMargin)));       // grows out of the button it belongs to
+        panel.setPivotY(Ui.dp(320));
+        panel.setScaleX(0.6f); panel.setScaleY(0.6f); panel.setAlpha(0f);
+        panel.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(new android.view.animation.OvershootInterpolator(1.1f)).start();
+        android.animation.ObjectAnimator.ofFloat(panel, "alpha", 0f, 1f).setDuration(140).start();
+        popupPanel = panel;
         ui.postDelayed(popupIdle, 5000);
+    }
+
+    private String popupKey;
+    private View popupPanel;
+    private MusicUi.VolumeSlider volumePopupSlider;
+
+    private void keepPopup() {
+        ui.removeCallbacks(popupIdle);
+        ui.postDelayed(popupIdle, 3500);
     }
 
     private void closePopup() {
         ui.removeCallbacks(popupIdle);
+        if (volume != null) volume.removeFollower(volumePopupSlider);
+        brightnessPopupSlider = volumePopupSlider = null;
+        brightnessPopupPct = null;
         final FrameLayout o = popup;
         popup = null;
         if (o == null) return;
-        o.animate().alpha(0f).setDuration(160).withEndAction(new Runnable() { @Override public void run() { root.removeView(o); } }).start();
+        Dock.open(popupKey, false);
+        o.setClickable(false);                                          // the next tap already belongs to the page
+        popupPanel.animate().scaleX(0.7f).scaleY(0.7f).setDuration(170).setInterpolator(new android.view.animation.AccelerateInterpolator(1.4f)).start();
+        o.animate().alpha(0f).setDuration(170).withEndAction(new Runnable() { @Override public void run() { root.removeView(o); } }).start();
     }
 
     /** Long-press on an app (Apps screen or search): add to / remove from the home screen or the Dock, or its Android info page. */
@@ -2227,7 +2557,7 @@ public class MainActivity extends Activity {
             boolean done;
             @Override public boolean onTouch(View x, MotionEvent e) {
                 int a = e.getActionMasked();
-                if (a == MotionEvent.ACTION_DOWN) { x0 = e.getRawX(); y0 = e.getRawY(); done = false; return true; }
+                if (a == MotionEvent.ACTION_DOWN) { x0 = e.getRawX(); y0 = e.getRawY(); done = false; Ui.pressFx(x, true, 0.96f); return true; }
                 if (a == MotionEvent.ACTION_MOVE && !done) {
                     float dx = e.getRawX() - x0, dy = e.getRawY() - y0;
                     if (Math.abs(dy) > Ui.dp(30) && Math.abs(dy) > Math.abs(dx)) {
@@ -2237,6 +2567,7 @@ public class MainActivity extends Activity {
                         swapClock(toAnalog ? clockBox : anaBox, toAnalog ? anaBox : clockBox, dy > 0);
                     }
                 }
+                if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) Ui.pressFx(x, false, 0.96f);
                 return true;
             }
         });
@@ -2272,26 +2603,29 @@ public class MainActivity extends Activity {
 
         LinearLayout weather = new LinearLayout(this);
         weather.setGravity(Gravity.CENTER_VERTICAL);
+        weather.setBackground(new Ui.Glass(Ui.dp(24), 0x22FFFFFF));   // Liquid Glass capsule around the live weather
+        weather.setPadding(Ui.dp(9), Ui.dp(4), Ui.dp(15), Ui.dp(4));
         weatherGlyph = new LiveWeather.Icon(this, Glyphs.SUN, 0xFFFFD60A);
-        weather.addView(weatherGlyph, sized(50, 50));
+        weather.addView(weatherGlyph, sized(38, 38));
         LinearLayout wt = new LinearLayout(this);
         wt.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams wtl = new LinearLayout.LayoutParams(-2, -2);
-        wtl.leftMargin = Ui.dp(12);
+        wtl.leftMargin = Ui.dp(8);
         weather.addView(wt, wtl);
-        tempTv = Ui.text(this, 30, WHITE, Ui.MED);
+        // just the temperature and the place: what the weather is, the icon says
+        tempTv = Ui.text(this, 25, WHITE, Ui.MED);
         tempTv.setText("--°C");
         tempTv.setEllipsize(null);
-        tempTv.setMinWidth(Math.round(tempTv.getPaint().measureText("-88°C")) + Ui.dp(4));
+        tempTv.setMinWidth(Math.round(tempTv.getPaint().measureText("-88°C")) + Ui.dp(2));
         wt.addView(tempTv);
-        placeTv = Ui.text(this, 16, Ui.DIM, Ui.REG);
+        placeTv = Ui.text(this, 13, Ui.DIM, Ui.REG);
         placeTv.setText("Weather");
-        placeTv.setMinWidth(Ui.dp(110));
-        placeTv.setMaxWidth(Ui.dp(200));
+        placeTv.setMaxWidth(Ui.dp(150));
         wt.addView(placeTv);
         topRow.addView(weather);
         weatherLayer.moonAnchor = wt;                    // tonight's moon sits just under the temperature, where it shows
         weather.setLongClickable(true);                 // long-press: preview each weather effect in turn
+        Ui.pressable(weather, 0.96f);
         weather.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View x) {
                 Toast.makeText(MainActivity.this, "Weather effect: " + weatherLayer.demoNext(), Toast.LENGTH_SHORT).show();
@@ -2379,20 +2713,20 @@ public class MainActivity extends Activity {
         bl.leftMargin = Ui.dp(12);
         row.addView(btTile, bl);
 
-        // brightness: Android's own slider doesn't reach this panel (the TW service owns the backlight)
+        // brightness: the unit's real system brightness through Android's Settings.System
         FrameLayout bri = new FrameLayout(this);
         bri.setBackground(new Ui.Glass(Ui.dp(22), 0x2EFFFFFF));
         Ui.lift(bri, Ui.dp(22), 8);
         briSlider = new MusicUi.VolumeSlider(this);
         briSlider.horizontal = true;
         briSlider.glyph = Glyphs.SUN;
-        briSlider.set((NightDim.get(this).brightness() - 15) / 85f);
+        briSlider.set(NightDim.sliderValue(NightDim.get(this).brightness()));
         briSlider.setListener(new MusicUi.VolumeSlider.Listener() {
             @Override public void onLevel(float f) {
-                NightDim.get(MainActivity.this).setBrightness(15 + Math.round(f * 85));
+                applyBrightnessPercent(NightDim.levelFromSlider(f));
                 briSlider.set(f);                            // the slider widget follows
             }
-            @Override public void onRelease() {}
+            @Override public void onRelease() { syncBrightnessUi(NightDim.get(MainActivity.this).brightness()); }
         });
         FrameLayout.LayoutParams sl = new FrameLayout.LayoutParams(-1, Ui.dp(34), Gravity.CENTER_VERTICAL);
         sl.leftMargin = Ui.dp(14);
@@ -2416,8 +2750,8 @@ public class MainActivity extends Activity {
         s.setListener(new MusicUi.VolumeSlider.Listener() {
             @Override public void onLevel(float f) {
                 if (brightness) {
-                    NightDim.get(MainActivity.this).setBrightness(15 + Math.round(f * 85));
-                    briSlider.set(f);
+                    applyBrightnessPercent(NightDim.levelFromSlider(f));
+                    if (briSlider != null) briSlider.set(f);
                 } else {
                     setVolume(f);
                     if (volume != null) volume.set(f);
@@ -2425,11 +2759,16 @@ public class MainActivity extends Activity {
             }
             @Override public void onRelease() {
                 if (!brightness) { lastVolStep = -1; ui.postDelayed(new Runnable() { @Override public void run() { readVolume(); } }, 250); }
+                else syncBrightnessUi(NightDim.get(MainActivity.this).brightness());
             }
         });
         MusicUi.VolumeSlider leader = brightness ? briSlider : homeVol;
-        leader.follower = s;
-        s.set(leader.level());
+        if (leader != null) {
+            leader.addFollower(s);
+            s.set(leader.level());
+        } else {
+            s.set(brightness ? NightDim.sliderValue(NightDim.get(this).brightness()) : 0.5f);
+        }
         return s;
     }
 
@@ -2772,13 +3111,15 @@ public class MainActivity extends Activity {
             @Override public void onLevel(float f) { setVolume(f); if (volume != null) volume.set(f); }
             @Override public void onRelease() { lastVolStep = -1; ui.postDelayed(new Runnable() { @Override public void run() { readVolume(); } }, 250); }
         });
-        if (volume != null) { volume.follower = homeVol; homeVol.set(volume.level()); }
+        if (volume != null) { volume.addFollower(homeVol); homeVol.set(volume.level()); }
         LinearLayout.LayoutParams hvl = new LinearLayout.LayoutParams(-1, Ui.dp(30));
         hvl.bottomMargin = Ui.dp(2);
         music.addView(homeVol, hvl);
         prev.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { media(0); } });
         playGlyph.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { media(1); } });
         next.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { media(2); } });
+        top.setClickable(true);
+        Ui.pressable(top, 0.985f);
         top.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { showMusicScreen(); } });
 
         return music;
@@ -2840,7 +3181,7 @@ public class MainActivity extends Activity {
         v.setClickable(true);
         v.addView(statusBar(), new LinearLayout.LayoutParams(-1, Ui.dp(64)));
         LinearLayout body = new LinearLayout(this);
-        body.setPadding(Ui.dp(20), 0, Ui.dp(28), Ui.dp(6));
+        body.setPadding(Ui.dp(20), 0, Ui.dp(20), Ui.dp(6));      // same on both sides: the play button sits on the screen's centre line
         v.addView(body, lp(-1, 0, 1));
 
         LinearLayout col = new LinearLayout(this);
@@ -2862,6 +3203,7 @@ public class MainActivity extends Activity {
         Ui.pressable(open);
         open.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { openMusicApp(); } });
         srcRow.addView(open);
+        Ui.reach(open, col, 12);
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout left = new FrameLayout(this);                   // lyrics letters on the left; balances the switch
@@ -2919,86 +3261,96 @@ public class MainActivity extends Activity {
         buildLyricsView();
         allRow = new LinearLayout(this);                // cover | lyrics | Up Next, all at once
         allRow.setGravity(Gravity.CENTER_VERTICAL);
-        allRow.setPadding(Ui.dp(24), Ui.dp(6), Ui.dp(4), Ui.dp(6));
+        allRow.setPadding(Ui.dp(24), Ui.dp(6), 0, Ui.dp(6));     // Up Next ends exactly where the seek pill below it ends
         stage.addView(allRow, new FrameLayout.LayoutParams(-1, -1));
 
-        // Apple Music order: title, timeline, controls, volume
-        titleTv2 = Ui.text(this, 22, WHITE, Ui.BOLD);
-        titleTv2.setGravity(Gravity.CENTER);
-        titleTv2.setSingleLine(true);
-        titleTv2.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams ttl = new LinearLayout.LayoutParams(-1, -2);
-        ttl.topMargin = Ui.dp(2);
-        col.addView(titleTv2, ttl);
-        artistTv2 = Ui.text(this, 15, Ui.DIM, Ui.REG);
-        artistTv2.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, -2);
-        al.topMargin = 0;
-        col.addView(artistTv2, al);
+        // Bottom bar, three columns: [ volume pill ]  [ prev  play  next ]  [ seek pill, song name above it ]
+        // The two side columns share the leftover width equally (weight 1 each), so the bar mirrors around the play button
+        // on every screen. Both pills are the same size and sit on the play button's centre line.
+        // Glyph, circle and slider sizes are the Screen Saver player's (50.4dp prev/next, 63dp play glyph in a 116dp circle,
+        // 6.5dp track, 8.75dp thumb, 23/34.6dp speakers).
+        final int barH = 156, pillH = 68, ctrH = 128, pillUp = (ctrH - pillH) / 2, sideGap = 20;
+        LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar.setGravity(Gravity.BOTTOM);
+        musicBar = bottomBar;
+        LinearLayout.LayoutParams bbl = new LinearLayout.LayoutParams(-1, Ui.dp(barH));
+        bbl.topMargin = Ui.dp(2);
+        col.addView(bottomBar, bbl);
 
-        LinearLayout tr = new LinearLayout(this);
-        tr.setOrientation(LinearLayout.VERTICAL);
-        tr.setPadding(Ui.dp(90), 0, Ui.dp(90), 0);
-        progress2 = new ProgressLine(this);
-        progress2.setPadding(0, Ui.dp(4), 0, Ui.dp(2));
-        progress2.seek = new ProgressLine.Seek() {
-            @Override public void to(float fr) { seekFraction(fr); }
-        };
-        tr.addView(progress2, new LinearLayout.LayoutParams(-1, Ui.dp(24)));
-        LinearLayout times = new LinearLayout(this);
-        elapsed2 = Ui.text(this, 13, Ui.DIM, Ui.MED);
-        total2 = Ui.text(this, 13, Ui.DIM, Ui.MED);
-        times.addView(elapsed2);
-        times.addView(new View(this), lp(0, 1, 1));
-        times.addView(total2);
-        tr.addView(times, new LinearLayout.LayoutParams(-1, -2));
-        timeRow2 = tr;
-        LinearLayout.LayoutParams trl = new LinearLayout.LayoutParams(-1, -2);
-        trl.topMargin = Ui.dp(2);
-        col.addView(tr, trl);
-
-        // one row: [ big volume on glass ]  prev  play  next  [ same width, keeps the buttons centred ]
-        LinearLayout ctr = new LinearLayout(this);
-        ctr.setGravity(Gravity.CENTER_VERTICAL);
-        FrameLayout volPill = new FrameLayout(this);
-        volPill.setBackground(new Ui.Glass(Ui.dp(30), 0x26FFFFFF));
-        Ui.lift(volPill, Ui.dp(30), 10);
-        ctr.addView(volPill, sized(340, 60));
-        ctr.addView(new View(this), lp(0, 1, 1));
-        Ui.GlyphView prev = new Ui.GlyphView(this, Glyphs.PREV, WHITE);
-        Ui.GlyphView next = new Ui.GlyphView(this, Glyphs.NEXT, WHITE);
-        for (Ui.GlyphView g : new Ui.GlyphView[]{prev, next}) { g.scale = 0.55f; g.setClickable(true); Ui.pressable(g); }
-        playBtn2 = new MusicUi.PlainPlay(this);
-        ctr.addView(prev, sized(64, 46));
-        LinearLayout.LayoutParams pbl = sized(72, 50);
-        pbl.leftMargin = Ui.dp(56);
-        pbl.rightMargin = Ui.dp(56);
-        ctr.addView(playBtn2, pbl);
-        ctr.addView(next, sized(64, 46));
-        ctr.addView(new View(this), lp(0, 1, 1));
-        ctr.addView(new View(this), sized(340, 60));
-        prev.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { media(0); } });
-        playBtn2.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { media(1); } });
-        next.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { media(2); } });
-        LinearLayout.LayoutParams cr = new LinearLayout.LayoutParams(-1, -2);
-        cr.leftMargin = Ui.dp(20);
-        cr.rightMargin = Ui.dp(12);
-        cr.topMargin = Ui.dp(4);
-        cr.bottomMargin = Ui.dp(4);
-        col.addView(ctr, cr);
-
+        // left column: big glass volume pill
+        FrameLayout volSide = new FrameLayout(this);
+        LinearLayout.LayoutParams vsl = lp(0, -1, 1);
+        vsl.rightMargin = Ui.dp(sideGap);
+        bottomBar.addView(volSide, vsl);
+        FrameLayout volPill = musicPill();
+        volSide.addView(volPill, pillParams(pillH, pillUp));
         volume = new MusicUi.VolumeSlider(this);
         volume.horizontal = true;
-        if (homeVol != null) { volume.follower = homeVol; }
+        volume.saverStyle = true;
+        volume.zoomView = volPill;
+        if (homeVol != null) { volume.addFollower(homeVol); volume.set(homeVol.level()); }
         volume.setListener(new MusicUi.VolumeSlider.Listener() {
             @Override public void onLevel(float f) { setVolume(f); }
             @Override public void onRelease() { lastVolStep = -1; ui.postDelayed(new Runnable() { @Override public void run() { readVolume(); } }, 250); }
         });
-        // was a thin 22dp line under the buttons; now a big slider inside the glass pill, easy to hit while driving
-        FrameLayout.LayoutParams vl = new FrameLayout.LayoutParams(-1, Ui.dp(36), Gravity.CENTER_VERTICAL);
-        vl.leftMargin = Ui.dp(14);
-        vl.rightMargin = Ui.dp(14);
-        volPill.addView(volume, vl);
+        volPill.addView(volume, new FrameLayout.LayoutParams(-1, -1));
+
+        // centre: prev  play  next, exact Screen Saver sizes; touch targets 96 / 128 / 96dp
+        LinearLayout ctr = new LinearLayout(this);
+        ctr.setGravity(Gravity.CENTER);
+        Ui.GlyphView prev = new Ui.GlyphView(this, Glyphs.PREV, WHITE);
+        Ui.GlyphView next = new Ui.GlyphView(this, Glyphs.NEXT, WHITE);
+        for (Ui.GlyphView g : new Ui.GlyphView[]{prev, next}) { g.scale = 0.525f; g.setClickable(true); Ui.pressable(g); }
+        playBtn2 = new MusicUi.PlainPlay(this);
+        ctr.addView(prev, sized(96, 96));                   // 96 * 0.525 = 50.4dp glyph
+        LinearLayout.LayoutParams pbl = sized(128, 128);    // 128 * 0.492 = 63dp glyph, circle r = 58dp
+        pbl.leftMargin = Ui.dp(10);                         // centres sit exactly 122.4dp apart like the Screen Saver
+        pbl.rightMargin = Ui.dp(10);
+        ctr.addView(playBtn2, pbl);
+        ctr.addView(next, sized(96, 96));
+        prev.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { media(0); } });
+        playBtn2.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { media(1); } });
+        next.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { media(2); } });
+        bottomBar.addView(ctr, sized(340, ctrH));
+
+        // right column, the volume side's twin: the same pill with the timeline in it, the song's name kept within its width above
+        FrameLayout seekSide = new FrameLayout(this);
+        LinearLayout.LayoutParams ssl = lp(0, -1, 1);
+        ssl.leftMargin = Ui.dp(sideGap);
+        bottomBar.addView(seekSide, ssl);
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setGravity(Gravity.BOTTOM);
+        info.setPadding(Ui.dp(16), 0, Ui.dp(16), Ui.dp(5));
+        seekSide.addView(info, new FrameLayout.LayoutParams(-1, Ui.dp(barH - pillH - pillUp), Gravity.TOP));
+        titleTv2 = Ui.text(this, 21, WHITE, Ui.BOLD);
+        titleTv2.setGravity(Gravity.CENTER);
+        Ui.pressable(titleTv2);                             // only active while "Tap here to get the song name" is offered
+        info.addView(titleTv2, new LinearLayout.LayoutParams(-1, -2));
+        artistTv2 = Ui.text(this, 14, Ui.DIM, Ui.REG);
+        artistTv2.setGravity(Gravity.CENTER);
+        Ui.pressable(artistTv2);
+        info.addView(artistTv2, new LinearLayout.LayoutParams(-1, -2));
+
+        FrameLayout seekPill = musicPill();
+        seekSide.addView(seekPill, pillParams(pillH, pillUp));
+        progress2 = new ProgressLine(this);
+        progress2.saverStyle = true;
+        progress2.insetL = MusicUi.VolumeSlider.SAVER_LEFT;     // same track start and end as the volume; the times take the speakers' places
+        progress2.insetR = MusicUi.VolumeSlider.SAVER_RIGHT;
+        progress2.zoomView = seekPill;
+        progress2.setEnabled(false);                            // until a song with a known length plays
+        progress2.seek = new ProgressLine.Seek() {
+            @Override public void to(float fr) { seekFraction(fr); }
+        };
+        seekPill.addView(progress2, new FrameLayout.LayoutParams(-1, -1));
+        elapsed2 = Ui.text(this, 13, Ui.DIM, Ui.MED);
+        total2 = Ui.text(this, 13, Ui.DIM, Ui.MED);
+        for (TextView x : new TextView[]{elapsed2, total2}) { x.setGravity(Gravity.CENTER); x.setEllipsize(null); }
+        elapsed2.setText(NO_POS);
+        total2.setText(NO_LENGTH);
+        seekPill.addView(elapsed2, new FrameLayout.LayoutParams(Ui.dp(progress2.insetL), -2, Gravity.LEFT | Gravity.CENTER_VERTICAL));
+        seekPill.addView(total2, new FrameLayout.LayoutParams(Ui.dp(progress2.insetR), -2, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
 
         titleTv2.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override public void onLayoutChange(View x, int l, int t, int r, int b, int ol, int ot, int or, int ob) { x.post(new Runnable() { @Override public void run() { placeHero(); } }); }
@@ -3009,6 +3361,22 @@ public class MainActivity extends Activity {
         v.addView(pageDots(true), new LinearLayout.LayoutParams(-1, Ui.dp(12)));
         addDock(v, 2);
         return v;
+    }
+
+    private static final String NO_POS = "0:00", NO_LENGTH = "--:--";
+
+    /** The glass capsule around the volume and the seek bar of the music page: one look for both. */
+    private FrameLayout musicPill() {
+        FrameLayout p = new FrameLayout(this);
+        p.setBackground(new Ui.Glass(Ui.dp(34), 0x26FFFFFF));
+        Ui.lift(p, Ui.dp(34), 10);
+        return p;
+    }
+
+    private static FrameLayout.LayoutParams pillParams(int height, int up) {
+        FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(-1, Ui.dp(height), Gravity.BOTTOM);
+        l.bottomMargin = Ui.dp(up);
+        return l;
     }
 
     private LinearLayout allRow;
@@ -3051,8 +3419,8 @@ public class MainActivity extends Activity {
     private void setMusicView(int mode) {
         musicMode = mode == 2 ? 2 : 3;
         getSharedPreferences("music", MODE_PRIVATE).edit().putInt("view4", musicMode).apply();
-        swAll.setBackground(musicMode == 3 ? new Ui.Glass(Ui.dp(22), 0x59FFFFFF) : null);
-        swLyrics.setBackground(musicMode == 2 ? new Ui.Glass(Ui.dp(22), 0x59FFFFFF) : null);
+        Ui.fill(swAll, Ui.dp(22), musicMode == 3 ? 0x59FFFFFF : 0);
+        Ui.fill(swLyrics, Ui.dp(22), musicMode == 2 ? 0x59FFFFFF : 0);
         layMusic(true);
     }
 
@@ -3128,11 +3496,16 @@ public class MainActivity extends Activity {
     private boolean driving;
 
     private void placeHero() {
-        int y = 0;                                       // the title's top on the page
-        for (View x = titleTv2; x != null && x != musicPage; x = x.getParent() instanceof View ? (View) x.getParent() : null) y += x.getTop();
+        int y = 0;                                       // the stage's bottom on the page (the bar sits directly under it)
+        if (musicBar != null) {
+            for (View x = musicBar; x != null && x != musicPage; x = x.getParent() instanceof View ? (View) x.getParent() : null) y += x.getTop();
+            if (y > 0) y -= Ui.dp(2);                    // bar's top margin
+        } else {
+            for (View x = titleTv2; x != null && x != musicPage; x = x.getParent() instanceof View ? (View) x.getParent() : null) y += x.getTop();
+        }
         if (y > 0) musicBg.setHeroBox(Ui.dp(12), y - Ui.dp(8), Ui.dp(540));
     }
-    private View musicPage;
+    private View musicPage, musicBar;
 
     /** No lyrics and nothing up next: the cover fills the page behind the buttons. Without a real cover it stays a card. */
     private void showHero() {
@@ -3141,10 +3514,11 @@ public class MainActivity extends Activity {
         heroTouch.setVisibility(full ? View.VISIBLE : View.GONE);
         artView2.setVisibility(full ? View.GONE : View.VISIBLE);
         allRow.setGravity(musicLay == LAY_ART ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
+        allRow.setPadding(musicLay == LAY_ART ? 0 : Ui.dp(24), Ui.dp(6), 0, Ui.dp(6));     // alone, the cover stands right above the play button
         Bitmap b = full ? realArt : null;
         if (full && realArt == lastShown && stickArt != null && Math.min(realArt.getWidth(), realArt.getHeight()) < 700 && ccTitle != null) {
             Bitmap big = ArtCache.large(this, ArtCache.key(ccTitle, ccArtist), nowArtUri, ccTitle, ccArtist, realArtCatalogue,
-                    realArt, new Runnable() { @Override public void run() { showHero(); } });
+                    realArt, new Runnable() { @Override public void run() { if (!gone) showHero(); } });
             if (big != null) b = big;
         }
         // the whole cover, from the top edge down to the song's name; the player's name moves aside to make room
@@ -3287,21 +3661,33 @@ public class MainActivity extends Activity {
         allRow.addView(lyricsView, lp(0, -1, 1));
         allRow.addView(queuePanel2, sized(430, -1));
         heroTouch = new View(this);                      // the full-page cover takes the same taps and swipes as the small one
+        heroTouch.setBackground(roundPressBg(28));
         heroTouch.setOnTouchListener(coverTouch);
         heroTouch.setVisibility(View.GONE);
         allRow.addView(heroTouch, lp(0, -1, 1));
+    }
+
+    /** Invisible rounded background only so the press highlight follows the cover's corners (no tint of its own). */
+    private android.graphics.drawable.GradientDrawable roundPressBg(int dp) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(0x00000000);
+        g.setCornerRadius(Ui.dp(dp));
+        return g;
     }
 
     /** On the cover: tap = play / pause, swipe = next / previous. */
     private final View.OnTouchListener coverTouch = new View.OnTouchListener() {
         private float x0;
         @Override public boolean onTouch(View x, MotionEvent e) {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) { x0 = e.getX(); return true; }
-            if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) { x0 = e.getX(); Ui.pressFx(x, true, 0.975f); return true; }
+            if (a == MotionEvent.ACTION_UP) {
+                Ui.pressFx(x, false, 0.975f);
                 float dx = e.getX() - x0;
                 if (dx < -Ui.dp(50)) media(2); else if (dx > Ui.dp(50)) media(0); else media(1);
                 return true;
             }
+            if (a == MotionEvent.ACTION_CANCEL) Ui.pressFx(x, false, 0.975f);
             return true;
         }
     };
@@ -3317,7 +3703,6 @@ public class MainActivity extends Activity {
             @Override public void getOutline(View x, Outline o) { o.setRoundRect(0, 0, x.getWidth(), x.getHeight(), Ui.dp(18)); }
         });
         artView3.setClipToOutline(true);
-        artView3.setElevation(Ui.dp(24));                     // floats well above the page
         row.addView(artView3, new LinearLayout.LayoutParams(-2, -1));
         lyricsView = new Lyrics.View(this);
         lyricsView.setPadding(Ui.dp(36), 0, Ui.dp(24), 0);
@@ -3372,24 +3757,31 @@ public class MainActivity extends Activity {
         lyArtist = artist;
         final String key = Lyrics.keyFor(this, ArtCache.key(title, artist));
         if (key.equals(lyricsKey)) return;
-        if (title.equals(lyricsFoundFor) && Lyrics.keyFor(this, "").equals(lyricsScriptKey)) return;   // same song, already showing lyrics
+        final String forSong = title + "\n" + (artist == null ? "" : artist);
+        if (forSong.equals(lyricsFoundFor) && Lyrics.keyFor(this, "").equals(lyricsScriptKey)) return;   // same song, already showing lyrics
+        if (lyricsKey != null && !lyricsKey.equals(key)) Lyrics.cancel(lyricsKey);   // old song's retries are not needed
         lyricsKey = key;
         lyricsFoundFor = null;
         lyricsScriptKey = Lyrics.keyFor(this, "");
-        final String forTitle = title;
         lyricsView.setMessage("Looking for lyrics\u2026");
         lyricsPending = true;
         layMusic(false);
         sungLines = null;
-        Lyrics.fetch(this, key, title, artist, nowDur, new Lyrics.Callback() {
+        long dur = 0;
+        if (controller == null || isBt(controller)) dur = btTitle != null ? btDur : 0;
+        else try {
+            MediaMetadata md = controller.getMetadata();
+            if (md != null) dur = md.getLong(MediaMetadata.METADATA_KEY_DURATION);
+        } catch (Throwable ignored) {}
+        Lyrics.fetch(this, key, title, artist, dur, new Lyrics.Callback() {
             @Override public void onLyrics(String k, List<Lyrics.Line> lines, boolean synced) {
-                if (!k.equals(lyricsKey)) return;                  // the song changed meanwhile
+                if (gone || !k.equals(lyricsKey)) return;         // the song changed meanwhile
                 lyricsView.setLines(lines, synced);
                 lyricsPending = false;
                 layMusic(false);
                 sungLines = synced ? lines : null;
                 if (widgets != null) widgets.refresh(HomeWidgets.LYRICS);
-                if (lines != null && !lines.isEmpty()) lyricsFoundFor = forTitle;
+                if (lines != null && !lines.isEmpty()) lyricsFoundFor = forSong;
             }
         });
     }
@@ -3405,7 +3797,7 @@ public class MainActivity extends Activity {
             @Override public void getOutline(View x, Outline o) { o.setRoundRect(0, 0, x.getWidth(), x.getHeight(), Ui.dp(18)); }
         });
         artView2.setClipToOutline(true);
-        artView2.setElevation(Ui.dp(24));                     // floats well above the page
+        artView2.setBackground(roundPressBg(18));
         artView2.setOnTouchListener(coverTouch);
         row.addView(artView2, new LinearLayout.LayoutParams(-2, -1));
 
@@ -3431,6 +3823,9 @@ public class MainActivity extends Activity {
             @Override public void onClick(View x) { setUpNextBig(!upNextBig); }
         };
         upNextToggle.setOnClickListener(flipList);
+        h.setClickable(true);
+        h.setPadding(Ui.dp(8), 0, Ui.dp(8), 0);
+        Ui.pressable(h, 0.96f);
         h.setOnClickListener(flipList);
         panel.addView(hr, new LinearLayout.LayoutParams(-1, -2));
         upNextFrom = Ui.text(this, 14, Ui.DIM, Ui.REG);
@@ -3471,9 +3866,9 @@ public class MainActivity extends Activity {
         if (!upcoming.isEmpty()) {
             int n = 0;
             for (MediaSession.QueueItem q : upcoming) {
-                android.media.MediaDescription d = q.getDescription();
-                String t = d.getTitle() == null ? "" : d.getTitle().toString();
-                list.add(new CoverFlow.Item("q" + q.getQueueId() + t, t, queueArt(d, n++), q.getQueueId(), false));
+                android.media.MediaDescription d = q == null ? null : q.getDescription();
+                String t = d == null || d.getTitle() == null ? "" : d.getTitle().toString();
+                list.add(new CoverFlow.Item("q" + (q == null ? 0 : q.getQueueId()) + t, t, queueArt(d, n++), q == null ? -1 : q.getQueueId(), false));
             }
         } else {
             list.addAll(songForward);
@@ -3485,20 +3880,21 @@ public class MainActivity extends Activity {
     /** Picture for a queued song: the app's own, else one fetched ahead of time (null until it arrives). */
     /** index = place in Up Next: the app's own pictures for the first 30, an iTunes search only for the next 6. */
     private Bitmap queueArt(android.media.MediaDescription d, int index) {
-        String t = d.getTitle() == null ? "" : d.getTitle().toString();
-        String a = d.getSubtitle() == null ? "" : d.getSubtitle().toString();
+        String t = d == null || d.getTitle() == null ? "" : d.getTitle().toString();
+        String a = d == null || d.getSubtitle() == null ? "" : d.getSubtitle().toString();
         String k = ArtCache.key(t, a);
-        if (d.getIconBitmap() != null) { ArtCache.put(k, d.getIconBitmap()); return d.getIconBitmap(); }
+        if (d != null && d.getIconBitmap() != null) { ArtCache.put(k, d.getIconBitmap()); return d.getIconBitmap(); }
         Bitmap b = ArtCache.get(this, k);
         int uriLimit = musicScreenSeen ? 12 : 2;
         int itunesLimit = musicScreenSeen ? 4 : 0;
-        if (b == null && index < uriLimit) ArtCache.want(this, k, d.getIconUri(), t, a, artReady, false, index < itunesLimit);
+        if (b == null && index < uriLimit && d != null) ArtCache.want(this, k, d.getIconUri(), t, a, artReady, false, index < itunesLimit);
         return b;
     }
 
     /** Pictures arrive one by one: redraw once they have settled for a moment, not for every single one. */
     private final Runnable artReady = new Runnable() {
         @Override public void run() {
+            if (gone) return;
             ui.removeCallbacks(artRedraw);
             ui.postDelayed(artRedraw, 300);
         }
@@ -3558,6 +3954,7 @@ public class MainActivity extends Activity {
         search.setSingleLine(true);
         search.setPadding(Ui.dp(12), 0, 0, 0);
         try { search.setShowSoftInputOnFocus(false); } catch (Throwable ignored) {}   // our glass keyboard instead
+        Ui.pressable(search, 0.99f);
         search.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View view) { if (grid != null && grid.getVisibility() == View.VISIBLE) searchKeys().showIn(root); }
         });
@@ -3581,7 +3978,14 @@ public class MainActivity extends Activity {
         grid.setVerticalSpacing(Ui.dp(6));
         grid.setHorizontalSpacing(Ui.dp(18));
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        grid.setSelector(new android.graphics.drawable.ColorDrawable(0));
+        android.graphics.drawable.GradientDrawable rowPressed = new android.graphics.drawable.GradientDrawable();
+        rowPressed.setColor(0x2EFFFFFF);
+        rowPressed.setCornerRadius(Ui.dp(16));
+        android.graphics.drawable.StateListDrawable rowSel = new android.graphics.drawable.StateListDrawable();
+        rowSel.addState(new int[]{android.R.attr.state_pressed}, rowPressed);
+        rowSel.addState(new int[]{}, new android.graphics.drawable.ColorDrawable(0x00000000));
+        grid.setSelector(rowSel);
+        grid.setDrawSelectorOnTop(true);
         grid.setPadding(Ui.dp(40), Ui.dp(10), Ui.dp(40), Ui.dp(14));
         grid.setClipToPadding(false);
         grid.setVerticalScrollBarEnabled(false);
@@ -3616,6 +4020,8 @@ public class MainActivity extends Activity {
         cancel.setText("Cancel");
         cancel.setPadding(Ui.dp(18), Ui.dp(10), Ui.dp(6), Ui.dp(10));
         cancel.setVisibility(View.GONE);
+        cancel.setClickable(true);
+        Ui.pressable(cancel);
         cancel.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View view) { searchMode(false); }
         });
@@ -3707,6 +4113,8 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams ll = lp(0, -2, 1);
                 ll.leftMargin = Ui.dp(16);
                 t.addView(l, ll);
+                t.setClickable(true);
+                Ui.pressable(t, 0.98f);
             } else t = (LinearLayout) cv;
             App a = shown.get(i);
             ((ImageView) t.getChildAt(0)).setImageBitmap(Icons.get(MainActivity.this, a.cn, Ui.dp(96)));
@@ -4090,11 +4498,35 @@ public class MainActivity extends Activity {
         @Override public void onReceive(Context c, Intent i) {
             String a = i.getAction();
             android.util.Log.i("GlassHome", "radio " + a);
-            if (BluetoothAdapter.ACTION_STATE_CHANGED.equals(a) && i.getIntExtra(BluetoothAdapter.EXTRA_STATE, 0) != BluetoothAdapter.STATE_ON)
+            if (BluetoothAdapter.ACTION_STATE_CHANGED.equals(a) && i.getIntExtra(BluetoothAdapter.EXTRA_STATE, 0) != BluetoothAdapter.STATE_ON) {
+                btAudioState = -1;
+                btCheckedAt = 0;
+                ui.removeCallbacks(btLinkCheck);
                 forgetBtSong("bluetooth off");
-            else if (android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(a)) {
+            } else if (android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(a)) {
                 ui.removeCallbacks(phoneGoneCheck);  // a pause or a reconnect drops the link for a moment: wait
                 ui.postDelayed(phoneGoneCheck, 20_000);
+            } else if (android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED.equals(a)) {
+                ui.removeCallbacks(phoneGoneCheck);
+                btCheckedAt = 0;
+                ui.removeCallbacks(btLinkCheck);
+                ui.postDelayed(btLinkCheck, 500);
+            } else if ("android.bluetooth.a2dp-sink.profile.action.CONNECTION_STATE_CHANGED".equals(a)
+                    || "android.bluetooth.a2dpsink.profile.action.CONNECTION_STATE_CHANGED".equals(a)) {
+                int st = i.getIntExtra("android.bluetooth.profile.extra.STATE", -1);
+                btAudioState = -1;
+                if (st == 2) {                       // A2DP sink connected: look for playback shortly
+                    ui.removeCallbacks(phoneGoneCheck);
+                    btCheckedAt = 0;
+                    ui.removeCallbacks(btLinkCheck);
+                    ui.postDelayed(btLinkCheck, 500);
+                } else if (st == 0 || st == 3) {     // disconnected / disconnecting
+                    btCheckedAt = 0;
+                    ui.removeCallbacks(btLinkCheck);
+                    ui.postDelayed(btLinkCheck, 500);
+                    ui.removeCallbacks(phoneGoneCheck);
+                    ui.postDelayed(phoneGoneCheck, 20_000);
+                }
             }
             updateRadios();
             ui.removeCallbacks(radioRecheck);
@@ -4102,9 +4534,15 @@ public class MainActivity extends Activity {
         }
     };
     private final Runnable radioRecheck = new Runnable() { @Override public void run() { updateRadios(); } };
+    private final Runnable btLinkCheck = new Runnable() { @Override public void run() {
+        if (gone) return;
+        btCheckedAt = 0;
+        btCatchUp(true);
+    } };
     /** 20 s after the link dropped: still no phone at all (audio or calls)? Then it really left. */
     private final Runnable phoneGoneCheck = new Runnable() { @Override public void run() {
-        if (btPlaying || btPhoneConnected() || btLinkUp()) return;
+        if (gone) return;
+        if (btPhoneConnected() || btLinkUp()) return;
         forgetBtSong("phone gone");
     } };
 
@@ -4327,7 +4765,7 @@ public class MainActivity extends Activity {
                 boolean got = false;
                 try {
                     HttpURLConnection c = (HttpURLConnection) new URL(String.format(Locale.US,
-                            "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=temperature_2m,weather_code,is_day",
+                            "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=temperature_2m,weather_code,is_day,precipitation,rain,showers,snowfall,cape,lightning_potential,cloud_cover,wind_speed_10m",
                             lat, lon)).openConnection();
                     c.setConnectTimeout(6000);
                     c.setReadTimeout(8000);
@@ -4339,8 +4777,14 @@ public class MainActivity extends Activity {
                     JSONObject cur = new JSONObject(sb.toString()).getJSONObject("current");
                     final int t = (int) Math.round(cur.getDouble("temperature_2m")), code = cur.getInt("weather_code");
                     final boolean isDay = cur.optInt("is_day", 1) == 1;
+                    final WeatherNow.Sample sample = new WeatherNow.Sample(code, isDay);
+                    float perHour = 3600f / Math.max(60, cur.optInt("interval", 3600));   // amounts are sums over this many seconds
+                    sample.precip = wxRate(cur, "precipitation", perHour); sample.rain = wxRate(cur, "rain", perHour);
+                    sample.showers = wxRate(cur, "showers", perHour); sample.snow = wxRate(cur, "snowfall", perHour);
+                    sample.cloud = wxF(cur, "cloud_cover"); sample.wind = wxF(cur, "wind_speed_10m");
+                    sample.cape = wxF(cur, "cape"); sample.lightning = wxF(cur, "lightning_potential");
                     got = true;
-                    ui.post(new Runnable() { @Override public void run() { weatherDone(true); showWeather(t, code, isDay, null); } });
+                    ui.post(new Runnable() { @Override public void run() { weatherDone(true); showWeather(t, code, isDay, null, sample); } });
                     // the place's name can take seconds: the weather doesn't wait for it
                     String place = null;
                     if (real && Geocoder.isPresent()) try {
@@ -4350,8 +4794,8 @@ public class MainActivity extends Activity {
                     final String fp = place;
                     ui.post(new Runnable() {
                         @Override public void run() {
-                            if (fp != null) showWeather(t, code, isDay, fp);
-                            if (real) saveWeather(t, code, isDay, lat, lon, String.valueOf(placeTv.getText()));
+                            if (fp != null) showWeather(t, code, isDay, fp, sample);
+                            if (real && !testWx) saveWeather(t, code, isDay, lat, lon, String.valueOf(placeTv.getText()), sample);
                         }
                     });
                 } catch (Exception e) {
@@ -4366,26 +4810,92 @@ public class MainActivity extends Activity {
         wxBusy = false;
         if (isDestroyed()) return;
         if (ok) { wxOkAt = SystemClock.elapsedRealtime(); wxFails = 0; }
-        else ui.postDelayed(wxRetry, WX_WAITS[Math.min(wxFails++, WX_WAITS.length - 1)]);
+        else {
+            ui.postDelayed(wxRetry, WX_WAITS[Math.min(wxFails++, WX_WAITS.length - 1)]);
+            if (liveWall && !testWx) { updateRain(); wallFilter(true); }      // too long without news: the wallpaper, not an old sky
+        }
         if (wxAgain) { wxAgain = false; if (ok) fetchWeather(); }
     }
 
-    private void showWeather(int t, int code, boolean isDay, String place) {
-        tempTv.setText(t + "\u00B0C");
-        int g = weatherGlyphFor(code, isDay);
-        weatherGlyph.color = g == Glyphs.SUN ? 0xFFFFD60A : g == Glyphs.MOON ? 0xFFE5E5EA : 0xFFF2F2F7;
-        if (weatherLayer != null && !testWx) weatherLayer.set(code, isDay);
-        weatherGlyph.set(g);
-        weatherGlyph.invalidate();
-        if (place != null && !place.isEmpty()) placeTv.setText(place);
+    private static float wxF(JSONObject o, String key) {
+        if (o == null || !o.has(key) || o.isNull(key)) return WeatherNow.MISSING;
+        double d = o.optDouble(key, Double.NaN);
+        return Double.isNaN(d) ? WeatherNow.MISSING : (float) d;
+    }
+
+    private static float wxRate(JSONObject o, String key, float perHour) {
+        float v = wxF(o, key);
+        return v == WeatherNow.MISSING ? v : v * perHour;
+    }
+
+    /** A small, quiet cross-fade whenever a weather text changes. */
+    private void setWxText(TextView v, String s) {
+        if (v == null || s == null) return;
+        if (s.contentEquals(v.getText())) return;
+        v.animate().cancel();
+        v.setText(s);
+        v.setAlpha(0.35f);
+        v.setTranslationY(Ui.dp(2));
+        v.animate().alpha(1f).translationY(0f).setDuration(220).start();
+    }
+
+    /**
+     * Preview mode for checking the effects (never in the shared build, never saved):
+     * am start ... --ei wx <code> [--ez night true] [--ef mm <rain mm/h>] [--ef cm <snow cm/h>] [--ei cloud <percent>] [--ei fx 0|1]; wx -1 = real weather.
+     */
+    private void testWeather(Intent i) {
+        if (weatherLayer == null) return;
+        int code = i.getIntExtra("wx", -1);
+        testWx = code >= 0;
+        StandBy.testFx = i.getIntExtra("fx", -1);             // 0 / 1: Weather Effects off / on for every face, not saved
+        WeatherNow.Sample s = null;
+        if (testWx) {
+            s = new WeatherNow.Sample(code, !i.getBooleanExtra("night", false));
+            s.rain = i.getFloatExtra("mm", WeatherNow.MISSING);
+            s.snow = i.getFloatExtra("cm", WeatherNow.MISSING);
+            s.cloud = i.getIntExtra("cloud", (int) WeatherNow.MISSING);
+            s.wind = i.getIntExtra("wind", (int) WeatherNow.MISSING);
+        }
+        showCondition(WeatherNow.preview(s));
+        if (!testWx) fetchWeather();
+    }
+
+    /** The home screen's weather icon, words and effects for this weather. */
+    private void showCondition(WeatherNow.State st) {
+        int g = weatherGlyphFor(st.code, st.day);
+        if (weatherGlyph != null) {
+            weatherGlyph.color = g == Glyphs.SUN ? 0xFFFFD60A : g == Glyphs.MOON ? 0xFFE5E5EA : 0xFFF2F2F7;
+            weatherGlyph.set(g);
+            weatherGlyph.setContentDescription(WeatherNow.label(st.code));    // (for a screen reader)
+            weatherGlyph.invalidate();
+        }
+        if (weatherLayer != null) weatherLayer.set(st);
         if (homeTop != null) homeTop.requestLayout();
         if (widgets != null) widgets.refresh(HomeWidgets.WEATHER);
     }
 
-    private void saveWeather(int t, int code, boolean isDay, double lat, double lon, String place) {
+    private void showWeather(int t, int code, boolean isDay, String place, WeatherNow.Sample sample) {
+        if (testWx) return;                                  // a test weather stays until wx -1
+        setWxText(tempTv, t + "\u00B0C");
+        if (place != null && !place.isEmpty()) setWxText(placeTv, place);
+        showCondition(WeatherNow.publish(sample != null ? sample : new WeatherNow.Sample(code, isDay)));
+    }
+
+    private void saveWeather(int t, int code, boolean isDay, double lat, double lon, String place, WeatherNow.Sample sample) {
         try {
-            getSharedPreferences("weather", MODE_PRIVATE).edit().putString("last", new JSONObject().put("t", t).put("code", code)
-                    .put("day", isDay).put("lat", lat).put("lon", lon).put("place", place).put("at", System.currentTimeMillis()).toString()).apply();
+            JSONObject o = new JSONObject().put("t", t).put("code", code)
+                    .put("day", isDay).put("lat", lat).put("lon", lon).put("place", place).put("at", System.currentTimeMillis());
+            if (sample != null) {
+                if (sample.precip > -900f) o.put("precip", sample.precip);
+                if (sample.rain > -900f) o.put("rain", sample.rain);
+                if (sample.showers > -900f) o.put("showers", sample.showers);
+                if (sample.snow > -900f) o.put("snow", sample.snow);
+                if (sample.cape > -900f) o.put("cape", sample.cape);
+                if (sample.lightning > -900f) o.put("lightning", sample.lightning);
+                if (sample.cloud > -900f) o.put("cloud", sample.cloud);
+                if (sample.wind > -900f) o.put("wind", sample.wind);
+            }
+            getSharedPreferences("weather", MODE_PRIVATE).edit().putString("last", o.toString()).apply();
         } catch (org.json.JSONException ignored) {}
     }
 
@@ -4398,7 +4908,15 @@ public class MainActivity extends Activity {
             homeLat = o.getDouble("lat"); homeLon = o.getDouble("lon");
             placeTv.setText(o.getString("place"));
             long age = System.currentTimeMillis() - o.getLong("at");
-            if (age >= 0 && age < 2 * 3600_000L) showWeather(o.getInt("t"), o.getInt("code"), o.getBoolean("day"), null);
+            if (age >= 0 && age < 2 * 3600_000L) {
+                int code = o.getInt("code"); boolean day = o.getBoolean("day");
+                WeatherNow.Sample sample = new WeatherNow.Sample(code, day);
+                sample.precip = wxF(o, "precip"); sample.rain = wxF(o, "rain"); sample.showers = wxF(o, "showers");
+                sample.snow = wxF(o, "snow"); sample.cape = wxF(o, "cape"); sample.lightning = wxF(o, "lightning");
+                sample.cloud = wxF(o, "cloud"); sample.wind = wxF(o, "wind");
+                showWeather(o.getInt("t"), code, day, null, sample);
+                WeatherNow.age(age);
+            }
         } catch (org.json.JSONException ignored) {}
     }
 
@@ -4419,18 +4937,21 @@ public class MainActivity extends Activity {
 
     private final MediaSessionManager.OnActiveSessionsChangedListener sessions =
             new MediaSessionManager.OnActiveSessionsChangedListener() {
-                @Override public void onActiveSessionsChanged(List<MediaController> list) { pickController(list); }
+                @Override public void onActiveSessionsChanged(List<MediaController> list) { if (!gone) pickController(list); }
             };
 
     private final MediaController.Callback cb = new MediaController.Callback() {
-        @Override public void onMetadataChanged(MediaMetadata m) { refreshMusic(); }
-        @Override public void onPlaybackStateChanged(PlaybackState s) { refreshMusic(); }
-        @Override public void onSessionDestroyed() { startMedia(); }
-        @Override public void onQueueChanged(List<MediaSession.QueueItem> q) { refreshQueue(); }
+        @Override public void onMetadataChanged(MediaMetadata m) { if (!gone) repickSource(); }
+        @Override public void onPlaybackStateChanged(PlaybackState s) { if (!gone) repickSource(); }
+        @Override public void onSessionDestroyed() {
+            ui.post(new Runnable() { @Override public void run() { if (!gone) startMedia(); } });
+        }
+        @Override public void onQueueChanged(List<MediaSession.QueueItem> q) { if (!gone) refreshQueue(); }
     };
 
     private void startMedia() {
         stopMedia();
+        if (msm == null) { listenerAllowed = false; refreshMusic(); return; }
         ComponentName me = new ComponentName(this, MediaListener.class);
         try {
             List<MediaController> list = msm.getActiveSessions(me);
@@ -4444,12 +4965,13 @@ public class MainActivity extends Activity {
     }
 
     private void stopMedia() {
-        try { msm.removeOnActiveSessionsChangedListener(sessions); } catch (Exception ignored) {}
+        if (msm != null) try { msm.removeOnActiveSessionsChangedListener(sessions); } catch (Exception ignored) {}
         if (controller != null) { try { controller.unregisterCallback(cb); } catch (Exception ignored) {} }
         controller = null;
     }
 
     private void pickController(List<MediaController> list) {
+        if (gone) return;
         MediaController best = null;
         if (list != null) {
             MediaController playingApp = null, playingBt = null;
@@ -4464,6 +4986,7 @@ public class MainActivity extends Activity {
                 if (isBt(m)) { if (playingBt == null) playingBt = m; }
                 else {
                     String pkg = m.getPackageName();
+                    if ("com.android.server.telecom".equals(pkg)) continue;
                     playingNow.add(pkg);
                     markPlayed(pkg);
                     String seen = trackTitle(m.getMetadata());
@@ -4475,10 +4998,13 @@ public class MainActivity extends Activity {
                 }
             }
             appPlayingSince.keySet().retainAll(playingNow);
-            for (Long t : appPlayingSince.values()) appActiveAt = Math.max(appActiveAt, t);
+            long latestApp = 0;
+            for (Long t : appPlayingSince.values()) if (t != null && t > latestApp) latestApp = t;
+            appActiveAt = latestApp;
             // Phone on Bluetooth AND an app on the unit: whichever was started last is the one you're listening to.
             boolean btLive = btPlaying && btActiveAt > 0;
-            long appSince = playingApp == null ? 0 : appPlayingSince.get(playingApp.getPackageName());
+            Long sinceBox = playingApp == null ? null : appPlayingSince.get(playingApp.getPackageName());
+            long appSince = sinceBox == null ? 0 : sinceBox;
             boolean useBt = btLive && (playingApp == null || btActiveAt > appSince);
             if (useBt) {
                 best = playingBt;
@@ -4488,16 +5014,17 @@ public class MainActivity extends Activity {
                 return;
             }
             best = playingApp != null ? playingApp : playingBt;
+            // The phone is playing right now: an old paused app session must not hide it.
+            if (best == null && btPlaying) for (MediaController m : list) if (isBt(m)) { best = m; break; }
             // Nothing playing anywhere: whichever source REALLY played last (Bluetooth or an app), by the time we saw it
             // playing. An app's session can hold a song from hours ago (YouTube Music restores its last one at boot):
             // that is never shown as if you'd just played it.
             MediaController recentApp = null;
             long recentAt = 0;
-            if (best == null) for (MediaController m : list) {
+            if (best == null && !btPlaying) for (MediaController m : list) {
                 String p = m.getPackageName();
                 if ("com.android.server.telecom".equals(p) || isBt(m)) continue;
-                MediaMetadata md = m.getMetadata();
-                if (md == null || md.getDescription() == null || md.getDescription().getTitle() == null) continue;
+                if (trackTitle(m.getMetadata()) == null) continue;
                 long at = playedAt(p);
                 if (at > recentAt) { recentAt = at; recentApp = m; }
             }
@@ -4519,6 +5046,12 @@ public class MainActivity extends Activity {
     /** Keeps the same session's callback in place. Re-registering on every tick dropped updates. */
     private void useController(MediaController next) {
         if (next == controller) return;
+        if (next != null && controller != null) {
+            try {
+                MediaSession.Token a = next.getSessionToken(), b = controller.getSessionToken();
+                if (a != null && a.equals(b)) return;          // same session, new controller object: keep the callback
+            } catch (Throwable ignored) {}
+        }
         if (controller != null) { try { controller.unregisterCallback(cb); } catch (Exception ignored) {} }
         controller = next;
         if (controller != null) controller.registerCallback(cb, ui);
@@ -4553,6 +5086,7 @@ public class MainActivity extends Activity {
     private void refreshQueue() { refreshQueue(false); }
 
     private void refreshQueue(boolean force) {
+        if (gone) { queueForce = false; return; }
         List<MediaSession.QueueItem> q = null;
         long active = -1;
         if (controller != null && !isBt(controller)) {
@@ -4567,7 +5101,9 @@ public class MainActivity extends Activity {
             for (int i = start; i < q.size() && next.size() < 30; i++) next.add(q.get(i));
         }
         upcoming = next;
-        StringBuilder sig = new StringBuilder().append(active).append(':').append(next.size());
+        boolean btSrc = controller == null || isBt(controller);
+        String pkg = controller == null ? (btTitle != null && btRelevant() ? "bt" : "") : controller.getPackageName();
+        StringBuilder sig = new StringBuilder().append(pkg).append('|').append(active).append(':').append(next.size());
         for (int i = 0; i < next.size() && i < 8; i++) {
             MediaSession.QueueItem it = next.get(i);
             CharSequence t = it.getDescription() == null ? null : it.getDescription().getTitle();
@@ -4584,11 +5120,14 @@ public class MainActivity extends Activity {
         }
         if (queue2 != null) {
             fillQueue(queue2, next, 40, 34);
-            String src = sourceTv2 == null ? "" : sourceTv2.getText().toString();
-            upNextFrom.setText(src.isEmpty() || "Now Playing".equals(src) ? "" : "Playing from " + src);
+            String src = "";
+            if (controller != null) {
+                if (btSrc) src = "Bluetooth";
+                else try { src = String.valueOf(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0))); } catch (Exception ignored) {}
+            } else if (btTitle != null && btRelevant()) src = "Bluetooth";
+            upNextFrom.setText(src.isEmpty() ? "" : "Playing from " + src);
             upNextFrom.setVisibility(upNextFrom.length() == 0 ? View.GONE : View.VISIBLE);
-            boolean bt = controller == null || isBt(controller);
-            queueEmpty2.setText(bt ? "Bluetooth doesn't share the phone's queue."
+            queueEmpty2.setText(btSrc ? "Bluetooth doesn't share the phone's queue."
                     : "This app hasn't shared what plays next.");
             queueEmpty2.setVisibility(next.isEmpty() ? View.VISIBLE : View.GONE);
         }
@@ -4656,14 +5195,17 @@ public class MainActivity extends Activity {
         int n = Math.min(items.size(), max);
         StringBuilder sig = new StringBuilder();
         for (int i = 0; i < n; i++) {
-            CharSequence t = items.get(i).getDescription().getTitle();
-            sig.append(items.get(i).getQueueId()).append('|').append(t).append(';');
+            MediaSession.QueueItem it = items.get(i);
+            android.media.MediaDescription dd = it == null ? null : it.getDescription();
+            CharSequence t = dd == null ? null : dd.getTitle();
+            sig.append(it == null ? 0 : it.getQueueId()).append('|').append(t).append(';');
         }
         ImageView[] thumbs = queueThumbs.get(box);
         if (sig.toString().equals(queueSig.get(box)) && thumbs != null) {
             // same songs: only put in the covers that have arrived since
             for (int i = 0; i < n && i < thumbs.length; i++) {
-                Bitmap qa = queueArt(items.get(i).getDescription(), i);
+                MediaSession.QueueItem it = items.get(i);
+                Bitmap qa = queueArt(it == null ? null : it.getDescription(), i);
                 if (qa != null && thumbs[i].getTag() != qa) { thumbs[i].setImageBitmap(qa); thumbs[i].setTag(qa); }
             }
             return;
@@ -4674,9 +5216,10 @@ public class MainActivity extends Activity {
         box.removeAllViews();
         for (int i = 0; i < items.size() && i < max; i++) {
             final MediaSession.QueueItem it = items.get(i);
+            if (it == null) continue;
             android.media.MediaDescription d = it.getDescription();
-            String t = d.getTitle() == null ? "" : d.getTitle().toString();
-            String sub = d.getSubtitle() == null ? "" : d.getSubtitle().toString();
+            String t = d == null || d.getTitle() == null ? "" : d.getTitle().toString();
+            String sub = d == null || d.getSubtitle() == null ? "" : d.getSubtitle().toString();
             boolean big = box == queue2;
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -4737,23 +5280,31 @@ public class MainActivity extends Activity {
     private static String trackTitle(MediaMetadata m) {
         if (m == null) return null;
         String t = str(m, MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
-        return t == null ? null : t.trim();
+        if ((t == null || t.trim().isEmpty()) && m.getDescription() != null && m.getDescription().getTitle() != null)
+            t = m.getDescription().getTitle().toString();
+        return t == null || t.trim().isEmpty() ? null : t.trim();
     }
 
     private boolean queueForce;
 
     private void refreshMusic() {
+        if (gone) return;
         refreshQueue(queueForce);
         queueForce = false;
         if (controller != null && isBt(controller)) {
-            MediaMetadata bm = controller.getMetadata();
+            MediaMetadata bm = null;
+            PlaybackState bs = null;
+            try { bm = controller.getMetadata(); bs = controller.getPlaybackState(); } catch (Throwable ignored) {}
+            boolean live = bs == null || bs.getState() == PlaybackState.STATE_PLAYING || bs.getState() == PlaybackState.STATE_BUFFERING;
             String sessionTitle = trackTitle(bm);
-            if (sessionTitle != null && !sessionTitle.isEmpty() && !sessionTitle.equals(lastSessionTitle)) {
-                String previous = lastSessionTitle;
+            if (!validBtTitle(sessionTitle)) sessionTitle = null;
+            // A phone's Bluetooth session often keeps an old title (or "Bluetooth audio disconnected"). Only take
+            // its name when the real broadcast has not named the song (or we are showing a remembered guess).
+            if (sessionTitle != null && live && !sessionTitle.equals(lastSessionTitle)) {
                 lastSessionTitle = sessionTitle;
-                if (!sessionTitle.equals(btTitle) && (btTitle == null || btGuess || !previous.isEmpty())) {
+                if (!sessionTitle.equals(btTitle) && (btTitle == null || btGuess)) {
                     String ar = str(bm, MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
-                    newBtSong(sessionTitle, ar == null ? "" : ar.trim());
+                    newBtSong(sessionTitle, ar == null ? "" : ar.trim(), btAudioState != 11);
                 }
             }
             boolean same = sessionTitle != null && sessionTitle.equals(btTitle);
@@ -4764,12 +5315,14 @@ public class MainActivity extends Activity {
                 ArtCache.put(btArtKey(), sessionArt);
             }
         }
-        if (controller == null || (isBt(controller) && btTitle != null)) {
+        if (controller == null || isBt(controller)) {
             nowArtUri = null;
             if (btTitle != null && btRelevant()) {
-                PlaybackState s = controller == null ? null : controller.getPlaybackState();
-                boolean playing = btPlaying || (s != null && s.getState() == PlaybackState.STATE_PLAYING);
-                showMusic(btTitle, btArtist, btArt, playing || (s != null && s.getState() == PlaybackState.STATE_BUFFERING), "Bluetooth");
+                PlaybackState s = null;
+                try { if (controller != null) s = controller.getPlaybackState(); } catch (Throwable ignored) {}
+                boolean playing = btPlaying || (btAudioState != 11 && s != null
+                        && (s.getState() == PlaybackState.STATE_PLAYING || s.getState() == PlaybackState.STATE_BUFFERING));
+                showMusic(btTitle, btArtist, btArt, playing, "Bluetooth");
             } else showMusic(null, null, null, false);
             return;
         }
@@ -4780,10 +5333,13 @@ public class MainActivity extends Activity {
         if (m != null) {
             title = str(m, MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
             artist = str(m, MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_ALBUM_ARTIST, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
+            android.media.MediaDescription md = m.getDescription();
+            if ((title == null || title.trim().isEmpty()) && md != null && md.getTitle() != null) title = md.getTitle().toString();
+            if ((artist == null || artist.trim().isEmpty()) && md != null && md.getSubtitle() != null) artist = md.getSubtitle().toString();
             art = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
             if (art == null) art = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
             if (art == null) art = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
-            if (art == null && m.getDescription() != null) art = m.getDescription().getIconBitmap();
+            if (art == null && md != null) art = md.getIconBitmap();
         }
         nowArtUri = artUri(m);
         int st = s == null ? -1 : s.getState();
@@ -4807,10 +5363,12 @@ public class MainActivity extends Activity {
     private static final long COVER_WAIT = 4000;
     private long coverWaitAt = -COVER_WAIT;
     private Bitmap lastShown;
+    /** The song key lastShown belongs to: a new song must never show the previous song's cover while waiting. */
+    private String shownSong;
     private final Runnable coverWaitOver = new Runnable() { @Override public void run() { refreshMusic(); } };
 
     private void showMusic(String title, String artist, Bitmap art, boolean playing, String forcedSource) {
-        String main, sub;
+        String main, sub, song = null;
         final boolean appArt = art != null || nowArtUri != null;       // the player gave a picture (Bluetooth never does)
         if (title == null) {
             boolean nameless = btPlaying && (controller == null || isBt(controller));      // the phone plays, but hasn't said what
@@ -4824,7 +5382,7 @@ public class MainActivity extends Activity {
             // keep the names from the title, so the cover search and the lyrics stay on the song.
             boolean label = artist != null && Lyrics.isLabel(artist);
             sub = artist != null && !artist.isEmpty() && !(label && cl[1] != null) ? artist : (cl[1] != null ? cl[1] : (artist == null ? "" : artist));
-            String song = title + "|" + (forcedSource != null ? forcedSource : controller == null ? "" : controller.getPackageName());
+            song = title + "|" + (forcedSource != null ? forcedSource : controller == null ? "" : controller.getPackageName());
             String uri = nowArtUri == null ? "" : nowArtUri.toString();
             if (!song.equals(stickSong)) {
                 int oldGen = stickArt == null ? 0 : stickArt.getGenerationId();
@@ -4851,10 +5409,11 @@ public class MainActivity extends Activity {
         // A new song's cover comes a moment after its name (Spotify: up to a second or two). Until then the page stays as it
         // was, instead of flashing a stand-in picture first. No cover after that: the one stand-in.
         long waited = SystemClock.elapsedRealtime() - coverWaitAt;
-        final boolean wait = title != null && art == null && lastShown != null && waited < COVER_WAIT;
+        final boolean waiting = title != null && art == null && waited < COVER_WAIT;   // cover may still arrive in a moment
+        final boolean wait = waiting && lastShown != null && song != null && song.equals(shownSong);   // same song only: never old song's cover
         ui.removeCallbacks(coverWaitOver);
-        if (wait) ui.postDelayed(coverWaitOver, COVER_WAIT - waited + 50);
-        String stamp = main + "\n" + sub + "\n" + playing + "\n" + srcKey + "\n" + artGen + "\n" + (title == null) + wait;
+        if (waiting) ui.postDelayed(coverWaitOver, COVER_WAIT - waited + 50);
+        String stamp = main + "\n" + sub + "\n" + playing + "\n" + srcKey + "\n" + artGen + "\n" + (title == null) + wait + waiting;
         if (stamp.equals(shownStamp)) return;
         shownStamp = stamp;
         titleTv.setText(main);
@@ -4863,13 +5422,13 @@ public class MainActivity extends Activity {
         final Bitmap shown = art != null ? art : wait ? lastShown : placeholder(title, Ui.dp(320), forcedSource);
         final boolean real = wait ? realArt != null : art != null;
         lastShown = title == null ? null : shown;
+        shownSong = title == null ? null : song;
         artView.setImageBitmap(shown);
         // a real cover is a full square: it casts a shadow. A placeholder app icon has see-through corners and
         // would show the shadow as a box around it, so it gets none.
         artView.setElevation(real ? Ui.dp(10) : 0);
-        if (artView2 != null) artView2.setElevation(real ? Ui.dp(24) : 0);
-        if (artView3 != null) artView3.setElevation(real ? Ui.dp(24) : 0);
-        if (wait) {
+        // (on the music page the cover has no shadow: its row cut it off square, which looked like a dark box behind the round corners)
+        if (waiting) {
             // the home screen's colours wait for the cover too
         } else if (playing && title != null) {
             Bitmap big = shown;
@@ -4903,7 +5462,15 @@ public class MainActivity extends Activity {
             if (musicBg != null && !wait) { musicBg.mesh.setArt(title == null ? null : art != null ? art : nowArt); musicBg.invalidateSelf(); }
             artView2.setImageBitmap(shown);
             if (artView3 != null) artView3.setImageBitmap(shown);
-            if (title != null) loadLyrics(title, sub); else { lyricsKey = null; lyricsFoundFor = null; stickSong = null; if (lyricsView != null) lyricsView.setMessage("Lyrics will appear here when a song plays"); lyricsPending = false; }
+            if (title != null) loadLyrics(title, sub); else {
+                if (lyricsKey != null) Lyrics.cancel(lyricsKey);
+                lyricsKey = null; lyricsFoundFor = null; lyricsScriptKey = null;
+                lyTitle = null; lyArtist = null;
+                stickSong = null; stickSub = null; stickArt = null; stickUri = null;
+                sungLines = null;
+                if (lyricsView != null) lyricsView.setMessage("Lyrics will appear here when a song plays");
+                lyricsPending = false;
+            }
             if (!wait) {
                 realArt = title == null ? null : art;
                 realArtCatalogue = controller == null || isBt(controller) || !appArt;
@@ -4918,7 +5485,7 @@ public class MainActivity extends Activity {
                 else try { src = String.valueOf(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(p, 0))); } catch (Exception ignored) {}
             }
             sourceTv2.setText(title == null ? "Now Playing" : (src.isEmpty() ? "Now Playing" : src));
-            if (title == null) { progress2.set(0); timeRow2.setVisibility(View.INVISIBLE); }
+            if (title == null) { progress2.set(0); progress2.setEnabled(false); elapsed2.setText(NO_POS); total2.setText(NO_LENGTH); }
         }
     }
 
@@ -4928,7 +5495,7 @@ public class MainActivity extends Activity {
      * Bluetooth sends no position: then it's counted here from play / pause.
      */
     private long livePosition() {
-        boolean btSource = btTitle != null && (controller == null || isBt(controller));
+        boolean btSource = controller != null ? isBt(controller) : (btTitle != null || btPlaying);
         if (btSource) {
             long p = btPosMs + (btPlaying ? SystemClock.elapsedRealtime() - btPosAt : 0);
             return btDur > 0 ? Math.max(0, Math.min(p, btDur)) : Math.max(0, p);
@@ -4950,23 +5517,33 @@ public class MainActivity extends Activity {
 
     private final Runnable progressLoop = new Runnable() {
         @Override public void run() {
+            if (gone) return;
             long dur = 0, pos = 0;
             btCatchUp(false);
             if (btTitle == null && stashTitle != null && audio != null && (controller == null || isBt(controller))
-                    && audio.isMusicActive()) {          // the phone plays again, unannounced: its last song is back
+                    && btAudioState != 11 && !unitAppPlaying() && audio.isMusicActive()
+                    && (bt.streaming() || onlyPhoneSounds())) {          // the phone plays again, unannounced: its last song is back
                 setBtPlaying(true);
                 repickSource();
             }
-            boolean btSource = btTitle != null && (controller == null || isBt(controller));
+            boolean btSource = controller != null ? isBt(controller) : (btTitle != null || btPlaying);
             if (btSource && audio != null) {
-                // Bluetooth doesn't always announce play / pause: trust whether sound is actually coming out
-                boolean active = audio.isMusicActive();
-                if (active != btPlaying) { setBtPlaying(active); refreshMusic(); }
+                // Bluetooth doesn't always announce play / pause: use the A2DP state when we heard it, else whether
+                // sound is actually coming out and no app on the unit is the one playing.
+                boolean sound = audio.isMusicActive();
+                boolean appPlays = unitAppPlaying();
+                boolean phoneSound = sound && !appPlays && (bt.streaming() || onlyPhoneSounds());
+                if (!appPlays && btAudioState == 10 && !btPlaying) { setBtPlaying(true); repickSource(); }
+                else if (btPlaying && (btAudioState == 11 || (!appPlays && !sound))) { setBtPlaying(false); repickSource(); }
+                else if (!appPlays && btAudioState == -1 && !btPlaying && phoneSound && !navVoiceWindow()) {
+                    setBtPlaying(true);
+                    repickSource();
+                }
             }
             if (btSource) {
-                dur = btDur;   // song length from iTunes / Deezer; position counted here (this unit's Bluetooth sends neither)
-                pos = btPosMs + (btPlaying ? SystemClock.elapsedRealtime() - btPosAt : 0);
-                if (isBt(controller)) {               // some phones / firmware do send them: then they win
+                dur = btTitle != null ? btDur : 0;   // song length from iTunes / Deezer; position counted here (this unit's Bluetooth sends neither)
+                pos = btTitle != null ? btPosMs + (btPlaying ? SystemClock.elapsedRealtime() - btPosAt : 0) : 0;
+                if (btTitle != null && isBt(controller)) {               // some phones / firmware do send them: then they win
                     MediaMetadata m = controller.getMetadata();
                     PlaybackState s = controller.getPlaybackState();
                     long md = m == null ? 0 : m.getLong(MediaMetadata.METADATA_KEY_DURATION);
@@ -5000,11 +5577,11 @@ public class MainActivity extends Activity {
             total1.setText(show ? "-" + MusicUi.time(dur - pos) : clock ? "--:--" : "");
             if (progress2 != null) {
                 progress2.set(fr);
-                elapsed2.setText(show || clock ? MusicUi.time(pos) : "");
-                total2.setText(show ? "-" + MusicUi.time(dur - pos) : clock ? "--:--" : "");
-                timeRow2.setVisibility(show || clock ? View.VISIBLE : View.INVISIBLE);
+                elapsed2.setText(show || clock ? MusicUi.time(pos) : NO_POS);
+                total2.setText(show ? "-" + MusicUi.time(dur - pos) : NO_LENGTH);
+                progress2.setEnabled(show);                 // nothing to jump in without a length
             }
-            if (resumed) ui.postDelayed(this, 1000);
+            if (!gone) ui.postDelayed(this, 1000);
         }
     };
 
@@ -5052,7 +5629,7 @@ public class MainActivity extends Activity {
         if (banner != null) banner.wallpaper(target);
         wallKey = key;
         pendingArt = art;
-        if (rainGL != null && rainGL.getVisibility() == View.VISIBLE) rainGL.background(target);
+        wallpaperShown();
     }
 
     /** Cover shown when a song has no artwork: the bundled music-placeholder.png. */
@@ -5099,15 +5676,21 @@ public class MainActivity extends Activity {
 
     void media(int which) {
         // nothing chosen yet and a phone is on Bluetooth: Bluetooth comes first
-        boolean btSource = (controller == null && (btTitle != null || btPhoneConnected())) || isBt(controller);
+        boolean btSource = isBt(controller)
+                || (controller == null && (btTitle != null || btPlaying || (btPhoneConnected() && !unitAppPlaying())));
         if (btSource) {
             if (which == 0) { if (!bt.press(BtMusic.PREV)) tw.btPrev(); }
             else if (which == 2) { if (!bt.press(BtMusic.NEXT)) tw.btNext(); }
             else {
-                if (!btPlaying) acquireBtAudio();
-                if (!bt.press(btPlaying ? BtMusic.PAUSE : BtMusic.PLAY)) tw.btPlay();
-                setBtPlaying(!btPlaying);
-                refreshMusic();
+                boolean was = btPlaying;
+                if (!was) acquireBtAudio();
+                boolean ok = bt.press(was ? BtMusic.PAUSE : BtMusic.PLAY);
+                if (!ok) ok = tw.btPlay();
+                if (ok) {
+                    setBtPlaying(!was);
+                    if (btAudioState != -1) btAudioState = was ? 11 : 10;
+                    refreshMusic();
+                }
             }
             return;
         }
@@ -5147,30 +5730,69 @@ public class MainActivity extends Activity {
         if (i != null) { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i); }
     }
 
-    /** Thin rounded progress bar. */
+    /** Thin rounded progress bar (Music page matches Screen Saver's 6.5dp track + 8.75dp thumb). It glides, never jumps. */
     static final class ProgressLine extends View {
         interface Seek { void to(float f); }
         Seek seek;
+        boolean saverStyle;
+        float insetL, insetR;                       // saverStyle: dp left free beside the track
+        View zoomView;                              // what grows while dragged (the glass capsule around it); null = the line itself
+        private boolean dragging, drawn;
+        private float f;
+        private final Motion.Ease shown = new Motion.Ease(), grow = new Motion.Ease();
+        private final RectF rect = new RectF();
+        private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), fg = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        ProgressLine(Context c) { super(c); }
+
+        void set(float v) { if (!dragging && Math.abs(v - f) > 0.001f) { f = v; invalidate(); } }
+
         @Override public boolean onTouchEvent(android.view.MotionEvent e) {
-            if (seek == null) return false;
+            if (seek == null || (!isEnabled() && !dragging)) return false;
             int act = e.getActionMasked();
-            if (act == android.view.MotionEvent.ACTION_DOWN) { getParent().requestDisallowInterceptTouchEvent(true); Ui.zoom(this, true, 1.07f); }
-            if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) Ui.zoom(this, false, 1f);
-            float fr = Math.max(0f, Math.min(1f, e.getX() / getWidth()));
-            if (act == android.view.MotionEvent.ACTION_DOWN || act == android.view.MotionEvent.ACTION_MOVE) { f = fr; invalidate(); }
+            if (act == android.view.MotionEvent.ACTION_DOWN) {
+                getParent().requestDisallowInterceptTouchEvent(true);
+                dragging = true;
+                Ui.grab(this, zoomView, true, zoomView != null ? 1.06f : saverStyle ? 1.035f : 1.05f);
+            }
+            float x0 = Ui.dp(insetL), x1 = getWidth() - Ui.dp(insetR);
+            float fr = Math.max(0f, Math.min(1f, (e.getX() - x0) / Math.max(1f, x1 - x0)));
+            if (act == android.view.MotionEvent.ACTION_DOWN || act == android.view.MotionEvent.ACTION_MOVE) f = fr;
+            if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+                dragging = false;
+                Ui.grab(this, zoomView, false, 1f);
+            }
+            invalidate();
             if (act == android.view.MotionEvent.ACTION_UP) seek.to(fr);
             return true;
         }
-        private float f;
-        private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), fg = new Paint(Paint.ANTI_ALIAS_FLAG);
-        ProgressLine(Context c) { super(c); bg.setColor(0x40FFFFFF); fg.setColor(0xFFFFFFFF); }
-        void set(float v) { if (Math.abs(v - f) > 0.001f) { f = v; invalidate(); } }
+
         @Override protected void onDraw(Canvas c) {
-            bg.setColor(Theme.track());
-            fg.setColor(Theme.text());
-            float top = getPaddingTop(), h = getHeight() - getPaddingTop() - getPaddingBottom(), r = h / 2f;
-            c.drawRoundRect(new RectF(0, top, getWidth(), top + h), r, r, bg);
-            if (f > 0) c.drawRoundRect(new RectF(0, top, Math.max(h, getWidth() * f), top + h), r, r, fg);
+            shown.to = Math.max(0f, Math.min(1f, f));
+            if (!drawn) { shown.snap(shown.to); drawn = true; }
+            grow.to = dragging ? 1f : 0f;
+            boolean more = shown.step(dragging ? 38f : 11f);
+            more |= grow.step(20f);
+            if (more) postInvalidateOnAnimation();
+            float l = Ui.dp(insetL), w = getWidth() - l - Ui.dp(insetR), cy, t;
+            if (saverStyle) {
+                cy = MusicUi.track(rect, l, l + w, getHeight(), Ui.dp(6.5f), Ui.dp(9.5f), grow.v);
+                bg.setColor(0x40FFFFFF);
+                fg.setColor(Motion.mix(0xF2FFFFFF, 0xFFFFFFFF, grow.v));
+            } else {
+                float thin = getHeight() - getPaddingTop() - getPaddingBottom();
+                cy = MusicUi.track(rect, l, l + w, getHeight(), thin, thin * 1.4f, grow.v);
+                bg.setColor(Theme.track());
+                fg.setColor(Theme.text());
+            }
+            t = rect.height();
+            c.drawRoundRect(rect, t / 2f, t / 2f, bg);
+            float x = l + w * shown.v;
+            if (shown.v > 0f) {
+                rect.right = Math.max(l + t, x);
+                c.drawRoundRect(rect, t / 2f, t / 2f, fg);
+            }
+            if (saverStyle) MusicUi.thumb(c, fg, x, cy, t);
         }
     }
 }

@@ -27,6 +27,11 @@
     <!-- equalizer / bass boost / surround on the sound output -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
+    <!-- package visibility for Android 11+: the projection buttons check for Open Headunit -->
+    <queries>
+        <package android:name="com.andrerinas.headunitrevived" />
+    </queries>
+
     <!-- this label is what Android's own install screen shows; the app icon keeps the short name below -->
     <application
         android:label="iPad Theme by Gearware Auto"

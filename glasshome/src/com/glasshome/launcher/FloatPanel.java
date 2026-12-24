@@ -128,7 +128,12 @@ final class FloatPanel {
         art = new ImageView(ctx);
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
         round(art, Ui.dp(12));
+        android.graphics.drawable.GradientDrawable artBg = new android.graphics.drawable.GradientDrawable();
+        artBg.setColor(0);
+        artBg.setCornerRadius(Ui.dp(12));
+        art.setBackground(artBg);
         art.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { host.openMusic(); } });
+        Ui.pressable(art);
         top.addView(art, new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(64)));
         LinearLayout words = new LinearLayout(ctx);
         words.setOrientation(LinearLayout.VERTICAL);
@@ -186,6 +191,7 @@ final class FloatPanel {
         mini.addView(miniArt, mal);
         mini.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setSmall(false); } });
         mini.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { hide(); return true; } });
+        Ui.pressable(mini, 0.96f);
         root.addView(mini, new FrameLayout.LayoutParams(-1, -1));
 
         lp = new WindowManager.LayoutParams(
@@ -328,6 +334,11 @@ final class FloatPanel {
         @Override public void setPressed(boolean pr) { super.setPressed(pr); invalidate(); }
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), gw = Ui.dp(6), gh = Ui.dp(isPressed() ? 90 : 64);
+            if (isPressed()) {
+                float ggw = gw * 2.6f;
+                p.setColor(0x38FFFFFF);
+                c.drawRoundRect(new RectF((w - ggw) / 2f, (h - gh) / 2f - Ui.dp(8), (w + ggw) / 2f, (h + gh) / 2f + Ui.dp(8)), ggw / 2, ggw / 2, p);
+            }
             p.setColor(isPressed() ? 0xFFFFFFFF : 0x99FFFFFF);
             c.drawRoundRect(new RectF((w - gw) / 2f, (h - gh) / 2f, (w + gw) / 2f, (h + gh) / 2f), gw / 2, gw / 2, p);
         }
