@@ -8,6 +8,12 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## 2.0
+
+- Lighter weather effects: rain, hail, storms and snow run smoother, also on units with 1 GB of RAM.
+- Rain and Thunderstorm now show when you pick them; one tap on the weather brings back the real one.
+- Small fixes.
+
 ## 1.9.4
 
 - Small updates to the weather.

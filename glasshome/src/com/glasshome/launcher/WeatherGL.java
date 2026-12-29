@@ -152,10 +152,10 @@ final class WeatherGL extends SurfaceView implements SurfaceHolder.Callback {
         final Surface st = surface;
         final Thread old = before;
         thread = new Thread(new Runnable() { @Override public void run() {
+            RainGL.foreground();
             if (old != null) try { old.join(4000); } catch (InterruptedException ignored) {}
             if (mine()) loop(st);
         } }, "weather-fx");
-        thread.setPriority(Thread.NORM_PRIORITY - 1);
         thread.start();
     }
 
@@ -192,7 +192,7 @@ final class WeatherGL extends SurfaceView implements SurfaceHolder.Callback {
             if (!eglUp(st)) { fail("egl 0x" + Integer.toHexString(EGL14.eglGetError()), null); return; }
             setup();
             strength = targetStrength;
-            if (RainGL.smallGpu() && scaleStep == 0) {                  // the car's GPU: starts light
+            if ((RainGL.smallGpu() || RainGL.lowRam(getContext())) && scaleStep == 0) {                  // the car's GPU: starts light
                 scaleStep = 1;
                 post(new Runnable() { @Override public void run() { setDrawScale(SCALES[1]); } });
             }
@@ -463,7 +463,7 @@ final class WeatherGL extends SurfaceView implements SurfaceHolder.Callback {
         fallT = (fallT + dt * (!live ? 1f : snow ? 0.75f + 0.55f * strength : 0.70f + 0.60f * strength)) % 3600f;
         GLES20.glUniform1f(loc(prog, "uTime"), fallT);
         GLES20.glUniform1f(loc(prog, "uFade"), fade);
-        GLES20.glUniform1f(loc(prog, "uSkip"), !live ? (snow ? 0.22f : 0f) : snow ? 0.78f - 0.68f * strength : 0.80f - 0.42f * strength);
+        GLES20.glUniform1f(loc(prog, "uSkip"), !live ? (snow ? 0.22f : 0f) : snow ? 0.78f - 0.68f * strength : 0.86f - 0.29f * strength);
         if (snow) GLES20.glUniform1f(loc(prog, "uSizeK"), live ? 0.82f + 0.36f * strength : 1f);
         else GLES20.glUniform1f(loc(prog, "uLenK"), live ? 0.65f + 0.75f * strength : 1f);
         GLES20.glUniform1f(loc(prog, "uQual"), saving ? Math.min(quality, 0.45f) : quality);

@@ -51,7 +51,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
 
     static final class Opts {
         float minR = 20, maxR = 50;
-        int maxDrops = 550;                     // (900 in the demo; the car's A7 cores and 1 GB: fewer at once)
+        int maxDrops = 300;                     // (900 in the demo; every drop is drawn over the ones below it, which costs a small GPU most)
         float rainChance = 0.35f, rainLimit = 6;
         float dropletsRate = 50, dropletsMin = 3, dropletsMax = 5.5f;
         float dropletsCleaningRadiusMultiplier = 0.28f;
@@ -114,7 +114,8 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
             o.rainChance = 0.36f + 0.05f * k; o.dropletsRate = 62 + 16 * k; o.dropletsMin = 3f; o.dropletsMax = 5.5f;
             o.trailRate = 1.9f + 0.4f * k; sa = 1.10f + 0.16f * k;
         }
-        if (scene) { o.rainLimit = Math.max(o.rainLimit, 4); o.dropletsRate *= 1.12f; o.trailRate *= 1.08f; }
+        if (scene) o.rainLimit = Math.max(o.rainLimit, 4);
+        o.rainChance *= 0.62f; o.dropletsRate *= 0.65f; o.trailRate *= 0.70f;       // a third fewer runs and drops than it once had
         target = o;
         targetStreak = sa;
     }
@@ -201,7 +202,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
     private boolean rest(long now) {
         if (!scene || !shown) return false;
         if (colorMatrix != seenTint || base != seenBase) { seenTint = colorMatrix; seenBase = base; movedAt = now; }
-        boolean calm = glassDry && wet <= 0f && enter >= 1f && artMix <= 0f && pendingArt == null && !struck
+        boolean calm = fallWant == 0 && fallN == 0 && glassDry && wet <= 0f && enter >= 1f && artMix <= 0f && pendingArt == null && !struck
                 && targetSky.empty() && sky.empty() && now - movedAt > 400;
         if (calm && !settled) {
             android.util.Log.i(TAG, "rain effect: clear, resting");
@@ -268,7 +269,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
     private final ArrayList<Drop> pool = new ArrayList<>();   // drops that ran off are reused: no GC pauses
 
     private Drop createDrop() {
-        if (drops.size() >= opts.maxDrops * areaMultiplier) return null;
+        if (drops.size() >= opts.maxDrops * areaMultiplier * (small ? 0.7f : 1f)) return null;
         if (pool.isEmpty()) return new Drop();
         Drop d = pool.remove(pool.size() - 1);
         d.x = d.y = d.r = d.spreadX = d.spreadY = d.momentum = d.momentumX = d.lastSpawn = d.nextSpawn = d.shrink = 0;
@@ -378,7 +379,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
             boolean check = (moved || drop.isNew) && !drop.killed;
             drop.isNew = false;
             if (check) {
-                int end = Math.min(drops.size(), i + 45);       // (70 in the demo: the nearest neighbours are enough)
+                int end = Math.min(drops.size(), i + 30);       // (70 in the demo: the nearest neighbours are enough)
                 for (int j = i + 1; j < end; j++) {
                     Drop d2 = drops.get(j);
                     if (drop != d2 && drop.r > d2.r && drop.parent != d2 && d2.parent != drop && !d2.killed) {
@@ -443,6 +444,8 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
     /** Something busy is on screen (the music page with its lyrics): the rain steps down to 24 fps to leave room. */
     void busyUi(boolean busy) { uiBusy = busy; }
     private volatile boolean uiBusy;
+    private boolean glassTurn;
+    private float glassDt, glassStep;
     private int sw, sh;
     private final Context ctx;
     /** Called on the UI thread if the GPU can't do it. */
@@ -490,7 +493,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     /** With the wallpaper itself in the picture it has the screen's own size (up to 1280 wide); wet glass alone is soft anyway. */
-    private float scale(int w) { return scene ? Math.min(1f, 1280f / w) : SCALE; }
+    private float scale(int w) { return scene ? Math.min(1f, (lowRam(ctx) ? 960f : 1280f) / w) : SCALE; }
 
     @Override protected void onSizeChanged(int w, int hh, int ow, int oh) {
         super.onSizeChanged(w, hh, ow, oh);
@@ -530,12 +533,18 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
         final Surface st = surface;
         final Thread old = before;
         thread = new Thread(new Runnable() { @Override public void run() {
+            foreground();
             if (old != null) try { old.join(4000); } catch (InterruptedException ignored) {}
             if (mine()) loop(st);
         } }, "rain-effect");
-        thread.setPriority(Thread.NORM_PRIORITY - 1);
         thread.start();
     }
+
+    /**
+     * A little behind the screen's own thread, but not "background": Java's NORM_PRIORITY - 1 means that on Android, and there every
+     * sleep takes 40 ms longer than asked. The rain ran at 12 to 15 frames a second for that reason alone.
+     */
+    static void foreground() { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT + 2); }
 
     /** False as soon as this thread has been told to stop, also when another has already been started after it. */
     private boolean mine() { return running && thread == Thread.currentThread(); }
@@ -588,6 +597,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
                 Bitmap b = pendingBg;
                 if (b != null) { pendingBg = null; loadBackground(b); }
                 if (scene) stepSky(dt);
+                if (asleep(now)) { SystemClock.sleep(120); frames = 0; simNs = drawNs = swapNs = 0; statAt = now; continue; }
                 if (rest(now)) {
                     frames = 0; simNs = drawNs = swapNs = 0; statAt = now;
                     SystemClock.sleep(80);
@@ -604,9 +614,16 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
                 if (bgReady) {
                     long t0 = System.nanoTime();
                     // Codrops steps in 60ths of a second (at most 1.1 per step); we draw 30 a second: two steps each
-                    float ts = Math.min(2.2f, dt * 60f);
-                    int steps = ts > 1.1f ? 2 : 1;
-                    if (!glassDry && !still) for (int i = 0; i < steps; i++) updateDrops(ts / steps);
+                    // The water on the glass creeps: on a small GPU it moves on in every second picture only, the falling rain in every one.
+                    glassDt += dt;
+                    glassTurn = !small || !shown || wet < 1f || !glassTurn;
+                    if (glassTurn) {
+                        float ts = Math.min(small ? 5f : 2.2f, glassDt * 60f);
+                        int steps = small ? Math.max(1, Math.round(ts / 1.6f)) : ts > 1.1f ? 2 : 1;
+                        if (!glassDry && !still) for (int i = 0; i < steps; i++) updateDrops(ts / steps);
+                        glassStep = glassDt;
+                        glassDt = 0f;
+                    }
                     lastDt = dt;
                     long t1 = System.nanoTime();
                     frame(true);
@@ -640,18 +657,18 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
                     frameMs = 42; streakQ = 0.6f;
                     if (scene && !lowSky) { lowSky = true; free(skyT); skyT = skyTarget(); skyAcc = 1f; }
                     android.util.Log.i(TAG, "rain effect: busy, 24 fps, 2 streak layers");
-                } else if (busy > 36 && frameMs == 42 && streakQ > 0.25f) {
+                } else if (busy > 36 && frameMs >= 42 && streakQ > 0.25f) {
                     streakQ = 0.2f;
                     android.util.Log.i(TAG, "rain effect: busy, 1 streak layer");
-                } else if (busy < 18 && frameMs == 42 && streakQ <= 0.25f) {
+                } else if (busy < 18 && frameMs >= 42 && streakQ <= 0.25f) {
                     streakQ = 0.6f;
-                } else if (busy < 18 && frameMs == 42) {
+                } else if (busy < 18 && frameMs == 42 && !small) {
                     frameMs = 33; streakQ = 1f;
                     android.util.Log.i(TAG, "rain effect: recovered, 30 fps");
                 }
                 int every = uiBusy ? Math.max(frameMs, 42) : frameMs;
                 if (scene) {
-                    if (glassDry && wet <= 0f && enter >= 1f && artMix <= 0f && !struck) every = Math.max(every, sky.star > 0.05f && frameMs == 33 ? 42 : 83);   // clouds alone drift a pixel at a time: 12 fps look the same
+                    if (glassDry && wet <= 0f && enter >= 1f && artMix <= 0f && !struck && fallWant == 0 && fallN == 0) every = Math.max(every, sky.star > 0.05f && frameMs == 33 ? 42 : 83);   // clouds alone drift a pixel at a time: 12 fps look the same
                     else if (glassDry) every = Math.max(every, frameMs == 33 ? 42 : 66);   // clouds and stars: 24 fps, less on a busy unit
                     if (saving) every = Math.max(every, 66);
                     if (still && artMix <= 0f) every = 400;
@@ -768,6 +785,9 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
             "varying vec2 vUV; uniform sampler2D uA, uB, uOver, uWetT; uniform float uMix, uWet, uEnter, uBase;\n" +
             "uniform mat4 uCM; uniform vec3 uCO;\n" +
             "void main(){\n" +
+            " if (uWet > 0.999) {\n" +                                       // all of it behind wet glass (nearly always in rain): one picture is enough
+            "  gl_FragColor = vec4(clamp((uCM * vec4(texture2D(uWetT, vUV).rgb, 1.0)).rgb + uCO, 0.0, 1.0), 1.0); return;\n" +
+            " }\n" +
             " vec2 a = vec2(vUV.x, 1.0 - vUV.y);\n" +                        // (the picture's top row is first)
             " vec3 col = texture2D(uA, a).rgb;\n" +
             " if (uMix > 0.0) col = mix(col, texture2D(uB, a).rgb, uMix);\n" +
@@ -963,12 +983,27 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
         String r = String.valueOf(GLES20.glGetString(GLES20.GL_RENDERER));
         return r.contains("Mali-T") || r.contains("Mali-4") || r.contains("PowerVR") || r.contains("Adreno (TM) 3");
     }
+    /** 1 GB units (1.5 GB and less): the same light start, whatever their GPU is called. */
+    static boolean lowRam(Context c) {
+        if (lowRam == null) {
+            android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
+            android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) am.getMemoryInfo(m);
+            // ... or a GPU of that kind, as far as it was seen the last time
+            lowRam = am != null && (am.isLowRamDevice() || m.totalMem < 1_600_000_000L) || c.getSharedPreferences("weather-gpu", Context.MODE_PRIVATE).getBoolean("small", false);
+        }
+        return lowRam;
+    }
+    private static volatile Boolean lowRam;
     private boolean small, lowSky;
 
     /** Compiling takes this GPU a moment: whoever waits for this thread to end (the screen's own!) is let go between two programs. */
     private boolean setup() throws java.io.IOException {
-        small = smallGpu();
+        boolean weak = smallGpu();
+        if (weak && !lowRam(ctx)) ctx.getSharedPreferences("weather-gpu", Context.MODE_PRIVATE).edit().putBoolean("small", true).apply();
+        small = weak || lowRam(ctx);
         lowSky = small;
+        if (small) { frameMs = 50; streakQ = Math.min(streakQ, 0.6f); }        // 20 steady frames look smoother than 30 that stumble
         pDrop = program(VS_SPRITE, FS_DROP);
         pClear = program(VS_SPRITE, FS_CLEAR);
         pWipe = program(VS_SPRITE, FS_WIPE);
@@ -984,12 +1019,14 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
             life.setup();
             if (!mine()) return false;
             pOut = program(VS_QUAD, FS_OUT);
+            pFall = program(VS_SPRITE, FS_FALL);
             if (!mine()) return false;
             texNoise = noiseTexture();
         }
         quadBuf = buffer(new float[]{-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1});
         quadFlipBuf = buffer(new float[]{-1, -1, 0, 1, 1, -1, 1, 1, -1, 1, 0, 0, 1, 1, 1, 0});
         sprites = floats(FLOATS * 6 * MAX_SPRITES);
+        sv = new float[FLOATS * 6 * MAX_SPRITES];
         texColor = asset("rain/drop-color.png");
         texAlpha = asset("rain/drop-alpha.png");
         sizeTargets();
@@ -1020,8 +1057,8 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
     private void sizeTargets() {
         free(droplets); free(liquid); free(mistT);
         h = W * sh / (float) sw;
-        rw = scene ? Math.max(16, sw / 2) : sw;                       // all but the last pass: 640x360 is plenty for this GPU
-        rh = scene ? Math.max(16, sh / 2) : sh;
+        rw = scene ? Math.max(16, small ? 480 : sw / 2) : sw;                       // all but the last pass: 640x360 is plenty for this GPU
+        rh = scene ? Math.max(16, small ? 480 * sh / sw : sh / 2) : sh;
         droplets = target(rw, rh);
         liquid = target(rw, rh);
         mistT = target(Math.max(8, rw / 2), Math.max(8, rh / 2));   // mist is soft: half size is plenty
@@ -1089,7 +1126,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
         wet = clamp(wet + (glassDry ? -dt : dt) / 1.6f);
         if (enter < 1f) enter = Math.min(1f, enter + dt / 1.1f);
         skyAcc += dt;
-        if (bgReady && skyAcc < (strike || wet < 1f || artMix > 0f ? 0f : 0.10f)) return;   // behind wet glass 10 times a second is enough
+        if (bgReady && skyAcc < (strike ? (small ? 0.12f : 0f) : small && wet <= 0f && enter >= 1f && artMix <= 0f ? 0.12f : wet < 1f || artMix > 0f ? 0f : small ? 0.25f : 0.10f)) return;   // behind wet glass 10 times a second is enough
         skyAcc = 0f;
         drawSky();
         bgReady = true;
@@ -1278,6 +1315,111 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
         drawQuad(quadBuf, true);
     }
 
+    // ---- what falls, drawn into this same picture: on a small GPU anything that moves in front of the icons makes the whole
+    // window be drawn again, icons, cards and Dock, which costs more than all of the weather behind them
+
+    /** kind: {@link WeatherNow#RAIN}, SNOW or NONE; count at once; lean in degrees; size 1 = as on Home. Any thread. */
+    void falling(int kind, int count, float size, float lean) {
+        fallKind = kind; fallWant = kind == WeatherNow.NONE ? 0 : Math.min(MAX_FALL, count); fallSize = size; fallLean = lean;
+    }
+    private static final int MAX_FALL = 80, FN = 6;
+    private volatile int fallKind, fallWant;
+    private volatile float fallSize = 1f, fallLean;
+    private final float[] fall = new float[MAX_FALL * FN];          // x, y, speed, width, length, brightness (points of a 1280 window)
+    private int fallN, falls;                                        // GL thread: how many are in the air, and what
+    private float leanNow, fallClock;
+    private int pFall;
+
+    /** Drops and flakes without a hard edge; u across, v along (1 = the leading end). */
+    private static final String FS_FALL =
+            "precision mediump float; varying vec2 vUV; varying float vSize; uniform float uSnow, uFlash;\n" +
+            "void main(){\n" +
+            " float d = (vUV.x - 0.5) * 2.0, s = 1.0 - vUV.y;\n" +
+            " float rain = smoothstep(0.0, 0.12, s) * (1.0 - s) * (1.35 - 0.5 * s) * exp(-d * d * 4.5) * (1.0 - d * d);\n" +
+            " vec2 q = (vUV - 0.5) * 2.0;\n" +
+            " float snow = 1.0 - smoothstep(0.25, 1.0, length(q));\n" +
+            " float a = clamp(mix(rain, snow, uSnow) * vSize * (1.0 + 0.9 * uFlash), 0.0, 1.0);\n" +
+            " gl_FragColor = vec4(mix(vec3(0.86, 0.90, 0.94), vec3(0.95, 0.97, 1.0), uSnow) * a, a); }";
+
+    private void seed(int i, boolean anywhere) {
+        int j = i * FN;
+        boolean snow = falls == WeatherNow.SNOW;
+        float n = random(), k = n * n;                                // most of them far away
+        fall[j] = random(-0.14f, 1.14f) * W;
+        fall[j + 1] = anywhere ? random(h * 1.1f) : -random(0.05f, 0.25f) * h;
+        fall[j + 2] = snow ? 46 + 80 * k + random(24) : (620 + 1150 * k + random(160)) * (0.72f + 0.28f * fallSize);
+        fall[j + 3] = snow ? 3.2f + 7f * k + random(1.5f) : (1.5f + 1.5f * k + random(0.4f)) * (0.6f + 0.4f * fallSize);
+        fall[j + 4] = snow ? fall[j + 3] : fall[j + 2] * random(0.019f, 0.032f);
+        fall[j + 5] = snow ? random(0.45f, 0.85f) * (1f - 0.35f * k) : 0.30f + 0.30f * k + random(0.24f);
+    }
+
+    /** Over everything, at the screen's own size: small quads, next to nothing for the GPU. */
+    private void drawFalling() {
+        int want = still ? 0 : fallWant, kind = fallKind;
+        if (kind != falls && fallN == 0) falls = kind;
+        if (kind != falls) want = 0;                                  // (rain ends before snow begins)
+        if (fallN == 0 && want == 0) return;
+        if (fallN < want) { boolean first = fallN == 0 && !fallSeen; while (fallN < want) seed(fallN++, first); fallSeen = true; }
+        boolean snow = falls == WeatherNow.SNOW;
+        float dt = Math.min(0.1f, lastDt), dim = boltDim();
+        fallClock += dt;
+        float gust = 0.55f + 0.30f * (float) Math.sin(fallClock * 0.17f) + 0.15f * (float) Math.sin(fallClock * 0.61f + 1.3f);
+        leanNow += (fallLean * gust - leanNow) * Math.min(1f, dt * 1.5f);
+        float tan = (float) Math.tan(Math.toRadians(leanNow));
+        sn = 0;
+        int drawn = 0;
+        for (int i = 0; i < fallN; i++) {
+            int j = i * FN;
+            fall[j + 1] += fall[j + 2] * dt;
+            fall[j] -= fall[j + 2] * dt * tan;
+            if (snow) fall[j] += (float) Math.sin(fallClock * 0.9f + i * 1.7f) * 14f * dt;
+            float len = fall[j + 4], hw = snow ? fall[j + 3] : fall[j + 3] * 0.5f + 0.35f, x = fall[j], y = fall[j + 1];
+            if (y - len > h * 1.04f) {
+                if (i >= want) {                                      // fewer now: this one was the last in its place
+                    fallN--;
+                    System.arraycopy(fall, fallN * FN, fall, j, FN);
+                    i--;
+                    continue;
+                }
+                seed(i, false);
+                continue;
+            }
+            float a = fall[j + 5] * (snow ? 1f : 0.80f + 0.35f * (1f - y / h)) * dim;
+            float dx = snow ? 0f : len * tan, top = snow ? y - hw : y - len, low = snow ? y + hw : y;
+            corner(x - hw, low, 0, 1, a); corner(x + hw, low, 1, 1, a); corner(x - hw + dx, top, 0, 0, a);
+            corner(x + hw, low, 1, 1, a); corner(x + hw + dx, top, 1, 0, a); corner(x - hw + dx, top, 0, 0, a);
+            drawn++;
+        }
+        if (fallN == 0) { fallSeen = false; return; }
+        if (drawn == 0) return;
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        GLES20.glUseProgram(pFall);
+        GLES20.glUniform1f(loc(pFall, "uSnow"), snow ? 1f : 0f);
+        GLES20.glUniform1f(loc(pFall, "uFlash"), snow ? 0f : flash());
+        drawSprites(pFall, drawn);
+        GLES20.glDisable(GLES20.GL_BLEND);
+    }
+    private boolean fallSeen;
+
+    // ---- only what is looked at is drawn
+
+    /** Another page is in front of Home: the weather behind it stands still until it is back. */
+    void quiet(boolean q) { if (q != quiet) { quiet = q; quietAt = SystemClock.uptimeMillis(); } }
+    private volatile boolean quiet;
+    private volatile long quietAt;
+    private Sky quietSky;
+    private float[] quietTint;
+
+    /** GL thread: true while nothing has to be drawn because another page is in front. A change still gets its few seconds. */
+    private boolean asleep(long now) {
+        if (!quiet || !shown) return false;
+        if (targetSky != quietSky || colorMatrix != quietTint || pendingArt != null || artMix > 0f) {
+            quietSky = targetSky; quietTint = colorMatrix; quietAt = now;
+        }
+        return now - quietAt > 2500;
+    }
+
     /** The last pass, onto the screen. */
     private void finish() {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
@@ -1289,6 +1431,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
             life.lightning(bolt, sw / (float) Math.max(1, sh), 0.60f * boltDim() * wet, clouds);
             GLES20.glDisable(GLES20.GL_BLEND);
         }
+        drawFalling();
     }
 
     private int texture(Bitmap b) {
@@ -1396,7 +1539,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
         Opts o = opts;
         if (show) timeAcc += lastDt;
         GLES20.glDisable(GLES20.GL_DEPTH_TEST);
-        if (glassDry) { if (show) finish(); return; }
+        if (glassDry || show && !glassTurn) { if (show) finish(); return; }
         GLES20.glEnable(GLES20.GL_BLEND);
         // the droplets canvas: new droplets (source-over), wiped where drops moved (destination-out)
         bind(droplets);
@@ -1405,7 +1548,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
             fill(0, 0, 0, cleaning > 0 ? 0.05f : 0.012f);
         }
         if (nNewDroplets > 0) {
-            sprites.clear();
+            sn = 0;
             newDroplets.flip();
             for (int i = 0; i < nNewDroplets; i++) {
                 float x = newDroplets.get(), y = newDroplets.get(), r = newDroplets.get();
@@ -1418,7 +1561,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
             nNewDroplets = 0;
         }
         if (nClears > 0) {
-            sprites.clear();
+            sn = 0;
             clears.flip();
             for (int i = 0; i < nClears; i++) {
                 float x = clears.get(), y = clears.get(), r = clears.get();
@@ -1432,7 +1575,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
         }
         // the mist: fogs back up over about 3.5 s, wiped where the few trail drops ran
         bind(mistT);
-        mistAcc += lastDt / 3.5f;
+        mistAcc += (show ? glassStep : lastDt) / 3.5f;
         if (mistAcc >= 2f / 255f) {
             float add = (float) Math.floor(mistAcc * 255f / 2f) * 2f / 255f;
             mistAcc -= add;
@@ -1440,7 +1583,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
             fill(0, 0, 0, add);
         }
         if (nWipes > 0) {
-            sprites.clear();
+            sn = 0;
             wipes.flip();
             for (int i = 0; i < nWipes; i++) {
                 float x = wipes.get(), y = wipes.get(), r = wipes.get();
@@ -1461,7 +1604,7 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
         drawQuad(quadBuf, true);
         GLES20.glEnable(GLES20.GL_BLEND);
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
-        sprites.clear();
+        sn = 0;
         int n = 0;
         for (Drop d : drops) {
             if (n >= MAX_SPRITES) break;
@@ -1540,14 +1683,20 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
 
     // ---- sprites (canvas coordinates: y down; the pictures' top row at the top)
 
+    private float[] sv;                              // the corners of this batch, handed to GL in one go (one by one costs the A7 dearly)
+    private int sn;
+
+    private void corner(float x, float y, float u, float v, float d) {
+        float[] f = sv;
+        int i = sn;
+        f[i] = x; f[i + 1] = y; f[i + 2] = u; f[i + 3] = v; f[i + 4] = d;
+        sn = i + 5;
+    }
+
     private void quad(float l, float t, float r, float b, float depth) {
-        FloatBuffer f = sprites;
-        f.put(l).put(b).put(0).put(1).put(depth);
-        f.put(r).put(b).put(1).put(1).put(depth);
-        f.put(l).put(t).put(0).put(0).put(depth);
-        f.put(r).put(b).put(1).put(1).put(depth);
-        f.put(r).put(t).put(1).put(0).put(depth);
-        f.put(l).put(t).put(0).put(0).put(depth);
+        if (sn + 30 > sv.length) return;
+        corner(l, b, 0, 1, depth); corner(r, b, 1, 1, depth); corner(l, t, 0, 0, depth);
+        corner(r, b, 1, 1, depth); corner(r, t, 1, 0, depth); corner(l, t, 0, 0, depth);
     }
 
     /** drawDrop(): the drop picture, 1 x 1.5 of its radius, widened by its spread. */
@@ -1568,6 +1717,8 @@ final class RainGL extends SurfaceView implements SurfaceHolder.Callback {
         GLES20.glUniform2f(loc(prog, "uView"), W, h);
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
         int stride = FLOATS * 4;
+        sprites.clear();
+        sprites.put(sv, 0, Math.min(sv.length, count * 6 * FLOATS));
         sprites.position(0);
         GLES20.glVertexAttribPointer(A_POS, 2, GLES20.GL_FLOAT, false, stride, sprites);
         GLES20.glEnableVertexAttribArray(A_POS);

@@ -215,6 +215,11 @@ final class SaverWeather {
     /** One falling layer at most: the old one fades out completely before another kind may start. */
     private void fall(int kind, Look l, boolean saving) {
         float strength = l.strength;
+        if (RainGL.lowRam(ctx)) {                                        // 1 GB units: one picture instead of a second one on top of the clock
+            glass.falling(frozen ? WeatherNow.NONE : kind, kind == WeatherNow.SNOW ? 20 + Math.round(24 * strength) : 14 + Math.round(30 * strength),
+                    l.drizzle ? 0.62f : l.storm ? 1.15f : 1f, kind == WeatherNow.SNOW ? 4f : l.storm ? 15f : 3f + 7f * strength);
+            return;
+        }
         if (falling != null) {
             if (fallingKind == kind) {
                 falling.setStrength(strength);
@@ -257,6 +262,7 @@ final class SaverWeather {
     void freeze(boolean f) {
         frozen = f;
         if (falling != null) falling.setPaused(f);
+        else if (RainGL.lowRam(ctx)) update();
     }
 
     /** Night dim or the theme's brightness changed. */

@@ -10,6 +10,7 @@ import android.net.NetworkInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.view.WindowManager;
@@ -35,6 +36,9 @@ import java.util.concurrent.TimeUnit;
  * The unit itself remembers whether it was already counted today, this week, this month or ever, so the server only
  * has to add one to a few totals. Personal details never go through here: those need a yes first (see {@link Stats}).
  *
+ * <p>While the unit is on and online it also says "one unit is on" every five minutes ({@link #beat}), so the units that
+ * are on right now can be counted. That message holds one yes or no: is the theme in front, or another app such as Maps.
+ *
  * <p>Can be switched off in Updates. Runs only in the shared build, and only when a server address was packaged.
  */
 final class Ping {
@@ -45,6 +49,8 @@ final class Ping {
     private static final long FIRST_MS = 90_000, RETRY_MS = 10 * 60_000, AGAIN_MS = 6 * 3600_000;
     /** Coming back from another app within this time is the same visit. */
     private static final long VISIT_MS = 10 * 60_000;
+    /** "I am on": the first a minute after opening, then every five. The panel counts the messages of five minutes. */
+    private static final long BEAT_MS = 5 * 60_000, BEAT_FIRST_MS = 60_000, BEAT_REFUSED_MS = 60 * 60_000;
     private static final int MAX_OPENS = 200;
 
     private static final Handler UI = new Handler(Looper.getMainLooper());
@@ -68,6 +74,44 @@ final class Ping {
         }
     };
 
+    private static boolean beating;          // main thread only
+    private static final Runnable beat = new Runnable() {
+        @Override public void run() {
+            if (!on()) { UI.postDelayed(this, BEAT_MS); return; }      // the screen is off: nothing is sent, only looked at again
+            final boolean theme = front;
+            WORK.execute(new Runnable() {
+                @Override public void run() {
+                    final long next = say(theme);
+                    UI.post(new Runnable() { @Override public void run() { UI.postDelayed(beat, next); } });
+                }
+            });
+        }
+    };
+
+    /** Main thread. In front, or behind another app on a unit that is in use. */
+    private static boolean on() {
+        if (front) return true;
+        PowerManager pm = (PowerManager) app.getSystemService(Context.POWER_SERVICE);
+        return pm != null && pm.isInteractive();
+    }
+
+    /** Background thread: "one unit is on". Returns how long to wait before the next. */
+    private static long say(boolean theme) {
+        try {
+            if (prefs().getBoolean(OFF, false) || !ThemeMode.isActive(app)) return BEAT_MS;
+            if (!theme && !HomeApp.isOurs(app)) return BEAT_MS;          // left for another launcher: not using the theme
+            String origin = Stats.readOrigin(app.getAssets());
+            if (origin == null || !(shared() || origin.startsWith("http://127.0.0.1:"))) return BEAT_REFUSED_MS;
+            if (!online()) return BEAT_FIRST_MS;                          // waiting for Wi-Fi or the phone's hotspot
+            long from = SystemClock.uptimeMillis();
+            int code = send(origin, "/v1/online", new JSONObject().put("front", theme).toString().getBytes(StandardCharsets.UTF_8));
+            // counted from when it was sent: a slow connection must not stretch the five minutes
+            return code == 200 || code == 429 || code >= 500 ? Math.max(1000, BEAT_MS - (SystemClock.uptimeMillis() - from)) : BEAT_REFUSED_MS;
+        } catch (Exception e) {
+            return BEAT_MS;
+        }
+    }
+
     private Ping() {}
 
     static void resume(Context c) {
@@ -82,6 +126,10 @@ final class Ping {
             });
         }
         later(FIRST_MS);
+        if (!beating) {                       // once for as long as the app lives; it goes on behind Maps
+            beating = true;
+            UI.postDelayed(beat, BEAT_FIRST_MS);
+        }
     }
 
     static void pause() {
@@ -130,7 +178,7 @@ final class Ping {
             String from = !ever || version.equals(was) ? null : was.isEmpty() ? "unknown" : was;
             byte[] body = report(opens, from, !ever, week != p.getLong(WEEK, -1),
                     !month.equals(p.getString(MONTH, ""))).toString().getBytes(StandardCharsets.UTF_8);
-            if (!send(origin, body)) return RETRY_MS;
+            if (send(origin, "/v1/ping", body) != 200) return RETRY_MS;
             p.edit().putString(DAY, day).putLong(WEEK, week).putString(MONTH, month).putBoolean(EVER, true).putString(VERSION, version)
                     .putInt(OPENS, Math.max(0, p.getInt(OPENS, 0) - opens)).commit();
             return AGAIN_MS;
@@ -158,7 +206,7 @@ final class Ping {
         return app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
     }
 
-    /** Everything that is sent. Keep PRIVACY.md and mailbox/src/ping.ts in step with it. */
+    /** Everything that is sent once a day. Keep PRIVACY.md and mailbox/src/ping.ts in step with it. */
     private static JSONObject report(int opens, String from, boolean first, boolean week, boolean month) throws Exception {
         PackageInfo version = version();
         DisplayMetrics screen = new DisplayMetrics();
@@ -181,8 +229,8 @@ final class Ping {
         return clean.isEmpty() ? "unknown" : clean.substring(0, Math.min(40, clean.length()));
     }
 
-    private static boolean send(String origin, byte[] body) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(origin + "/v1/ping").openConnection();
+    private static int send(String origin, String path, byte[] body) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(origin + path).openConnection();
         try {
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
@@ -193,7 +241,7 @@ final class Ping {
             c.setDoOutput(true);
             c.setFixedLengthStreamingMode(body.length);
             try (OutputStream out = c.getOutputStream()) { out.write(body); }
-            return c.getResponseCode() == 200;
+            return c.getResponseCode();
         } finally {
             c.disconnect();
         }

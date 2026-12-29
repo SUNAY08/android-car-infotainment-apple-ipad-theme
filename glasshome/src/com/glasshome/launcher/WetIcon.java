@@ -100,7 +100,7 @@ runs[i] = new float[]{(nRuns == 1 ? 0.22f + 0.56f * r.nextFloat() : 0.18f + 0.46
     private static int in(int[] src, int s, int x, int y) { return x < 0 || y < 0 || x >= s || y >= s || (src[y * s + x] >>> 24) < 128 ? 0 : 1; }
 
     private static void beads(Water w, int[] src, float[] a, float[] cr, float[] cg, float[] cb, float[] gl, float amount, Random r) {
-        int s = w.size, max = Math.round(200 + 170 * amount), n = 0;
+        int s = w.size, max = Math.round(100 + 85 * amount), n = 0;
         float[] bx = new float[max], by = new float[max], br = new float[max];
         float big = s * (0.030f + 0.020f * amount);
         for (int k = 0; k < max * 5 && n < max; k++) {

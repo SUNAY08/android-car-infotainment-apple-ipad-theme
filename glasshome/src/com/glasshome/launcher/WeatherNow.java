@@ -92,6 +92,8 @@ final class WeatherNow {
         return current();
     }
 
+    static boolean previewing() { return preview != null; }
+
     // main-thread listeners: the running Screen Saver follows weather updates live
     private static final List<Runnable> listeners = new ArrayList<>();
 

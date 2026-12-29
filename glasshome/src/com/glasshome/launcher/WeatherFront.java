@@ -70,9 +70,104 @@ final class WeatherFront extends View {
         this.back = back;
         this.root = root;
         back.front = this;
+        light = RainGL.lowRam(c);
         setClickable(false);
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+
+    // ------------------------------------------------------------ 1 GB units
+
+    /**
+     * Drawing here means drawing the whole window again: 30 times a second that took half of a small GPU, for a few drops.
+     * So on such a unit nothing here runs all the time. The rain falls in {@link RainGL}'s picture, the water on the icons
+     * stands, and every now and then one drop splashes on one icon: only that small spot is drawn again.
+     */
+    private final boolean light;
+    private boolean quiet, ticking;
+    private long nextSplash;
+    private int spot = -1;
+    private final RectF spotRect = new RectF();
+    private float lit;
+
+    /** Another page than Home is in front: no splashes, no lightning on its icons. */
+    void quiet(boolean q) { quiet = q; lastScan = 0; tickSoon(0); }
+
+    /** Shown again after something covered the whole screen. */
+    void wake() { lastScan = 0; invalidate(); tickSoon(0); }
+
+    private final Runnable tick = new Runnable() { @Override public void run() { ticking = false; tickLight(); } };
+    private void tickSoon(long ms) {
+        if (!light) return;
+        removeCallbacks(tick);
+        ticking = true;
+        postDelayed(tick, ms);
+    }
+
+    private void tickLight() {
+        if (!isShown() || getWindowVisibility() != VISIBLE || getWidth() <= 0) return;      // (started again when it is back)
+        long now = SystemClock.uptimeMillis();
+        int mode = back.mode();
+        boolean raining = mode == WeatherLayer.RAIN || mode == WeatherLayer.DRIZZLE || mode == WeatherLayer.STORM;
+        if ((raining || wetness > 0f) && now - lastScan > 900) { scan(); lastScan = now; }
+        boolean water = soak(raining);
+        float flash = raining && mode == WeatherLayer.STORM && !quiet ? Math.min(1f, back.bolt.level()) : 0f;
+        flash = flash > 0.45f ? 1f : flash > 0.12f ? 0.4f : 0f;                              // in steps: on, afterglow, off
+        if (flash != lit) { lit = flash; nearest(); }
+        if (raining && !quiet && parts.isEmpty() && now >= nextSplash && !icons.isEmpty() && now - movedAt > 700) {
+            nextSplash = now + (long) ((mode == WeatherLayer.DRIZZLE ? 2800 : mode == WeatherLayer.STORM ? 2000 : 1900 - 700 * back.level()) * (0.6f + 0.8f * rnd.nextFloat()));
+            RectF r = icons.get(rnd.nextInt(icons.size()));
+            float x = r.left + r.width() * (0.12f + rnd.nextFloat() * 0.76f), top = iconTop(r, x);
+            if (onScreen(r) && !Float.isNaN(top)) {
+                if (back.hail() && rnd.nextFloat() < 0.6f) part(x, top - Ui.dp(26), 0, Ui.dp(560), 0, 0.42f, PELLET, top);
+                else splash(x, top);
+                spotRect.set(x - Ui.dp(34), top - Ui.dp(36), x + Ui.dp(34), top + Ui.dp(26));
+                lastFrame = now;
+            }
+        }
+        boolean busy = !parts.isEmpty();
+        if (busy) invalidate((int) spotRect.left, (int) spotRect.top, (int) spotRect.right, (int) spotRect.bottom);
+        if (busy) tickSoon(50);
+        else if (raining && mode == WeatherLayer.STORM && !quiet) tickSoon(90);              // (lightning can strike at any moment)
+        else if (raining || water) tickSoon(!raining ? 250 : wetness < 1f || making || !gate ? 120 : 300);
+    }
+
+    /** Lightning shows in the water of the three icons nearest to it, not on all of them. */
+    private final int[] near = {-1, -1, -1};
+    private void nearest() {
+        float x = back.bolt.x * getWidth();
+        if (lit >= 1f || near[0] < 0) {
+            for (int k = 0; k < 3; k++) {
+                near[k] = -1;
+                float best = Float.MAX_VALUE;
+                for (int i = 0; i < icons.size(); i++) {
+                    if (i == near[0] && k > 0 || i == near[1] && k > 1) continue;
+                    RectF r = icons.get(i);
+                    float dx = r.centerX() - x, dy = r.top * 0.7f, d = dx * dx + dy * dy;
+                    if (onScreen(r) && d < best) { best = d; near[k] = i; }
+                }
+            }
+        }
+        for (int k : near) if (k >= 0 && k < icons.size()) { RectF r = icons.get(k); invalidate((int) r.left, (int) r.top, (int) r.right + 1, (int) r.bottom + 1); }
+    }
+
+    private void drawLight(Canvas c) {
+        long now = SystemClock.uptimeMillis();
+        if (lit > 0f) for (int k : near) {
+            Wet x = k >= 0 && k < views.size() ? water.get(views.get(k)) : null;
+            if (x == null || x.glint == null) continue;
+            RectF r = icons.get(k);
+            float s = Math.min(r.width(), r.height()), l = (r.left + r.right - s) / 2f, t = (r.top + r.bottom - s) / 2f;
+            bmp.setColorFilter(null);
+            bmp.setAlpha(Math.round(255 * lit * wetness));
+            dst.set(l, t, l + s, t + s);
+            c.drawBitmap(x.glint, null, dst, bmp);
+            bmp.setAlpha(255);
+        }
+        if (parts.isEmpty()) return;
+        float dt = Math.min(0.08f, (now - lastFrame) / 1000f);
+        lastFrame = now;
+        step(c, dt);
     }
 
     /** The weather changed: start clean (old snow melts away). */
@@ -84,6 +179,7 @@ final class WeatherFront extends View {
         caps = new float[0];
         lastScan = 0;
         invalidate();
+        tickSoon(0);
     }
 
     @Override public boolean onTouchEvent(android.view.MotionEvent e) { return false; }
@@ -92,7 +188,7 @@ final class WeatherFront extends View {
     @Override protected void onWindowVisibilityChanged(int v) {
         super.onWindowVisibilityChanged(v);
         lastFrame = 0;
-        if (v == VISIBLE) { lastScan = 0; invalidate(); }
+        if (v == VISIBLE) { lastScan = 0; invalidate(); tickSoon(0); }
     }
 
     // ------------------------------------------------------------ where the icons are
@@ -141,6 +237,7 @@ final class WeatherFront extends View {
     @Override protected void onDraw(Canvas c) {
         int mode = back.mode();
         float w = getWidth(), h = getHeight();
+        if (light) { drawLight(c); return; }
         if (w <= 0 || !isShown() || getWindowVisibility() != VISIBLE) return;
         boolean raining = mode == WeatherLayer.RAIN || mode == WeatherLayer.DRIZZLE || mode == WeatherLayer.STORM;
         if (soak(raining) && !raining) {                               // it stopped: the icons dry within half a minute
@@ -154,9 +251,9 @@ final class WeatherFront extends View {
         if (mode != WeatherLayer.SNOW && now - lastScan > 500) { scan(); lastScan = now; }
 
         switch (mode) {
-            case WeatherLayer.RAIN: falling(c, dt, w, h, Math.round(20 + 40 * back.level()), 1f); rain(c, dt, 2.8f * back.level(), false); break;
-            case WeatherLayer.DRIZZLE: falling(c, dt, w, h, Math.round(14 + 22 * back.level()), 0.62f); rain(c, dt, 0.9f * back.level(), false); break;
-            case WeatherLayer.STORM: if (back.hail()) hail(c, dt); else { falling(c, dt, w, h, Math.round(48 + 16 * back.level()), 1.15f); rain(c, dt, 3.4f * back.level(), true); }
+            case WeatherLayer.RAIN: falling(c, dt, w, h, Math.round(14 + 28 * back.level()), 1f); rain(c, dt, 1.4f * back.level(), false); break;
+            case WeatherLayer.DRIZZLE: falling(c, dt, w, h, Math.round(10 + 15 * back.level()), 0.62f); rain(c, dt, 0.5f * back.level(), false); break;
+            case WeatherLayer.STORM: if (back.hail()) hail(c, dt); else { falling(c, dt, w, h, Math.round(34 + 11 * back.level()), 1.15f); rain(c, dt, 1.7f * back.level(), true); }
                 lightning(c); break;
             case WeatherLayer.SNOW: snowFall(c, dt, w, h); break;
             case WeatherLayer.FOG: fog(c, w, h, now); steam(c, w, h); break;
@@ -164,7 +261,7 @@ final class WeatherFront extends View {
         }
         if (mode == WeatherLayer.FOG) postInvalidateDelayed(50);          // fog drifts slowly: 20 fps is smooth enough
         else if (mode == WeatherLayer.CLOUDS) postInvalidateDelayed(33);  // slow drift: 30 fps is plenty
-        else if (fallingRain || mode == WeatherLayer.SNOW) postInvalidateDelayed(33);   // rain and snow: 30 fps, leaves the UI thread room
+        else if (fallingRain || mode == WeatherLayer.SNOW) postInvalidateDelayed(RainGL.lowRam(getContext()) ? 42 : 33);   // rain and snow: 30 fps, leaves the UI thread room
         else postInvalidateOnAnimation();
     }
 
@@ -441,11 +538,11 @@ final class WeatherFront extends View {
 
     private void hail(Canvas c, float dt) {
         for (RectF r : icons) {
-            if (!onScreen(r) || rnd.nextFloat() > 1.6f * dt) continue;
+            if (!onScreen(r) || rnd.nextFloat() > 0.6f * dt) continue;
             float x = r.left + r.width() * (0.08f + rnd.nextFloat() * 0.84f);
             float top = iconTop(r, x);
             if (Float.isNaN(top)) continue;
-            part(x, top - Ui.dp(90), (rnd.nextFloat() - 0.5f) * Ui.dp(40), Ui.dp(700), 0, 1.6f, PELLET, top);
+            part(x, top - Ui.dp(90), (rnd.nextFloat() - 0.5f) * Ui.dp(40), Ui.dp(700), 0, 0.9f, PELLET, top);
         }
         step(c, dt);
     }
@@ -686,7 +783,7 @@ final class WeatherFront extends View {
         return Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888);
     }
 
-    private final Paint light = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Paint glow = new Paint(Paint.FILTER_BITMAP_FLAG);
 
     /** A strike doesn't paint the icons white: it flashes up in the water on them, and the near ones catch more of it. */
     private void lightning(Canvas c) {
@@ -700,8 +797,8 @@ final class WeatherFront extends View {
             float dx = from - (l + s / 2f), dy = -getHeight() * 0.15f - t, d = Math.max(1f, (float) Math.sqrt(dx * dx + dy * dy));
             float near = 1f / (1f + d * d / (getWidth() * getWidth() * 0.16f));
             dst.set(l, t, l + s, t + s);
-            light.setColor(Math.round(255 * on * (0.05f + 0.16f * near)) << 24 | 0xDCE4FF);
-            c.drawBitmap(shape(Math.max(1, Math.round(s))), null, dst, light);
+            glow.setColor(Math.round(255 * on * (0.05f + 0.16f * near)) << 24 | 0xDCE4FF);
+            c.drawBitmap(shape(Math.max(1, Math.round(s))), null, dst, glow);
             Wet x = i < views.size() ? water.get(views.get(i)) : null;
             if (x != null && x.glint != null) {
                 bmp.setColorFilter(null);

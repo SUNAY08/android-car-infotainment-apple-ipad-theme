@@ -14,7 +14,9 @@ Once a day, while the theme is open and online, the unit sends:
 - once after an update: the version it had before
 - the car brand picked in the app (and for Honda the model), or that none was picked
 
-**There is no ID, name, account, location or anything about what you do.** The server adds each value to a separate daily total, together with the country, then discards the request. It does not store the IP address, which Cloudflare, who runs the server, needs to deliver any request. Totals cannot be traced back to a unit, so there is nothing to look up or delete. They help decide which units and Android versions to support.
+While the unit is on and online, it also says so every five minutes, so that the number of units that are on right now can be counted. This message holds one yes or no: whether the theme is in front, or another app such as Maps. The server only adds one to a total for that minute, and deletes these totals after two days.
+
+**There is no ID, name, account, location or anything about what you do.** The server adds each daily value to a separate total, together with the country, then discards the request. It does not store the IP address, which Cloudflare, who runs the server, needs to deliver any request. Totals cannot be traced back to a unit, so there is nothing to look up or delete. They help decide which units and Android versions to support.
 
 ## Other connections
 

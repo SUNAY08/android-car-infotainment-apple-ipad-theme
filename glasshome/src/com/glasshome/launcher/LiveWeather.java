@@ -53,7 +53,9 @@ final class LiveWeather {
                 default: cloud(c, s, t, 0.05f, 0.12f, 0.92f);
             }
             c.restore();
-            if (isShown() && getWindowVisibility() == VISIBLE) postInvalidateDelayed(66);
+            // 1 GB units: with the weather itself on the screen this small icon rests, or the whole screen is put together again 15 times a second for it
+            boolean rests = RainGL.lowRam(getContext()) && glyph != Glyphs.SUN && glyph != Glyphs.MOON;
+            if (!rests && isShown() && getWindowVisibility() == VISIBLE) postInvalidateDelayed(66);
         }
 
         @Override protected void onWindowVisibilityChanged(int v) {

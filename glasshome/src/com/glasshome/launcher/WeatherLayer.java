@@ -87,15 +87,27 @@ final class WeatherLayer extends View {
     boolean hail() { return hail; }
     WeatherFront front;
 
-    private static final int[] DEMO = {3, 4, 5, 96, 71, 45, 0, 1};    // clouds, rain, storm, hail, snow, fog, clear, sun
+    /** Weather codes as Open-Meteo sends them: anything else falls back to clouds. */
+    private static final int[] DEMO = {3, 63, 95, 96, 73, 45, 0, 1};
     private static final String[] DEMO_NAMES = {"Clouds", "Rain", "Thunderstorm", "Hail storm", "Snow", "Fog", "Clear night", "Sun"};
     private int demo = -1;
 
-    /** Long-press on the weather: step through every effect, to see how each looks. Real weather returns on the next update. */
+    /**
+     * Long-press on the weather: step through every effect, to see how each looks. After the last one, or with a tap, the
+     * real weather is back; it also returns by itself with the next update. null = real weather now.
+     */
     String demoNext() {
-        demo = (demo + 1) % DEMO.length;
+        if (++demo >= DEMO.length) { demoEnd(); return null; }
         set(DEMO[demo], DEMO[demo] != 0);
         return DEMO_NAMES[demo];
+    }
+
+    boolean demoing() { return demo >= 0 && WeatherNow.previewing(); }
+
+    /** Back to the real weather, at once. */
+    void demoEnd() {
+        demo = -1;
+        set(WeatherNow.preview(null));
     }
 
     /** The live sky behind the window ({@link RainGL}) shows all of this already: nothing to draw here. */

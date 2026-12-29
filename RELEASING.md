@@ -4,6 +4,8 @@
 
 **1.9.4 and newer: run `deploy-mailbox.command` before publishing.** The app now also sends the version it was updated from. A mailbox without that change refuses the whole count.
 
+**2.0 and newer: the same again.** The app also says "I am on" every five minutes (panel: Online now). Without the newest mailbox nobody is shown there; everything else still works.
+
 1. Use the Mac with the existing signing setup, SDK, JDK, Python 3 and `shasum`. Confirm the clock and time zone. Preserve the previous signed public APK for testing (`python3 -B tests/updates.py save-baseline` once, before overwriting `release/`).
 2. Bump `VERSION` (for example `1.6`). Add a matching `## 1.6` section to `CHANGELOG.md` with one to five short plain-English `- ` bullets, each at most 120 characters. The first five become the in-app notes.
 3. Run `./build.sh` and `./build-release.sh` from the project root. The first is personal. The second builds clean signed copies and generates `release/update.json` from the launcher APK. If a step fails, stop. Never publish stale outputs.

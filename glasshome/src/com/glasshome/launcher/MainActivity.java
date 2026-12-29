@@ -242,6 +242,7 @@ public class MainActivity extends Activity {
         };
         g.onSettled = new Runnable() { @Override public void run() { if (rainGL == g) updateRain(); } };
         root.addView(g, 1, new FrameLayout.LayoutParams(-1, -1));
+        g.quiet(home != null && home.getVisibility() != View.VISIBLE);
         if (weatherLayer != null) g.bolt = weatherLayer.bolt;
     }
 
@@ -262,6 +263,12 @@ public class MainActivity extends Activity {
             rainGL.pace(pm != null && pm.isPowerSaveMode(), false);
             rainGL.look(l.sky());
             if (l.falls == WeatherNow.RAIN) rainGL.setupScene(l.strength, l.drizzle, l.storm); else rainGL.dry();
+            if (RainGL.lowRam(this)) {                          // 1 GB units: it falls in the picture behind the icons, not in front of them
+                int falls = l.falls;
+                float s = l.strength;
+                rainGL.falling(falls, falls == WeatherNow.SNOW ? 16 + Math.round(16 * s) : l.drizzle ? 10 + Math.round(15 * s) : l.storm ? 34 + Math.round(11 * s) : 14 + Math.round(28 * s),
+                        l.drizzle ? 0.62f : l.storm ? 1.15f : 1f, falls == WeatherNow.SNOW ? 4f : l.storm ? 15f : 3f + 7f * s);
+            }
             if (pic != liveArt) rainGL.scene(liveArt = pic);
             rainGL.cover(wall.getVisibility() == View.VISIBLE ? wallCover() : null);
         } else wall.setVisibility(View.VISIBLE);
@@ -331,7 +338,7 @@ public class MainActivity extends Activity {
         weatherPaused = p;
         updateRain();
         if (weatherLayer != null) weatherLayer.setPaused(p);
-        if (weatherFront != null) { weatherFront.setVisibility(p ? View.GONE : View.VISIBLE); if (!p) weatherFront.invalidate(); }
+        if (weatherFront != null) { weatherFront.setVisibility(p ? View.GONE : View.VISIBLE); if (!p) weatherFront.wake(); }
     }
     private View homeTop;
     private CoverFlow flow;
@@ -1850,6 +1857,8 @@ public class MainActivity extends Activity {
         }
         if (v != home) stopEditing();
         for (View x : new View[]{home, apps, phone.view, musicView, appearance.view, gallery.view, navScreen.view}) x.setVisibility(x == v ? View.VISIBLE : View.GONE);
+        if (rainGL != null) rainGL.quiet(v != home);                    // like a game: only what is looked at is drawn
+        if (weatherFront != null) weatherFront.quiet(v != home);
         if (rainGL != null) rainGL.busyUi(v == musicView);              // lyrics scrolling: the rain gives way a little
         if (liveWall && weatherLayer != null) updateRain();             // (it rests behind the music page)
         if (navScreen != null) navScreen.visible(v == navScreen.view);       // Google Maps in the box only on the nav page
@@ -2816,9 +2825,14 @@ public class MainActivity extends Activity {
         Ui.pressable(weather, 0.96f);
         weather.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View x) {
-                Toast.makeText(MainActivity.this, "Weather effect: " + weatherLayer.demoNext(), Toast.LENGTH_SHORT).show();
+                String effect = weatherLayer.demoNext();
+                if (effect == null) { realWeather(); return true; }
+                Toast.makeText(MainActivity.this, "Weather effect: " + effect + ". Tap for the real weather.", Toast.LENGTH_SHORT).show();
                 return true;
             }
+        });
+        weather.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View x) { if (weatherLayer.demoing()) { weatherLayer.demoEnd(); realWeather(); } }
         });
         // Wi-Fi / Bluetooth / brightness take exactly the room that's left (at most 568dp): the row can't run off the screen
         LinearLayout.LayoutParams cnl = new LinearLayout.LayoutParams(0, Ui.dp(66), 1);
@@ -5072,6 +5086,12 @@ public class MainActivity extends Activity {
         }
         showCondition(WeatherNow.preview(s));
         if (!testWx) fetchWeather();
+    }
+
+    /** An effect was only being looked at: the real weather is back on every screen. */
+    private void realWeather() {
+        showCondition(WeatherNow.current());
+        Toast.makeText(this, "Real weather", Toast.LENGTH_SHORT).show();
     }
 
     /** The home screen's weather icon, words and effects for this weather. */

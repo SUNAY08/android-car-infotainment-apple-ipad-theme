@@ -328,7 +328,7 @@ final class UpdateScreen {
 
         box.addView(hairline(), new LinearLayout.LayoutParams(-1, Ui.dp(1)));
 
-        box.addView(switchRow("Count this unit (daily, no ID)", Ping.enabled(a), new Toggle.Changed() {
+        box.addView(switchRow("Count this unit (no ID)", Ping.enabled(a), new Toggle.Changed() {
             @Override public void to(boolean on) { Ping.setEnabled(a, on); }
         }), new LinearLayout.LayoutParams(-1, -2));
 
