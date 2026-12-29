@@ -192,6 +192,7 @@ final class StandByGallery {
         panelRows.removeAllViews();
         for (final StandBy.Opt o : StandBy.options(index)) {
             if (StandBy.WX.equals(o.key)) { addWeatherRow(panelRows, o, index, false); continue; }
+            if (StandBy.NAV.equals(o.key)) { addNavRow(panelRows, o, index, false); continue; }
             LinearLayout r = new LinearLayout(a);
             r.setGravity(Gravity.CENTER_VERTICAL);
             TextView l = Ui.text(a, 16, Ui.WHITE, Ui.REG);
@@ -248,6 +249,45 @@ final class StandByGallery {
         if (wxNote == null) return;
         wxNote.setText(!StandBy.weatherOn(wxNoteStyle) ? "No weather animations" : !WeatherNow.usable() ? "Waiting for live weather"
                 : "Live  \u00B7  " + WeatherNow.label(WeatherNow.current().code));
+    }
+
+    /** "Navigation Information": the same kind of row as Weather Effects, one switch for every Screen Saver. */
+    private void addNavRow(LinearLayout parent, final StandBy.Opt o, final int st, boolean running) {
+        LinearLayout r = new LinearLayout(a);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout words = new LinearLayout(a);
+        words.setOrientation(LinearLayout.VERTICAL);
+        TextView l = Ui.text(a, 16, running ? 0xE6FFFFFF : Ui.WHITE, Ui.REG);
+        l.setText(o.label);
+        words.addView(l);
+        final TextView note = Ui.text(a, 13, 0x99FFFFFF, Ui.REG);
+        note.setSingleLine(true);
+        note.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        note.setText(navNote(st));
+        words.addView(note);
+        r.addView(words, MainActivity.lp(0, -2, 1));
+        Toggle t = new Toggle(a, StandBy.navOn(st), o.label).onChange(new Toggle.Changed() {
+            @Override public void to(boolean on) {
+                StandBy.set(st, o.key, on ? 1 : 0);
+                note.setText(navNote(st));
+                navChanged();
+            }
+        });
+        t.setPadding(Ui.dp(14), Ui.dp(7), 0, Ui.dp(7));
+        r.addView(t, MainActivity.sized(72, 48));
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+        rp.topMargin = Ui.dp(running ? 10 : 12);
+        parent.addView(r, rp);
+    }
+
+    private static String navNote(int st) {
+        return StandBy.navOn(st) ? "Next turn, while Maps is guiding" : "No directions on Screen Savers";
+    }
+
+    /** New directions, the end of the route, or the switch: still faces must not wait for their next second. */
+    void navChanged() {
+        if (fullFace != null) fullFace.invalidate();
+        if (preview != null) preview.invalidate();
     }
 
     /** Animates to the next / previous face: old one slides and fades out, new one glides in from the same side. */
@@ -784,6 +824,7 @@ final class StandByGallery {
         customRows.removeAllViews();
         for (final StandBy.Opt o : StandBy.options(st)) {
             if (StandBy.WX.equals(o.key)) { addWeatherRow(customRows, o, st, true); continue; }
+            if (StandBy.NAV.equals(o.key)) { addNavRow(customRows, o, st, true); continue; }
             LinearLayout r = new LinearLayout(a);
             r.setGravity(Gravity.CENTER_VERTICAL);
             TextView l = Ui.text(a, 16, 0xE6FFFFFF, Ui.REG);

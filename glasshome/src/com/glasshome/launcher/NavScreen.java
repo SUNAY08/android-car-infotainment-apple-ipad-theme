@@ -29,22 +29,22 @@ final class NavScreen {
     private final ImageView arrow, art;
     private final LaneStrip lanes;
     private final TextView limit;
-    private final TextView dist, road, speed, title, artist, sumTitle, sumSub, endBtn, whereBtn;
+    private final TextView dist, road, speed, title, artist, sumTitle, sumSub, sumNote, endBtn, whereBtn;
     private TextView idleNone, idleHow;
     private final MusicUi.PlayButton play;
     private boolean navigating;
-    private String googleEta, googleRest;
+    private String googleEta, googleTime, googleDist, googleDelay;
     private WhereTo whereTo;
 
-    // the turn distance counts down metre by metre (10 times a second) while a route is on
+    // the turn distance counts down metre by metre while a route is on; it wakes only when the next number is due
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!navigating) return;
             String d = NavHub.liveDistance();
             if (d != null && !d.contentEquals(dist.getText())) dist.setText(d);
             a.liveNavDist(d);
-            if (++laneTick % 4 == 0) refreshLanes();
-            dist.postDelayed(this, navPace());
+            lanesNow();
+            dist.postDelayed(this, navPace(NavHub.nextChange()));
         }
     };
 
@@ -84,9 +84,21 @@ final class NavScreen {
         st.setOrientation(LinearLayout.VERTICAL);
         summary.addView(st, MainActivity.lp(0, -2, 1));
         sumTitle = Ui.text(a, 20, Ui.WHITE, Ui.SEMI);
+        sumTitle.setSingleLine(true);
+        sumTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         st.addView(sumTitle);
-        sumSub = Ui.text(a, 15, Ui.DIM, Ui.REG);
-        st.addView(sumSub);
+        sumSub = Ui.text(a, 17, 0xE6FFFFFF, Ui.SEMI);
+        sumSub.setSingleLine(false);
+        sumSub.setMaxLines(2);
+        LinearLayout.LayoutParams ssl = new LinearLayout.LayoutParams(-1, -2);
+        ssl.topMargin = Ui.dp(2);
+        st.addView(sumSub, ssl);
+        sumNote = Ui.text(a, 12, 0x99EBEBF5, Ui.REG);
+        sumNote.setSingleLine(false);
+        sumNote.setMaxLines(2);
+        LinearLayout.LayoutParams snl = new LinearLayout.LayoutParams(-1, -2);
+        snl.topMargin = Ui.dp(2);
+        st.addView(sumNote, snl);
         endBtn = smallPill("End", 0xFFFF3B30);
         endBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { RouteHub.end(); } });
         summary.addView(endBtn);
@@ -152,40 +164,44 @@ final class NavScreen {
 
         turnCard = new LinearLayout(a);
         turnCard.setOrientation(LinearLayout.VERTICAL);
-        turnCard.setPadding(Ui.dp(24), Ui.dp(20), Ui.dp(24), Ui.dp(20));
-        right.addView(turnCard, MainActivity.lp(-1, 0, 1));
+        turnCard.setPadding(Ui.dp(18), Ui.dp(14), Ui.dp(18), Ui.dp(14));
+        // Compact guidance card: it takes only the height its text needs, leaving the bigger music player below.
+        right.addView(turnCard, new LinearLayout.LayoutParams(-1, -2));
         guiding = new LinearLayout(a);
         guiding.setOrientation(LinearLayout.VERTICAL);
-        turnCard.addView(guiding, new LinearLayout.LayoutParams(-1, -1));
+        turnCard.addView(guiding, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout row = new LinearLayout(a);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        guiding.addView(row, MainActivity.lp(-1, 0, 1));
+        guiding.addView(row, new LinearLayout.LayoutParams(-1, -2));
         arrow = new ImageView(a);
         arrow.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        row.addView(arrow, MainActivity.sized(118, 118));
-        dist = Ui.text(a, 52, Ui.WHITE, Ui.D_SEMI);
+        row.addView(arrow, MainActivity.sized(64, 64));
+        dist = Ui.text(a, 42, Ui.WHITE, Ui.D_SEMI);
         dist.setEllipsize(null);
         LinearLayout.LayoutParams dl = MainActivity.lp(0, -2, 1);
-        dl.leftMargin = Ui.dp(18);
+        dl.leftMargin = Ui.dp(14);
         row.addView(dist, dl);
         lanes = new LaneStrip(a);
         lanes.setVisibility(View.GONE);
-        LinearLayout.LayoutParams lnl = new LinearLayout.LayoutParams(-2, Ui.dp(52));
-        lnl.bottomMargin = Ui.dp(8);
+        LinearLayout.LayoutParams lnl = new LinearLayout.LayoutParams(-2, Ui.dp(40));
+        lnl.topMargin = Ui.dp(6);
         guiding.addView(lanes, lnl);
-        road = Ui.text(a, 24, Ui.WHITE, Ui.SEMI);
+        road = Ui.text(a, 20, Ui.WHITE, Ui.SEMI);
         road.setSingleLine(false);
-        road.setMaxLines(2);
-        guiding.addView(road, new LinearLayout.LayoutParams(-1, -2));
+        road.setMaxLines(3);
+        LinearLayout.LayoutParams rdl = new LinearLayout.LayoutParams(-1, -2);
+        rdl.topMargin = Ui.dp(4);
+        guiding.addView(road, rdl);
 
         idle = new LinearLayout(a);
         idle.setOrientation(LinearLayout.VERTICAL);
         idle.setGravity(Gravity.CENTER);
-        turnCard.addView(idle, new LinearLayout.LayoutParams(-1, -1));
-        idleNone = Ui.text(a, 26, Ui.WHITE, Ui.SEMI);
+        idle.setPadding(Ui.dp(8), Ui.dp(14), Ui.dp(8), Ui.dp(14));
+        turnCard.addView(idle, new LinearLayout.LayoutParams(-1, -2));
+        idleNone = Ui.text(a, 22, Ui.WHITE, Ui.SEMI);
         idleNone.setText("No Route");
         idle.addView(idleNone);
-        idleHow = Ui.text(a, 16, Ui.DIM, Ui.REG);
+        idleHow = Ui.text(a, 14, Ui.DIM, Ui.REG);
         idleHow.setSingleLine(false);
         idleHow.setGravity(Gravity.CENTER);
         idleHow.setText("Tap \u201CWhere to?\u201D on the map,\nor start a route in Google Maps.");
@@ -193,46 +209,77 @@ final class NavScreen {
         hl.topMargin = Ui.dp(8);
         idle.addView(idleHow, hl);
 
-        LinearLayout mus = a.card(LinearLayout.HORIZONTAL, 16);
-        mus.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, -2);
-        ml.topMargin = Ui.dp(14);
+        // Music gets the larger card under the compact turn card: cover, title, artist, controls and the unit volume.
+        LinearLayout mus = a.card(LinearLayout.VERTICAL, 18);
+        mus.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, 0, 1);
+        ml.topMargin = Ui.dp(12);
         right.addView(mus, ml);
+        LinearLayout mtop = new LinearLayout(a);
+        mtop.setOrientation(LinearLayout.HORIZONTAL);
+        mtop.setGravity(Gravity.CENTER_VERTICAL);
+        mtop.setClickable(true);
+        Ui.pressable(mtop, 0.985f);
+        mtop.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.showMusicScreen(); } });
+        mus.addView(mtop, new LinearLayout.LayoutParams(-1, -2));
         art = new ImageView(a);
         art.setContentDescription("Now Playing");
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
         art.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), Ui.dp(10)); }
+            @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), Ui.dp(14)); }
         });
         art.setClipToOutline(true);
-        android.graphics.drawable.GradientDrawable artPress = new android.graphics.drawable.GradientDrawable();
-        artPress.setColor(0);
-        artPress.setCornerRadius(Ui.dp(10));
-        art.setBackground(artPress);
-        art.setClickable(true);
-        Ui.pressable(art);
-        art.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.showMusicScreen(); } });
-        mus.addView(art, MainActivity.sized(64, 64));
+        mtop.addView(art, MainActivity.sized(96, 96));
         LinearLayout tx = new LinearLayout(a);
         tx.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams txl = MainActivity.lp(0, -2, 1);
-        txl.leftMargin = Ui.dp(14);
-        mus.addView(tx, txl);
-        title = Ui.text(a, 18, Ui.WHITE, Ui.SEMI);
-        tx.addView(title);
-        artist = Ui.text(a, 14, Ui.DIM, Ui.REG);
-        tx.addView(artist);
+        txl.leftMargin = Ui.dp(16);
+        mtop.addView(tx, txl);
+        TextView np = Ui.text(a, 11, 0x99EBEBF5, Ui.SEMI);
+        np.setText("NOW PLAYING");
+        np.setLetterSpacing(0.08f);
+        tx.addView(np);
+        title = Ui.text(a, 23, Ui.WHITE, Ui.SEMI);
+        title.setSingleLine(false);
+        title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams ttl = new LinearLayout.LayoutParams(-1, -2);
+        ttl.topMargin = Ui.dp(3);
+        tx.addView(title, ttl);
+        artist = Ui.text(a, 17, Ui.DIM, Ui.REG);
+        artist.setSingleLine(true);
+        artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams atl = new LinearLayout.LayoutParams(-1, -2);
+        atl.topMargin = Ui.dp(3);
+        tx.addView(artist, atl);
+        LinearLayout ctr = new LinearLayout(a);
+        ctr.setGravity(Gravity.CENTER);
         MusicUi.RoundGlyph prev = new MusicUi.RoundGlyph(a, Glyphs.PREV);
         play = new MusicUi.PlayButton(a);
         MusicUi.RoundGlyph next = new MusicUi.RoundGlyph(a, Glyphs.NEXT);
-        mus.addView(prev, MainActivity.sized(50, 50));
-        LinearLayout.LayoutParams pl = MainActivity.sized(58, 58);
-        pl.leftMargin = Ui.dp(8); pl.rightMargin = Ui.dp(8);
-        mus.addView(play, pl);
-        mus.addView(next, MainActivity.sized(50, 50));
+        LinearLayout.LayoutParams cpl = MainActivity.sized(52, 52);
+        ctr.addView(prev, cpl);
+        LinearLayout.LayoutParams pl = MainActivity.sized(60, 60);
+        pl.leftMargin = Ui.dp(14); pl.rightMargin = Ui.dp(14);
+        ctr.addView(play, pl);
+        ctr.addView(next, MainActivity.sized(52, 52));
+        LinearLayout.LayoutParams ctl = new LinearLayout.LayoutParams(-1, -2);
+        ctl.topMargin = Ui.dp(10);
+        mus.addView(ctr, ctl);
         prev.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.media(0); } });
         play.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.media(1); } });
         next.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { a.media(2); } });
+        // The same horizontal volume line as the Home card and the Dock: steps the unit's real media volume.
+        MusicUi.VolumeSlider vol = new MusicUi.VolumeSlider(a);
+        vol.horizontal = true;
+        vol.setListener(new MusicUi.VolumeSlider.Listener() {
+            @Override public void onLevel(float f) { a.navVolume(f); }
+            @Override public void onRelease() { a.volumeSliderReleased(); }
+        });
+        a.followVolume(vol);
+        LinearLayout.LayoutParams vpl = new LinearLayout.LayoutParams(-1, Ui.dp(38));
+        vpl.topMargin = Ui.dp(6);
+        mus.addView(vol, vpl);
 
         a.addDock(view, 1);
         RouteHub.listener = new RouteHub.Listener() {
@@ -255,6 +302,7 @@ final class NavScreen {
         @Override public void run() {
             dist.removeCallbacks(this);
             if (navigating || !RouteHub.active()) { if (own) { own = false; update(NavHub.current); } return; }
+            boolean fresh = !own;
             own = true;
             guiding.setVisibility(View.VISIBLE);
             idle.setVisibility(View.GONE);
@@ -267,15 +315,16 @@ final class NavScreen {
             String type = s == null ? "continue" : s.type, mod = s == null ? "straight" : s.modifier;
             String key = type + "|" + mod + "|" + (s == null ? 0 : s.exit);
             Bitmap b = icons.get(key);
-            if (b == null) { b = maneuver(type, mod, s == null ? 0 : s.exit, Ui.dp(118)); icons.put(key, b); }
-            arrow.setImageBitmap(b);
+            if (b == null) { b = maneuver(type, mod, s == null ? 0 : s.exit, Ui.dp(64)); icons.put(key, b); }
+            if (fresh || b != ownArrow) { ownArrow = b; arrow.setImageBitmap(b); }
             double m = s == null ? RouteHub.remainingM() : Math.max(0, s.at - RouteHub.doneM);
-            String d = m < 1000 ? Math.round(m / 5.0) * 5 + " m" : String.format(Locale.US, "%.1f km", m / 1000);
+            m = ownCount.step(m, NavHub.speedNow());
+            String d = m < 1000 ? Math.round(m) + " m" : String.format(Locale.US, "%.1f km", m / 1000);
             if (!d.contentEquals(dist.getText())) dist.setText(d);
             String say = s == null ? "Continue to " + RouteHub.dest.name : s.say();
             if (!say.contentEquals(road.getText())) road.setText(say);
-            refreshLanes();
-            dist.postDelayed(this, navPace());
+            lanesNow();
+            dist.postDelayed(this, navPace(ownCount.next()));
         }
     };
 
@@ -348,11 +397,21 @@ final class NavScreen {
 
     // ------------------------------------------------------------ lane guidance
 
-    private int laneTick;
+    private long lanesAt;
+    private final MetreCounter ownCount = new MetreCounter();
+    private Bitmap ownArrow;
 
-    /** Home only needs the distance about once a second. Ten times a second was waking the whole screen during a trip. */
-    private int navPace() {
-        return view.getVisibility() == View.VISIBLE && a.uiResumed() ? 400 : 1000;
+    /** The lanes change far less often than the metres. */
+    private void lanesNow() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lanesAt < 1500) return;
+        lanesAt = now;
+        refreshLanes();
+    }
+
+    /** On time for the next number while it can be seen, else once a second. A Screen Saver counts for itself. */
+    private long navPace(long next) {
+        return a.uiResumed() && !a.screensaverShowing() ? next : 1000;
     }
 
     /**
@@ -394,7 +453,7 @@ final class NavScreen {
             invalidate();
         }
 
-        private static final int CELL = 46;
+        private static final int CELL = 38;
 
         @Override protected void onMeasure(int ws, int hs) {
             setMeasuredDimension(Math.min(MeasureSpec.getSize(ws), Ui.dp(CELL) * lanes.length + Ui.dp(12)), MeasureSpec.getSize(hs));
@@ -458,32 +517,55 @@ final class NavScreen {
 
     /** The card on top of the map: Glass Home's route if there is one, else Google Maps' trip, else nothing. */
     private void refreshSummary() {
+        boolean traffic = Traffic.usable(a);
         if (RouteHub.dest != null) {
             summary.setVisibility(View.VISIBLE);
             endBtn.setVisibility(View.VISIBLE);
             whereBtn.setVisibility(View.GONE);
             sumTitle.setText(RouteHub.stop != null ? RouteHub.dest.name + "  \u00B7  via " + RouteHub.stop.name : RouteHub.dest.name);
-            if (navigating && googleEta != null) {
-                // Google is guiding (its turn card): show its time and distance too, so the two never disagree
-                sumSub.setText((googleRest == null ? "" : googleRest + "  \u00B7  ") + "arrive " + googleEta);
+            if (navigating) {
+                // Google is guiding (its turn card): show every live field it shares, so the two never disagree
+                String trip = googleTrip();
+                sumSub.setText(trip.length() == 0 ? "Google Maps" : trip + (googleEta != null ? "  \u00B7  arrive " + googleEta : ""));
+                sumNote.setText((RouteHub.active() ? "Route, alternatives & steps on map" : "Route planning\u2026")
+                        + (traffic ? "  \u00B7  live traffic" : "  \u00B7  traffic layer unavailable")
+                        + "  \u00B7  Google Maps live");
             } else if (RouteHub.active()) {
                 double m = RouteHub.remainingM(), s = RouteHub.remainingS();
                 long arrive = System.currentTimeMillis() + (long) (s * 1000);
                 String when = new java.text.SimpleDateFormat("h:mm a", Locale.US).format(new java.util.Date(arrive));
                 String km = m < 1000 ? Math.round(m) + " m" : String.format(Locale.US, "%.1f km", m / 1000);
                 sumSub.setText(Math.max(1, Math.round(s / 60)) + " min  \u00B7  " + km + "  \u00B7  arrive " + when);
-            } else sumSub.setText(RouteHub.problem != null ? RouteHub.problem : "Planning the route\u2026");
-        } else if (navigating && googleEta != null) {
+                sumNote.setText("Turn-by-turn and route on map"
+                        + (RouteHub.alts != null && !RouteHub.alts.isEmpty() ? "  \u00B7  " + RouteHub.alts.size() + " alternative" + (RouteHub.alts.size() > 1 ? "s" : "") : "")
+                        + (traffic ? "  \u00B7  live traffic" : "  \u00B7  traffic layer unavailable"));
+            } else {
+                sumSub.setText(RouteHub.problem != null ? RouteHub.problem : "Planning the route\u2026");
+                sumNote.setText("");
+            }
+        } else if (navigating) {
             summary.setVisibility(View.VISIBLE);
             endBtn.setVisibility(View.GONE);
             whereBtn.setVisibility(View.GONE);
-            sumTitle.setText("Arrive " + googleEta);
-            sumSub.setText(googleRest == null ? "Google Maps" : googleRest);
+            sumTitle.setText("Google Maps navigation");
+            String trip = googleTrip();
+            sumSub.setText(trip.length() == 0 ? "Navigating" : trip + (googleEta != null ? "  \u00B7  arrive " + googleEta : ""));
+            // Be honest about what Google Maps does not share with other apps: no invented destination/path/traffic.
+            String d = googleDelay;
+            sumNote.setText("Live from Google Maps" + (d != null ? "  \u00B7  " + d : "")
+                    + "  \u00B7  destination, full route, traffic & alternatives are not shared by Maps");
         } else {
             summary.setVisibility(View.INVISIBLE);
             whereBtn.setVisibility(View.VISIBLE);
         }
         refreshIdle();
+    }
+
+    private String googleTrip() {
+        StringBuilder b = new StringBuilder();
+        if (googleTime != null) b.append(googleTime);
+        if (googleDist != null) { if (b.length() > 0) b.append("  \u00B7  "); b.append(googleDist); }
+        return b.toString();
     }
 
     /** The right-hand card when Glass Home's own guidance isn't leading: explains planning or a failed route. */
@@ -515,7 +597,8 @@ final class NavScreen {
             turnCard.setBackground(g);                       // CarPlay's green guidance card
         } else turnCard.setBackground(new Ui.Glass(Ui.dp(22)));
         if (!navigating) {
-            googleEta = null; googleRest = null; dist.removeCallbacks(tick); refreshSummary();
+            googleEta = null; googleTime = null; googleDist = null; googleDelay = null;
+            dist.removeCallbacks(tick); refreshSummary();
             if (RouteHub.active()) ownTick.run();                     // no Google guidance: our own turns
             return;
         }
@@ -524,24 +607,19 @@ final class NavScreen {
         String live = NavHub.liveDistance();
         dist.setText(live != null ? live : i.distance == null ? "" : i.distance);
         dist.removeCallbacks(tick);
-        dist.postDelayed(tick, 100);
+        dist.postDelayed(tick, navPace(NavHub.nextChange()));
         road.setText(i.road == null ? "" : i.road);
-        String e = i.eta == null ? "" : i.eta;
-        // Maps writes e.g. "12 min \u00b7 5.3 km \u00b7 4:45 PM ETA": arrival time on its own, the rest underneath
-        String[] parts = e.split("\\s*[\u00B7\u2022]\\s*");
-        String arrive = null;
-        StringBuilder rest = new StringBuilder();
-        for (String p : parts) {
-            if (p.toUpperCase(Locale.ROOT).contains("ETA") || p.matches(".*\\d:\\d\\d.*")) arrive = p.replaceAll("(?i)\\s*ETA\\s*", "").trim();
-            else if (!p.trim().isEmpty()) { if (rest.length() > 0) rest.append("  \u00B7  "); rest.append(p.trim()); }
-        }
-        googleEta = arrive;
-        googleRest = rest.length() > 0 ? rest.toString() : null;
+        // Every field comes from the one parsing in NavHub.Info (summary is "1 d 15 hr · 2,283 km · 2:29 AM ETA"):
+        // arrival clock, remaining time, remaining distance, any delay. No second parser can disagree with it.
+        googleEta = i.arrive;
+        googleTime = i.remainingTime;
+        googleDist = i.remainingDistance;
+        googleDelay = i.delay;
         refreshSummary();
         if (i.arrow != null) arrow.setImageBitmap(i.arrow);
         else {
-            Bitmap b = Bitmap.createBitmap(Ui.dp(110), Ui.dp(110), Bitmap.Config.ARGB_8888);
-            Glyphs.draw(new Canvas(b), Glyphs.NAV, 0, 0, Ui.dp(110), Ui.WHITE);
+            Bitmap b = Bitmap.createBitmap(Ui.dp(64), Ui.dp(64), Bitmap.Config.ARGB_8888);
+            Glyphs.draw(new Canvas(b), Glyphs.NAV, 0, 0, Ui.dp(64), Ui.WHITE);
             arrow.setImageBitmap(b);
         }
     }

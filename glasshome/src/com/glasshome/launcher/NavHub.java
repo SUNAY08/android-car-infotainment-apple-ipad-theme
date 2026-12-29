@@ -9,7 +9,37 @@ final class NavHub {
     static final class Info {
         final String distance, road, eta;
         final Bitmap arrow;
-        Info(String d, String r, String e, Bitmap a) { distance = d; road = r; eta = e; arrow = a; }
+        // Google Maps puts the trip summary in the notification's sub-text, e.g.
+        // "10 hr 23 min · 375 km · 11:12 PM ETA".  Keep each live field apart so the
+        // navigation page can show all of them (and any delay Google reports).
+        final String remainingTime, remainingDistance, arrive, delay;
+        final long updatedAt;
+        Info(String d, String r, String e, Bitmap a) {
+            this(d, r, e, a, android.os.SystemClock.elapsedRealtime());
+        }
+        Info(String d, String r, String e, Bitmap a, long at) {
+            distance = d; road = r; eta = e; arrow = a; updatedAt = at;
+            String t = null, dist = null, arr = null, dly = null;
+            if (e != null) {
+                for (String part : e.split("\\s*[\u00B7\u2022|]\\s*")) {
+                    String p = part.trim();
+                    if (p.isEmpty()) continue;
+                    String low = p.toLowerCase(java.util.Locale.ROOT);
+                    // Google puts the arrival clock in subText as "... 2:29 AM ETA" (12 or 24 hour, any digit count)
+                    if (low.matches(".*\\beta\\b.*") || p.matches(".*\\d{1,2}:\\d{2}.*")) {
+                        if (arr == null) arr = p.replaceAll("(?i)\\s*\\bETA\\b\\s*", " ").trim();
+                    } else if (low.contains("delay") || low.contains("traffic") || low.contains("slow")) {
+                        if (dly == null) dly = p;
+                    } else if (low.matches(".*\\b(?:hr|hrs|hour|hours|min|mins|minute|minutes|day|days|d)\\b.*")) {
+                        // includes standalone days ("1 d 15 hr", "2 days"), which come before any distance in the trip
+                        if (t == null) t = p; else if (dly == null) dly = p;
+                    } else if (low.matches(".*\\b(?:km|m|mi|ft|yd|meters?|metres?|kilometers?|kilometres?|miles?|feet)\\b.*")) {
+                        if (dist == null) dist = p;
+                    }
+                }
+            }
+            remainingTime = t; remainingDistance = dist; arrive = arr; delay = dly;
+        }
     }
 
     static Info current;          // null = not navigating
@@ -17,10 +47,42 @@ final class NavHub {
 
     private NavHub() {}
 
+    /** Builds Info from the fields Google Maps puts in its navigation notification. */
+    static Info parse(String distance, String road, String summary, Bitmap arrow) {
+        return new Info(distance, road, summary, arrow);
+    }
+
+    private static boolean eq(String a, String b) {
+        return a == null ? b == null : a.equals(b);
+    }
+
+    /**
+     * Stores the latest Maps guidance. Maps re-posts its navigation notification constantly and some of those posts
+     * leave fields out (the turn distance is often empty while the summary is fresh). A missing field keeps its
+     * previous value, so the turn distance never blinks out and the countdown anchor is not lost; identical posts
+     * are dropped so the page and the parser don't redo work for nothing.
+     */
     static void post(Info i) {
-        if (current == null && i != null) LiveMap.newTrip();     // a new route: start a fresh trail
+        if (i == null) {
+            if (current == null && anchorText == null) return;
+            current = null;
+            anchor(null);
+            if (listener != null) listener.onNav(null);
+            return;
+        }
+        Info p = current;
+        if (p != null) {
+            String d = i.distance != null ? i.distance : p.distance;
+            String r = i.road != null ? i.road : p.road;
+            String e = i.eta != null ? i.eta : p.eta;
+            Bitmap a = i.arrow != null ? i.arrow : p.arrow;
+            if (eq(d, p.distance) && eq(r, p.road) && eq(e, p.eta) && a == p.arrow) return;
+            i = new Info(d, r, e, a);
+        } else {
+            LiveMap.newTrip();                                  // a new route: start a fresh trail
+        }
         current = i;
-        anchor(i == null ? null : i.distance);
+        anchor(i.distance);
         if (listener != null) listener.onNav(i);
     }
 
@@ -66,10 +128,18 @@ final class NavHub {
     private static double live() {
         if (anchorM < 0) return -1;
         long now = android.os.SystemClock.elapsedRealtime();
-        double sp = now - speedAt < 4000 ? speedMps : 0;
+        double sp = speedNow();
         double est = startM - sp * (now - anchorAt) / 1000.0;
         return Math.max(0, Math.max(est, anchorM - halfStep));
     }
+
+    private static final MetreCounter counter = new MetreCounter();
+
+    /** The car's speed in metres per second, 0 when GPS has been silent. */
+    static double speedNow() { return android.os.SystemClock.elapsedRealtime() - speedAt < 4000 ? speedMps : 0; }
+
+    /** Milliseconds until {@link #liveDistance} reads differently: when to look again. */
+    static long nextChange() { return counter.next(); }
 
     /** Google's live distance to its next turn in metres, or -1. */
     static double liveMeters() { return current == null ? -1 : live(); }
@@ -78,7 +148,7 @@ final class NavHub {
     static String liveDistance() {
         Info i = current;
         if (i == null) return null;
-        double m = live();
+        double m = counter.step(live(), speedNow());
         if (m < 0) return i.distance;
         String v = m < 1000 ? Math.round(m) + " m"
                 : m < 10_000 ? String.format(java.util.Locale.US, "%.2f km", m / 1000)

@@ -39,7 +39,8 @@ import java.util.concurrent.TimeUnit;
  */
 final class Ping {
     private static final String PREFS = "ping";
-    private static final String OFF = "off", DAY = "day", WEEK = "week", MONTH = "month", EVER = "ever", OPENS = "opens";
+    private static final String OFF = "off", DAY = "day", WEEK = "week", MONTH = "month", EVER = "ever", OPENS = "opens",
+            VERSION = "version";
     /** The car has just started: the home screen, Wi-Fi and the music come first. */
     private static final long FIRST_MS = 90_000, RETRY_MS = 10 * 60_000, AGAIN_MS = 6 * 3600_000;
     /** Coming back from another app within this time is the same visit. */
@@ -123,10 +124,14 @@ final class Ping {
             if (!online()) return RETRY_MS;
 
             int opens = p.getInt(OPENS, 0);
-            byte[] body = report(opens, !p.getBoolean(EVER, false), week != p.getLong(WEEK, -1),
+            boolean ever = p.getBoolean(EVER, false);
+            String version = version().versionName, was = p.getString(VERSION, "");
+            // Only right after an update: the version counted before. Units counted before 1.9.4 did not remember it.
+            String from = !ever || version.equals(was) ? null : was.isEmpty() ? "unknown" : was;
+            byte[] body = report(opens, from, !ever, week != p.getLong(WEEK, -1),
                     !month.equals(p.getString(MONTH, ""))).toString().getBytes(StandardCharsets.UTF_8);
             if (!send(origin, body)) return RETRY_MS;
-            p.edit().putString(DAY, day).putLong(WEEK, week).putString(MONTH, month).putBoolean(EVER, true)
+            p.edit().putString(DAY, day).putLong(WEEK, week).putString(MONTH, month).putBoolean(EVER, true).putString(VERSION, version)
                     .putInt(OPENS, Math.max(0, p.getInt(OPENS, 0) - opens)).commit();
             return AGAIN_MS;
         } catch (Exception e) {
@@ -149,14 +154,18 @@ final class Ping {
         return net != null && net.isConnected();
     }
 
+    private static PackageInfo version() throws Exception {
+        return app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
+    }
+
     /** Everything that is sent. Keep PRIVACY.md and mailbox/src/ping.ts in step with it. */
-    private static JSONObject report(int opens, boolean first, boolean week, boolean month) throws Exception {
-        PackageInfo version = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
+    private static JSONObject report(int opens, String from, boolean first, boolean week, boolean month) throws Exception {
+        PackageInfo version = version();
         DisplayMetrics screen = new DisplayMetrics();
         ((WindowManager) app.getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(screen);
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
         ((ActivityManager) app.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(memory);
-        return new JSONObject()
+        JSONObject o = new JSONObject()
                 .put("versionCode", version.versionCode).put("versionName", version.versionName)
                 .put("sdk", Build.VERSION.SDK_INT).put("model", model(Build.MODEL))
                 .put("screen", screen.widthPixels + "x" + screen.heightPixels)
@@ -164,6 +173,7 @@ final class Ping {
                 .put("home", HomeApp.isOurs(app)).put("opens", opens)
                 .put("first", first).put("week", week).put("month", month)
                 .put("car", CarPick.countValue(app));            // the brand picked in "Which car do you drive?"
+        return from == null ? o : o.put("from", from);
     }
 
     static String model(String name) {

@@ -21,8 +21,9 @@ import java.util.Random;
  * The part of the weather that touches the icons. It lies over the whole screen but takes no touches, so
  * everything under it works as before. {@link WeatherLayer} (behind the icons) draws the sky; this draws:
  *
- *   rain / drizzle  drops land on the icons' tops and splash, a few drips run down the glass
- *   thunderstorm    the same, and every icon flashes white with each lightning strike
+ *   rain / drizzle  the icons get wet: a film of water, beads that show the icon through them, now and then a heavy drop
+ *                   that runs down ({@link WetIcon}); falling rain in the wind, small splashes where it hits an icon
+ *   thunderstorm    the same, and each lightning strike flashes up in the water on the icons, from the side it struck
  *   hail            ice pellets bounce off the icons
  *   snow            flakes settle and build a little cap of snow on top of each icon
  *   fog             wide banks of mist drift across the screen, over the icons
@@ -107,6 +108,7 @@ final class WeatherFront extends View {
     private void scan() {
         spare.addAll(icons);
         icons.clear();
+        views.clear();
         getLocationInWindow(me);
         collect(root);
         if (caps.length != icons.size()) caps = new float[icons.size()];
@@ -119,10 +121,12 @@ final class WeatherFront extends View {
             v.getLocationInWindow(at);
             float l = at[0] - me[0], t = at[1] - me[1];
             icons.add(rect(l, t, l + v.getWidth() * v.getScaleX(), t + v.getHeight() * v.getScaleY()));
+            views.add(v);
         } else if ("wx-dock".equals(tag) && v.getWidth() > 0) {
             v.getLocationInWindow(at);
             float s = Dock.tileIn(v.getWidth()), l = at[0] - me[0] + (v.getWidth() - s) / 2f, t = at[1] - me[1] + Dock.tileTop(s);
             icons.add(rect(l, t, l + s, t + s));
+            views.add(v);
         }
         if (v instanceof ViewGroup && !(v instanceof ImageView)) {
             ViewGroup g = (ViewGroup) v;
@@ -137,17 +141,22 @@ final class WeatherFront extends View {
     @Override protected void onDraw(Canvas c) {
         int mode = back.mode();
         float w = getWidth(), h = getHeight();
-        if (w <= 0 || mode == WeatherLayer.NONE || mode == WeatherLayer.SUN || mode == WeatherLayer.CLEAR_NIGHT) return;
-        if (!isShown() || getWindowVisibility() != VISIBLE) return;
+        if (w <= 0 || !isShown() || getWindowVisibility() != VISIBLE) return;
+        boolean raining = mode == WeatherLayer.RAIN || mode == WeatherLayer.DRIZZLE || mode == WeatherLayer.STORM;
+        if (soak(raining) && !raining) {                               // it stopped: the icons dry within half a minute
+            if (SystemClock.uptimeMillis() - lastScan > 500) { scan(); lastScan = SystemClock.uptimeMillis(); }
+            postInvalidateDelayed(200);
+        }
+        if (mode == WeatherLayer.NONE || mode == WeatherLayer.SUN || mode == WeatherLayer.CLEAR_NIGHT) return;
         long now = SystemClock.uptimeMillis();
         float dt = lastFrame == 0 ? 0.016f : Math.min(0.05f, (now - lastFrame) / 1000f);
         lastFrame = now;
         if (mode != WeatherLayer.SNOW && now - lastScan > 500) { scan(); lastScan = now; }
 
         switch (mode) {
-            case WeatherLayer.RAIN: falling(c, dt, w, h, Math.round(22 + 74 * back.level()), 1f); rain(c, dt, 2.8f * back.level(), false); break;
-            case WeatherLayer.DRIZZLE: falling(c, dt, w, h, Math.round(16 + 30 * back.level()), 0.6f); rain(c, dt, 0.9f * back.level(), false); break;
-            case WeatherLayer.STORM: if (back.hail()) hail(c, dt); else { falling(c, dt, w, h, Math.round(88 + 18 * back.level()), 1.3f); rain(c, dt, 3.4f * back.level(), true); }
+            case WeatherLayer.RAIN: falling(c, dt, w, h, Math.round(20 + 40 * back.level()), 1f); rain(c, dt, 2.8f * back.level(), false); break;
+            case WeatherLayer.DRIZZLE: falling(c, dt, w, h, Math.round(14 + 22 * back.level()), 0.62f); rain(c, dt, 0.9f * back.level(), false); break;
+            case WeatherLayer.STORM: if (back.hail()) hail(c, dt); else { falling(c, dt, w, h, Math.round(48 + 16 * back.level()), 1.15f); rain(c, dt, 3.4f * back.level(), true); }
                 lightning(c); break;
             case WeatherLayer.SNOW: snowFall(c, dt, w, h); break;
             case WeatherLayer.FOG: fog(c, w, h, now); steam(c, w, h); break;
@@ -162,70 +171,244 @@ final class WeatherFront extends View {
     /** rate = splashes per second on each icon. */
     // ------------------------------------------------------------ rain falling over the whole screen
 
-    /** x, y, speed (px/s), width, length per drop */
+    /** x, y, speed (px/s), width, length, brightness per drop */
     private float[] fall;
     private int fallCount;
-    private float fallSize;
-    private Bitmap fallDrop, fallDropDark;
+    private float fallSize, windClock;
+    private Bitmap fallDrop, fallBlur;
+    private static final int F = 6;
 
     /**
-     * Rain falling straight down across the whole screen, over the icons. Each drop is a thin rounded streak, clear
-     * at its top, white at its tip (like the drops splashing on the icons); the faster a drop falls, the longer and wider it is, so the
-     * near, fast ones read as big and the slow, short ones as far away. count = how many at once, size = their scale.
+     * One streak, drawn once: what a falling drop leaves in a camera's shutter. No hard edge anywhere, brightest just above the
+     * drop, thinning out behind it. blur: one so near that it is out of focus.
      */
-    private Bitmap streakBitmap(boolean dark) {
-        if (!dark) {
-            if (fallDrop == null) fallDrop = makeStreak(new int[]{0x00FFFFFF, 0x8CF4F8FF, 0xEBFFFFFF}, new float[]{0f, 0.55f, 1f});
-            return fallDrop;
+    private static Bitmap makeStreak(boolean blur) {
+        int bw = blur ? 24 : 10, bh = 96;
+        int[] px = new int[bw * bh];
+        for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
+            float s = 1f - (y + 0.5f) / bh, d = ((x + 0.5f) / bw - 0.5f) * 2f;     // s: 0 at the drop, 1 at the end of the streak
+            float head = Math.min(1f, s / (blur ? 0.35f : 0.12f));
+            float k = head * head * (3f - 2f * head) * (1f - s) * (1.35f - 0.5f * s) * (float) Math.exp(-d * d * (blur ? 3.2f : 4.5f)) * (1f - d * d);
+            px[y * bw + x] = Math.round(255 * Math.max(0f, Math.min(1f, k))) << 24 | 0xDCE6F0;
         }
-        if (fallDropDark == null) fallDropDark = makeStreak(new int[]{0x0090C8FF, 0xD0E7F6FF, 0xFFFFFFFF}, new float[]{0f, 0.28f, 1f});
-        return fallDropDark;
+        return Bitmap.createBitmap(px, bw, bh, Bitmap.Config.ARGB_8888);
     }
 
-    /** One streak, drawn once. Dark mode keeps the body bright, or the drop vanishes into the black wallpaper. */
-    private static Bitmap makeStreak(int[] colors, float[] stops) {
-        int bw = 12, bh = 96;
-        Bitmap bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-        Canvas b = new Canvas(bmp);
-        Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
-        q.setShader(new android.graphics.LinearGradient(0, 0, 0, bh, colors, stops, Shader.TileMode.CLAMP));
-        b.drawRoundRect(new RectF(1, 0, bw - 1, bh), bw / 2f, bw / 2f, q);
-        return bmp;
-    }
-
+    /** Rain across the whole screen, leaning with the wind: many fine drops far away, few near ones, a couple out of focus. */
     private void falling(Canvas c, float dt, float w, float h, int count, float size) {
-        boolean dark = Theme.dark;
-        Bitmap streak = streakBitmap(dark);
+        if (fallDrop == null) { fallDrop = makeStreak(false); fallBlur = makeStreak(true); }
         if (fall == null || count != fallCount || size != fallSize) {
             fallCount = count;
             fallSize = size;
-            fall = new float[count * 5];
+            fall = new float[count * F];
             for (int i = 0; i < count; i++) seedDrop(i, w, h, true);
         }
+        windClock += dt;
+        double gust = 0.55 + 0.30 * Math.sin(windClock * 0.17) + 0.15 * Math.sin(windClock * 0.61 + 1.3);
+        float lean = (float) ((back.mode() == WeatherLayer.STORM ? 15 : 3 + 7 * back.level()) * gust);      // degrees
         bmp.setColorFilter(null);
-        bmp.setAlpha(dark ? 255 : 210);
+        c.save();
+        c.rotate(lean, w / 2f, h / 2f);
+        int soft = Math.max(1, fallCount / 16);
         for (int i = 0; i < fallCount; i++) {
-            int j = i * 5;
+            int j = i * F;
             fall[j + 1] += fall[j + 2] * dt;
-            if (fall[j + 1] - fall[j + 4] > h) seedDrop(i, w, h, false);
-            float x = fall[j], y = fall[j + 1], hw = fall[j + 3] / 2f;
-            dst.set(x - hw, y - fall[j + 4], x + hw, y);
-            c.drawBitmap(streak, null, dst, bmp);
+            if (fall[j + 1] - fall[j + 4] > h * 1.12f) seedDrop(i, w, h, false);
+            boolean near = i < soft;
+            float x = fall[j], y = fall[j + 1], hw = fall[j + 3] * (near ? 3.2f : 0.5f), len = fall[j + 4] * (near ? 1.7f : 1f);
+            // it carries the light of the sky: brighter high up; on a dark wallpaper it needs a little more of it
+            float a = fall[j + 5] * (0.80f + 0.35f * (1f - y / h)) * (Theme.dark ? 1.15f : 1f) * (near ? 0.34f : 1f);
+            bmp.setAlpha(Math.max(0, Math.min(255, Math.round(255 * a))));
+            dst.set(x - hw, y - len, x + hw, y);
+            c.drawBitmap(near ? fallBlur : fallDrop, null, dst, bmp);
         }
+        c.restore();
         bmp.setAlpha(255);
     }
 
     /** A new drop somewhere along the top (or anywhere, when the rain starts). */
     private void seedDrop(int i, float w, float h, boolean anywhere) {
-        int j = i * 5;
-        float sp = 300 + rnd.nextFloat() * 1200;                     // px a second
-        float k = (sp - 300) / 1200f;                               // 0 slow and far .. 1 fast and near
-        fall[j] = rnd.nextFloat() * w;
-        fall[j + 2] = Ui.dp(sp) * fallSize;
-        fall[j + 3] = Ui.dp(1f + k * 2.5f * rnd.nextFloat() + 0.4f) * fallSize;
-        fall[j + 4] = Ui.dp(4f + k * 44f * (0.4f + 0.6f * rnd.nextFloat())) * fallSize;
-        fall[j + 1] = anywhere ? rnd.nextFloat() * h : -rnd.nextFloat() * h * 0.15f;
+        int j = i * F;
+        float n = rnd.nextFloat(), k = i < Math.max(1, fallCount / 16) ? 1f : n * n;                        // 0 far .. 1 near: most are far
+        float sp = 620 + 1150 * k + 160 * rnd.nextFloat();                                                 // dp a second
+        fall[j] = (-0.14f + 1.28f * rnd.nextFloat()) * w;
+        fall[j + 2] = Ui.dp(sp) * (0.72f + 0.28f * fallSize);
+        fall[j + 3] = Ui.dp(1.15f + 1.35f * k + 0.35f * rnd.nextFloat()) * (0.6f + 0.4f * fallSize);
+        fall[j + 4] = fall[j + 2] * (0.017f + 0.012f * rnd.nextFloat());                                   // the way it falls while the shutter is open
+        fall[j + 5] = 0.26f + 0.30f * k + 0.24f * rnd.nextFloat();
+        fall[j + 1] = anywhere ? rnd.nextFloat() * h * 1.1f : -h * (0.12f + 0.15f * rnd.nextFloat());
     }
+
+    // ------------------------------------------------------------ water on the icons
+
+    private final List<View> views = new ArrayList<>();             // the icons, in the order of {@link #icons}
+    private final java.util.WeakHashMap<View, Wet> water = new java.util.WeakHashMap<>();
+    /** How wet the icons are, 0 dry .. 1: it comes in seconds and dries off slowly. */
+    private float wetness;
+    private long soakAt, tookAt;
+    private boolean making, gate;
+    private long waitingFrom, movedAt;
+    private float lastSum;
+    private final Path tile = new Path();
+
+    /** The water lying over one icon. It belongs to the icon's view, so it moves, shrinks and grows with it on its own. */
+    private static final class Wet extends android.graphics.drawable.Drawable {
+        Bitmap over, was, glint;
+        float[][] runs;
+        float in, amount;                                           // the newer picture fading in over the older one
+        long due;                                                   // when it has changed enough to be made anew
+        float l, t;
+        int size;
+        private final Paint q = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private float shown;
+        boolean hidden;
+
+        /** The icon is only drawn again when there is something to see: in steps, never every frame. */
+        void show(float wetness) {
+            float k = Math.round(wetness * 20f) / 20f;
+            if (k != shown) { shown = k; invalidateSelf(); }
+        }
+        private float drawnIn;
+        void fade(float to) { in = to; if (in >= 1f || Math.abs(in - drawnIn) >= 0.11f) { drawnIn = in; invalidateSelf(); } }
+        @Override public void draw(Canvas c) {
+            if (shown <= 0f || hidden) return;
+            if (was != null) { q.setAlpha(Math.round(255 * shown * (1f - in * in))); c.drawBitmap(was, l, t, q); }
+            if (over != null) { q.setAlpha(Math.round(255 * shown * in * (2f - in))); c.drawBitmap(over, l, t, q); }
+        }
+        @Override public void setAlpha(int a) {}
+        @Override public void setColorFilter(android.graphics.ColorFilter f) {}
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    /** Wets or dries the icons a little further. True while there is water on them. */
+    private boolean soak(boolean raining) {
+        long now = SystemClock.uptimeMillis();
+        float dt = soakAt == 0 ? 0f : Math.min(0.25f, (now - soakAt) / 1000f);
+        soakAt = now;
+        float sum = 0f;                                                // a page on the move? (the Dock's icons stay where they are)
+        for (int i = 0, n = views.size(); i < n; i += Math.max(1, n / 5)) { views.get(i).getLocationInWindow(at); sum += at[0] * (1 + i) + at[1]; }
+        if (Math.abs(sum - lastSum) > 1f) { lastSum = sum; movedAt = now; }
+        boolean moving = now - movedAt < 350;
+        wetness = raining ? Math.min(1f, wetness + dt / 5f) : Math.max(0f, wetness - dt / 22f);
+        if (wetness <= 0f && !raining) {
+            if (!water.isEmpty()) {
+                for (java.util.Map.Entry<View, Wet> e : water.entrySet()) if (e.getKey() != null) e.getKey().getOverlay().remove(e.getValue());
+                water.clear();
+                WORK.execute(new Runnable() { @Override public void run() { WetIcon.done(); } });
+            }
+            return false;
+        }
+        if (moving) return true;                                       // the finger comes first: not one icon is drawn anew meanwhile
+        boolean waiting = false;
+        for (int i = 0; i < views.size(); i++) {
+            View v = views.get(i);
+            Wet x = water.get(v);
+            if (x == null) {
+                if (!raining) continue;
+                water.put(v, x = new Wet());
+                x.setBounds(0, 0, Math.max(1, v.getWidth()), Math.max(1, v.getHeight()));
+                v.getOverlay().add(x);
+            }
+            if (x.over == null && raining && onScreen(icons.get(i))) waiting = true;
+            // new water comes up on all the icons together: that is one short stretch of drawing instead of one for each
+            if (x.over != null && x.in < 1f && (gate || x.in > 0f)) {
+                x.fade(Math.min(1f, x.in + dt / (x.was == null ? 0.8f : 2f)));
+                if (x.in >= 1f) x.was = null;
+            }
+            x.show(wetness);
+            // one icon at a time, and none while a page slides: the picture is taken here, the water worked out on another thread
+            if (raining && !making && now - tookAt > 60 && now >= x.due && onScreen(icons.get(i))) { tookAt = now; take(v, x); }
+        }
+        if (!waiting) { gate = true; waitingFrom = 0; }
+        else {
+            if (waitingFrom == 0) waitingFrom = now;
+            gate = now - waitingFrom > 2500;
+        }
+        return true;
+    }
+
+    /** One quiet thread for all of it, behind everything else the car is doing. */
+    private static final java.util.concurrent.ExecutorService WORK = java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+        @Override public Thread newThread(final Runnable r) {
+            Thread t = new Thread(new Runnable() { @Override public void run() {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                r.run();
+            } }, "wet-icon");
+            t.setDaemon(true);
+            return t;
+        }
+    });
+    /** The icons' shape in each size (home, library, Dock): drawn once. */
+    private final android.util.SparseArray<Bitmap> shapes = new android.util.SparseArray<>();
+
+    private Bitmap shape(int s) {
+        Bitmap b = shapes.get(s);
+        if (b != null) return b;
+        b = Bitmap.createBitmap(s, s, Bitmap.Config.ALPHA_8);
+        tile.set(Icons.squircle(0, 0, s));
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFFFFFFF);
+        new Canvas(b).drawPath(tile, p);
+        if (shapes.size() > 6) shapes.clear();
+        shapes.put(s, b);
+        return b;
+    }
+
+    private void take(final View v, final Wet x) {
+        boolean dock = "wx-dock".equals(v.getTag());
+        final int s = Math.round(dock ? Dock.tileIn(v.getWidth()) : Math.min(v.getWidth(), v.getHeight()));
+        final float left = (v.getWidth() - s) / 2f, top = dock ? Dock.tileTop(s) : (v.getHeight() - s) / 2f;
+        if (s < 24 || s > 400) { x.due = Long.MAX_VALUE; return; }
+        long t0 = System.nanoTime();
+        final float amount = Math.max(0.12f, Math.min(1f, back.level()));
+        final Bitmap b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888), form = shape(s);
+        Canvas c = new Canvas(b);
+        c.translate(-left, -top);
+        x.hidden = true;                                               // the icon alone, without its water
+        v.draw(c);
+        x.hidden = false;
+        making = true;
+        final long seed = rnd.nextLong();
+        WORK.execute(new Runnable() { @Override public void run() {
+            Bitmap over = null, glint = null;
+            float[][] runs = null;
+            try {
+                int[] px = new int[s * s];
+                b.getPixels(px, 0, s, 0, 0, s, s);
+                b.recycle();
+                int row = form.getRowBytes();
+                java.nio.ByteBuffer m8 = java.nio.ByteBuffer.allocate(row * s);
+                form.copyPixelsToBuffer(m8);
+                byte[] m = m8.array();
+                for (int i = 0; i < px.length; i++) {                  // glass tiles are see-through: a mid grey stands in for what is behind them
+                    int a = px[i] >>> 24;
+                    int r = (px[i] >> 16 & 255) * a + 118 * (255 - a), g = (px[i] >> 8 & 255) * a + 126 * (255 - a), bl = (px[i] & 255) * a + 138 * (255 - a);
+                    px[i] = (m[i / s * row + i % s] & 255) << 24 | r / 255 << 16 | g / 255 << 8 | bl / 255;
+                }
+                WetIcon.Water w = WetIcon.make(px, s, amount, seed);
+                over = Bitmap.createBitmap(w.over, s, s, Bitmap.Config.ARGB_8888);
+                glint = Bitmap.createBitmap(w.glint, s, s, Bitmap.Config.ARGB_8888);
+                over.prepareToDraw();                                  // (its way to the GPU starts here, not in the middle of a frame)
+                runs = w.runs;
+            } catch (Throwable e) { android.util.Log.w("GlassHome", "wet icon: " + e); }
+            final Bitmap o = over, gl = glint;
+            final float[][] ru = runs;
+            post(new Runnable() { @Override public void run() {
+                making = false;
+                // it changes slowly, and all icons in the same stretch: the rest of the time not one of them is drawn again
+                long now = SystemClock.uptimeMillis();
+                x.due = (now / ROUND_MS + 1) * ROUND_MS + ROUND_MS / 2;
+                if (o == null || gl == null) return;
+                x.was = x.over; x.over = o; x.glint = gl; x.runs = ru; x.in = 0f; x.drawnIn = 0f;
+                x.l = left; x.t = top; x.size = s; x.amount = amount;
+            } });
+        } });
+        tookNs += System.nanoTime() - t0;
+        if (++took % 10 == 0) { android.util.Log.i("GlassHome", "wet icons: " + took + " made, " + tookNs / took / 10000 / 100f + " ms each on the screen's thread"); }
+    }
+    private static final long ROUND_MS = 90_000;
+    private long tookNs;
+    private int took;
 
     private void rain(Canvas c, float dt, float rate, boolean storm) {
         for (RectF r : icons) {
@@ -235,22 +418,24 @@ final class WeatherFront extends View {
                 float top = iconTop(r, x);
                 if (!Float.isNaN(top)) part(x, top - Ui.dp(70), 0, Ui.dp(storm ? 1100 : 900), 0, 0.075f, DROP, top);
             }
-            if (rnd.nextFloat() < 0.18f * dt) {                // now and then a drip runs down the glass
-                float x = r.left + r.width() * (0.2f + rnd.nextFloat() * 0.6f);
-                float top = iconTop(r, x);
-                if (Float.isNaN(top)) continue;
-                part(x, top + Ui.dp(4), 0, Ui.dp(30 + rnd.nextInt(30)), 0, (r.bottom - top - Ui.dp(10)) / Ui.dp(45), DRIP, Ui.dp(2.2f));
-            }
+        }
+        for (int i = 0; i < icons.size() && i < views.size(); i++) {
+            Wet x = water.get(views.get(i));                       // now and then a heavy drop runs down the track it has made before
+            RectF r = icons.get(i);
+            if (x == null || x.runs == null || x.runs.length == 0 || x.in < 1f || !onScreen(r) || rnd.nextFloat() > (0.05f + 0.10f * back.level()) * dt) continue;
+            float[] q = part(0, 0.04f, 0, 0.05f, 0, 9f, DRIP, rnd.nextInt(x.runs.length));
+            q[0] = i;
+            q[1] = x.runs[(int) q[7]][3];
         }
         step(c, dt);
     }
 
     private void splash(float x, float y) {
-        part(x, y, 0, 0, 0, 0.32f, RING, 0);
-        int n = 4 + rnd.nextInt(3);
+        part(x, y, 0, 0, 0, 0.22f, RING, 0);
+        int n = 2 + rnd.nextInt(4);
         for (int i = 0; i < n; i++) {
-            float vx = (rnd.nextFloat() - 0.5f) * Ui.dp(240), vy = -Ui.dp(90 + rnd.nextInt(130));
-            part(x, y, vx, vy, 0, 0.32f + rnd.nextFloat() * 0.18f, SPLASH, Ui.dp(1.3f + rnd.nextFloat()));
+            float vx = (rnd.nextFloat() - 0.5f) * Ui.dp(170), vy = -Ui.dp(50 + rnd.nextInt(120));
+            part(x, y, vx, vy, 0, 0.20f + rnd.nextFloat() * 0.16f, SPLASH, Ui.dp(0.45f + 0.75f * rnd.nextFloat() * rnd.nextFloat()));
         }
     }
 
@@ -344,9 +529,11 @@ final class WeatherFront extends View {
                 q[1] += q[3] * dt;
                 if (q[1] >= q[7]) { splash(q[0], q[7]); drop(i); continue; }
                 bmp.setColorFilter(null);                       // the same straight streak as the rain behind
-                bmp.setAlpha(190);
-                dst.set(q[0] - Ui.dp(1.1f), q[1] - Ui.dp(40), q[0] + Ui.dp(1.1f), q[1]);
-                c.drawBitmap(WeatherLayer.streak(), null, dst, bmp);
+                if (fallDrop == null) fallDrop = makeStreak(false);
+                bmp.setAlpha(120);
+                dst.set(q[0] - Ui.dp(0.9f), q[1] - Ui.dp(24), q[0] + Ui.dp(0.9f), q[1]);
+                c.drawBitmap(fallDrop, null, dst, bmp);
+                bmp.setAlpha(255);
                 continue;
             }
             if (q[4] >= q[5]) { drop(i); continue; }
@@ -357,26 +544,39 @@ final class WeatherFront extends View {
                     q[3] += Ui.dp(900) * dt;                    // gravity
                     q[0] += q[2] * dt;
                     q[1] += q[3] * dt;
-                    p.setColor(((int) ((1 - life) * 220) << 24) | 0xFFFFFF);
+                    p.setColor(((int) ((1 - life) * 175) << 24) | 0xE8F0F8);
                     c.drawCircle(q[0], q[1], q[7], p);
                     break;
                 case RING: {
-                    float rw = Ui.dp(4) + life * Ui.dp(14);
+                    float rw = Ui.dp(2) + life * Ui.dp(8);
                     p.setStyle(Paint.Style.STROKE);
-                    p.setStrokeWidth(Ui.dp(1.2f));
-                    p.setColor(((int) ((1 - life) * 170) << 24) | 0xFFFFFF);
+                    p.setStrokeWidth(Ui.dp(0.8f));
+                    p.setColor(((int) ((1 - life) * 58) << 24) | 0xFFFFFF);
                     c.drawOval(q[0] - rw, q[1] - rw * 0.28f, q[0] + rw, q[1] + rw * 0.28f, p);
                     p.setStyle(Paint.Style.FILL);
                     break;
                 }
-                case DRIP:
+                case DRIP: {                                        // x = which icon, y = how far down (0..1), vy = speed, extra = which run
+                    int n = (int) q[0];
+                    Wet x = n < views.size() ? water.get(views.get(n)) : null;
+                    if (x == null || x.runs == null || q[7] >= x.runs.length || q[1] > x.runs[(int) q[7]][4]) { drop(i); continue; }
+                    // it sticks, gathers, lets go: never one steady speed
+                    float go = (float) (0.5 + 0.5 * Math.sin(q[4] * 2.7 + q[7] * 2.1 + n));
+                    q[3] += ((0.015f + 0.42f * go * go * go) - q[3]) * Math.min(1f, dt * 5f);
                     q[1] += q[3] * dt;
-                    p.setColor(((int) (Math.min(1f, (1 - life) * 3f) * 110) << 24) | 0xFFFFFF);
-                    c.drawCircle(q[0], q[1], q[7], p);
-                    p.setStrokeWidth(q[7] * 0.9f);
-                    p.setColor(((int) (Math.min(1f, (1 - life) * 3f) * 45) << 24) | 0xFFFFFF);
-                    c.drawLine(q[0], q[1] - Ui.dp(14), q[0], q[1], p);     // the wet trail behind it
+                    RectF r = icons.get(n);
+                    float sz = Math.min(r.width(), r.height()), l = (r.left + r.right - sz) / 2f, t = (r.top + r.bottom - sz) / 2f;
+                    float rr = sz * 0.030f, sx = l + WetIcon.runX(x.runs[(int) q[7]], q[1]) * sz, sy = t + q[1] * sz;
+                    float a = Math.min(1f, Math.min(q[1] - x.runs[(int) q[7]][3], x.runs[(int) q[7]][4] - q[1]) * 14f + 0.05f) * wetness;
+                    if (runDrop == null) runDrop = makeRunDrop();
+                    bmp.setColorFilter(null);
+                    bmp.setAlpha(Math.max(0, Math.round(255 * a)));
+                    float tall = 1.5f + Math.min(1.1f, q[3] * 2.6f);     // the faster, the longer
+                    dst.set(sx - rr * 1.25f, sy - rr * tall, sx + rr * 1.25f, sy + rr * 1.35f);
+                    c.drawBitmap(runDrop, null, dst, bmp);
+                    bmp.setAlpha(255);
                     break;
+                }
                 case PELLET: {
                     q[3] += Ui.dp(1400) * dt;
                     float ny = q[1] + q[3] * dt;
@@ -464,24 +664,52 @@ final class WeatherFront extends View {
         q.setShader(null);
     }
 
-    /** Each lightning strike lights every icon up white for a moment, with a bright rim. */
-    private void lightning(Canvas c) {
-        float on = back.bolt.level();
-        if (on <= 0) return;
-        for (RectF r : icons) {
-            if (!onScreen(r)) continue;
-            float s = Math.min(r.width(), r.height());
-            path.set(Icons.squircle((r.left + r.right - s) / 2f, (r.top + r.bottom - s) / 2f, s));
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(((int) (on * 140) << 24) | 0xF4F7FF);
-            c.drawPath(path, p);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(Ui.dp(2));
-            p.setColor(((int) (on * 255) << 24) | 0xFFFFFF);
-            c.drawPath(path, p);
-            p.setStyle(Paint.Style.FILL);
+    private Bitmap runDrop;
+
+    /** A running drop: dark towards the light, bright on its far side, one glint; what is under it shows through. */
+    private static Bitmap makeRunDrop() {
+        int n = 40;
+        int[] px = new int[n * n];
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+            float dx = ((x + 0.5f) / n - 0.5f) * 2f, dy = ((y + 0.5f) / n - 0.5f) * 2f;
+            float wide = dy < 0.25f ? 0.86f * (float) Math.sqrt(Math.max(0f, 1f - (float) Math.pow((0.25f - dy) / 1.25f, 1.6))) : 0.86f * (float) Math.sqrt(Math.max(0f, 1f - (float) Math.pow((dy - 0.25f) / 0.70f, 2)));
+            if (wide <= 0.02f) continue;
+            float d = Math.abs(dx) / wide, in = Math.max(0f, Math.min(1f, (1f - d) * wide * n / 2f));
+            if (in <= 0f) continue;
+            float hx = dx + 0.26f, hy = dy - 0.02f, spot = Math.max(0f, 1f - (float) Math.sqrt(hx * hx + hy * hy * 0.7f) / 0.26f);
+            float low = Math.max(0f, Math.min(1f, (dy - 0.15f) / 0.7f)), rim = d * d * d;
+            float white = Math.min(1f, spot * 1.6f + low * 0.42f), dark = (1f - white) * (0.10f + 0.40f * rim + 0.14f * Math.max(0f, -dy));
+            float a = white + dark;
+            int g = Math.round(255 * white / Math.max(0.001f, a));
+            px[y * n + x] = Math.round(255 * Math.min(1f, a) * in) << 24 | g << 16 | g << 8 | g;
         }
-        postInvalidateOnAnimation();
+        return Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888);
+    }
+
+    private final Paint light = new Paint(Paint.FILTER_BITMAP_FLAG);
+
+    /** A strike doesn't paint the icons white: it flashes up in the water on them, and the near ones catch more of it. */
+    private void lightning(Canvas c) {
+        float on = Math.min(1f, back.bolt.level());
+        if (on <= 0.01f) return;
+        float from = back.bolt.x * getWidth();
+        for (int i = 0; i < icons.size(); i++) {
+            RectF r = icons.get(i);
+            if (!onScreen(r)) continue;
+            float s = Math.min(r.width(), r.height()), l = (r.left + r.right - s) / 2f, t = (r.top + r.bottom - s) / 2f;
+            float dx = from - (l + s / 2f), dy = -getHeight() * 0.15f - t, d = Math.max(1f, (float) Math.sqrt(dx * dx + dy * dy));
+            float near = 1f / (1f + d * d / (getWidth() * getWidth() * 0.16f));
+            dst.set(l, t, l + s, t + s);
+            light.setColor(Math.round(255 * on * (0.05f + 0.16f * near)) << 24 | 0xDCE4FF);
+            c.drawBitmap(shape(Math.max(1, Math.round(s))), null, dst, light);
+            Wet x = i < views.size() ? water.get(views.get(i)) : null;
+            if (x != null && x.glint != null) {
+                bmp.setColorFilter(null);
+                bmp.setAlpha(Math.round(255 * on * wetness * (0.45f + 0.55f * near)));
+                c.drawBitmap(x.glint, null, dst, bmp);
+                bmp.setAlpha(255);
+            }
+        }
     }
 
     /** Fog: three wide banks of mist drifting sideways across the screen, over the icons. */

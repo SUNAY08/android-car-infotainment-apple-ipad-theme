@@ -55,7 +55,7 @@ final class FloatPanel {
             if (!shown || NavHub.current == null) return;
             String d = NavHub.liveDistance();
             if (d != null && !d.contentEquals(tDist.getText())) tDist.setText(d);
-            h.postDelayed(this, 150);
+            h.postDelayed(this, NavHub.nextChange());
         }
     };
     private final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());

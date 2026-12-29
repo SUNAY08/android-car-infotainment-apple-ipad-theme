@@ -59,6 +59,9 @@ final class WeatherGL extends SurfaceView implements SurfaceHolder.Callback {
     private volatile boolean visible = true;
     private float fade = 1f;                    // GL thread only
     private volatile boolean faded;
+    private float drift;                        // GL thread only
+    /** At night the drops have little light to catch. */
+    volatile boolean night;
     private float fallT;                        // seconds of falling, run at the weather's own speed
     /** Called on the UI thread when it has faded out completely. */
     Runnable onFaded;
@@ -69,7 +72,7 @@ final class WeatherGL extends SurfaceView implements SurfaceHolder.Callback {
     Runnable onFail;
 
     private volatile boolean running, resized;
-    private Thread thread;
+    private volatile Thread thread;
     private Surface surface;
     private int sw, sh, viewW, viewH;
     private volatile boolean shown;
@@ -125,7 +128,7 @@ final class WeatherGL extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
-        stop();
+        stop(true);
         surface = null;
         shown = false;
     }
@@ -140,25 +143,41 @@ final class WeatherGL extends SurfaceView implements SurfaceHolder.Callback {
         super.onDetachedFromWindow();
     }
 
+    /** The one before this: its GL must be gone before the next may use the surface. Waited for off the screen's thread. */
+    private Thread before;
+
     private synchronized void start() {
         if (running || surface == null || sw <= 0) return;
         running = true;
         final Surface st = surface;
-        thread = new Thread(new Runnable() { @Override public void run() { loop(st); } }, "weather-fx");
+        final Thread old = before;
+        thread = new Thread(new Runnable() { @Override public void run() {
+            if (old != null) try { old.join(4000); } catch (InterruptedException ignored) {}
+            if (mine()) loop(st);
+        } }, "weather-fx");
         thread.setPriority(Thread.NORM_PRIORITY - 1);
         thread.start();
     }
 
-    private synchronized void stop() {
+    /** False as soon as this thread has been told to stop, also when another has already been started after it. */
+    private boolean mine() { return running && thread == Thread.currentThread(); }
+
+    private void stop() { stop(false); }
+
+    /** gone: the surface is being taken away, only then the screen has to wait until nothing draws on it any more. */
+    private synchronized void stop(boolean gone) {
         running = false;
         Thread t = thread;
         thread = null;
-        if (t != null && t != Thread.currentThread()) {
+        if (t != null) before = t;
+        t = before;
+        if (gone && t != null && t != Thread.currentThread()) {
             try { t.join(500); } catch (InterruptedException ignored) {}
         }
     }
 
     private void fail(String why, Throwable t) {
+        if (!mine()) return;                                          // (it was on its way out anyway)
         android.util.Log.w(TAG, "weather fx: FAILED " + why, t);
         running = false;
         final Runnable r = onFail;
@@ -173,13 +192,17 @@ final class WeatherGL extends SurfaceView implements SurfaceHolder.Callback {
             if (!eglUp(st)) { fail("egl 0x" + Integer.toHexString(EGL14.eglGetError()), null); return; }
             setup();
             strength = targetStrength;
+            if (RainGL.smallGpu() && scaleStep == 0) {                  // the car's GPU: starts light
+                scaleStep = 1;
+                post(new Runnable() { @Override public void run() { setDrawScale(SCALES[1]); } });
+            }
             android.util.Log.i(TAG, "weather fx: ready " + kind() + " "
                     + sw + "x" + sh + " on " + GLES20.glGetString(GLES20.GL_RENDERER));
             long last = SystemClock.uptimeMillis();
             statAt = last;
             float t = 0f, busy = 0f;
             long winStart = last; int winFrames = 0; float winWork = 0f; int calm = 0, hot = 0;
-            while (running) {
+            while (mine()) {
                 long now = SystemClock.uptimeMillis();
                 if (paused) { SystemClock.sleep(60); last = now; continue; }
                 float dt = Math.min(0.1f, (now - last) / 1000f);
@@ -305,7 +328,7 @@ final class WeatherGL extends SurfaceView implements SurfaceHolder.Callback {
 
     private static final String FS_SNOW = PRECISION +
             "varying vec2 vUV;\n" +
-            "uniform float uTime, uAspect, uQual, uWind, uLightAmt, uDensity, uDim, uFade, uSkip, uSizeK;\n" +
+            "uniform float uTime, uAspect, uQual, uDrift, uLightAmt, uDensity, uDim, uFade, uSkip, uSizeK;\n" +
             "uniform vec2 uLight;\n" +
             "const vec3 COOL = vec3(0.80, 0.88, 1.0);\n" +
             "const vec3 WARM = vec3(1.0, 0.84, 0.60);\n" +
@@ -315,7 +338,7 @@ final class WeatherGL extends SurfaceView implements SurfaceHolder.Callback {
             "vec4 layer(vec2 sp, float cell, float speed, float size, float alpha, float bokeh, float seed){\n" +
             " vec2 p = sp;\n" +
             " p.y += speed * uTime;\n" +
-            " p.x -= uWind * uTime * (0.30 + speed * 2.6);\n" +
+            " p.x -= uDrift * (0.30 + speed * 2.6);\n" +
             " p.x += sin(uTime * (0.31 + seed * 0.07) + sp.y * 3.5 + seed) * 0.014;\n" +
             " vec2 g = p / cell;\n" +
             " vec2 id = floor(g);\n" +
@@ -352,50 +375,50 @@ final class WeatherGL extends SurfaceView implements SurfaceHolder.Callback {
             " vec3 col = clamp(lit * (0.84 + warm * 0.70) * s.rgb, 0.0, 1.0);\n" +
             " gl_FragColor = vec4(col * uDim, clamp(s.a, 0.0, 0.94)) * uFade; }";
 
+    /**
+     * Rain as a camera sees it: every drop is its own (place, size, speed, brightness), drawn out by the time the shutter is
+     * open, bright where it catches the sky and nearly invisible otherwise. Far drops are fine and dim, near ones few,
+     * long and out of focus. It all leans with the wind.
+     */
     private static final String FS_RAIN = PRECISION +
             "varying vec2 vUV;\n" +
-            "uniform float uTime, uQual, uWind, uDensity, uResX, uDim, uFlash, uFade, uSkip, uLenK;\n" +
+            "uniform float uTime, uQual, uWind, uDrift, uDensity, uResX, uDim, uFlash, uFade, uSkip, uLenK, uNightK;\n" +
             "float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }\n" +
-            // one layer of streaks: columns of drops leaning with the wind, leading head at the bottom, tail fading upward
-            "float layer(vec2 uv, float cols, float rows, float speed, float len, float wpx, float alpha, float seed){\n" +
+            // cols x rows cells, at most one drop in each; blur = how far out of focus (0 sharp)
+            "float layer(vec2 uv, float cols, float rows, float speed, float len, float wpx, float alpha, float blur, float seed){\n" +
             " float py = 1.0 - uv.y;\n" +
-            " float slant = uWind * (0.30 + speed * 0.55);\n" +
-            " float x = uv.x - slant * (py - 0.5) - uWind * uTime * 0.22;\n" +
-            " float gx = x * cols;\n" +
-            " float ci = floor(gx);\n" +
-            " float fx = fract(gx) - 0.5;\n" +
-            " float h1 = h21(vec2(ci, seed));\n" +
-            " float h2 = h21(vec2(ci + 17.0, seed + 3.1));\n" +
-            " float dx = abs(fx - (h1 - 0.5) * 0.64);\n" +
-            " float w = max(0.75, wpx * (0.55 + 0.65 * h2)) * cols / uResX;\n" +
-            " float yy = py * rows - uTime * speed * rows * (0.80 + 0.40 * h2) + h1 * 11.0;\n" +
-            " float f = fract(yy);\n" +
-            " float lenS = clamp(len * uLenK * rows, 0.05, 0.75);\n" +
-            " float a = 1.0 - clamp((1.0 - f) / lenS, 0.0, 1.0);\n" +
-            " a = a * (0.50 + 0.50 * a);\n" +
-            " float across = 1.0 - smoothstep(0.0, w, dx);\n" +
-            " float ex = step(uSkip, h21(vec2(ci + 5.0, seed + 9.7)));\n" +
-            " return alpha * across * a * ex * (0.45 + 0.55 * h2);\n" +
+            " float x = uv.x + uWind * (py - 0.5) * 1.5 + uDrift * (0.6 + speed * 0.4) + 4.0;\n" +
+            " float gx = x * cols, ci = floor(gx);\n" +
+            " float c = h21(vec2(ci, seed));\n" +
+            " float yy = py * rows - uTime * speed * rows * (0.86 + 0.28 * c) + c * 23.0;\n" +
+            " float ri = floor(yy);\n" +
+            " vec2 id = vec2(ci * 0.731 + seed * 3.7, mod(ri, 289.0) * 0.617);\n" +
+            " float h1 = h21(id), h2 = h21(id + 7.13), h3 = h21(id + 3.71);\n" +
+            " float big = h2 * h2;\n" +                                         // many small ones, few big ones
+            " float w = max(0.62, wpx * (0.55 + 0.75 * big)) / uResX * cols;\n" +
+            " float dx = (fract(gx) - 0.5 - (h1 - 0.5) * 0.74) / w;\n" +
+            " float L = min(0.86, len * uLenK * rows * (0.60 + 0.65 * big));\n" +
+            " float s = (1.0 - fract(yy)) / L;\n" +                              // 0 at the drop, 1 at the end of its streak
+            " if (s > 1.0) return 0.0;\n" +
+            " float along = smoothstep(0.0, 0.10 + 0.25 * blur, s) * (1.0 - s) * (1.35 - 0.55 * s);\n" +
+            " float across = exp(-dx * dx * mix(2.6, 1.3, blur));\n" +
+            " return alpha * across * along * step(uSkip, h3) * (0.38 + 0.62 * h1);\n" +
             "}\n" +
             "void main(){\n" +
             " vec2 uv = vUV;\n" +
             " float s = 0.0;\n" +
             " if (uQual > 0.30) {\n" +
-            "  s += layer(uv, 26.0, 2.2, 0.88, 0.14, 0.55, 0.30, 1.0);\n" +
-            "  s += layer(uv, 17.0, 2.6, 1.20, 0.13, 0.80, 0.38, 2.0);\n" +
+            "  s += layer(uv, 41.0, 5.2, 0.95, 0.040, 0.62, 0.26, 0.0, 1.0);\n" +
+            "  s += layer(uv, 27.0, 3.7, 1.30, 0.062, 0.72, 0.34, 0.0, 2.0);\n" +
             " }\n" +
-            " if (uQual > 0.65) s += layer(uv, 11.0, 3.0, 1.55, 0.12, 1.15, 0.42, 3.0);\n" +
-            " s += layer(uv, 7.0, 3.4, 1.95, 0.11, 1.55, 0.38, 4.0);\n" +
+            " s += layer(uv, 16.0, 2.5, 1.85, 0.098, 0.95, 0.42, 0.0, 3.0);\n" +
+            " if (uQual > 0.65) s += layer(uv, 6.0, 1.35, 2.60, 0.190, 3.6, 0.13, 1.0, 4.0);\n" +
             " s *= uDensity;\n" +
-            " float a = clamp(s, 0.0, 0.82);\n" +
             " float fl = clamp(uFlash, 0.0, 1.3);\n" +
-            // a lightning strike lights the sky from the top and makes every streak glint
-            " float sky = smoothstep(0.12, 1.0, vUV.y);\n" +
-            " float glow = fl * (0.012 + 0.045 * sky);\n" +
-            " float aa = min(0.86, a * (1.0 + 0.55 * fl));\n" +
-            " vec3 col = mix(vec3(0.76, 0.86, 1.0), vec3(0.92, 0.95, 1.0), clamp(fl * 0.6, 0.0, 1.0));\n" +
-            " vec3 rgb = col * aa + vec3(0.72, 0.80, 1.0) * glow;\n" +
-            " gl_FragColor = vec4(rgb * uDim, clamp(aa + glow, 0.0, 1.0)) * uFade; }";
+            // drops are little lenses full of sky: bright high up, dim down where the ground is in them; a flash makes every one glint
+            " float a = clamp(s * (0.72 + 0.42 * uv.y) * (1.0 - 0.30 * uNightK) * (1.0 + 1.5 * fl), 0.0, 0.80);\n" +
+            " vec3 col = mix(vec3(0.80, 0.86, 0.93), vec3(0.94, 0.96, 1.0), clamp(fl * 0.7, 0.0, 1.0));\n" +
+            " gl_FragColor = vec4(col * a * uDim, a) * uFade; }";
 
     private int pSnow, pRain;
     private int quadBuf;
@@ -440,11 +463,15 @@ final class WeatherGL extends SurfaceView implements SurfaceHolder.Callback {
         fallT = (fallT + dt * (!live ? 1f : snow ? 0.75f + 0.55f * strength : 0.70f + 0.60f * strength)) % 3600f;
         GLES20.glUniform1f(loc(prog, "uTime"), fallT);
         GLES20.glUniform1f(loc(prog, "uFade"), fade);
-        GLES20.glUniform1f(loc(prog, "uSkip"), !live ? (snow ? 0.22f : 0f) : snow ? 0.78f - 0.68f * strength : 0.72f - 0.72f * strength);
+        GLES20.glUniform1f(loc(prog, "uSkip"), !live ? (snow ? 0.22f : 0f) : snow ? 0.78f - 0.68f * strength : 0.80f - 0.42f * strength);
         if (snow) GLES20.glUniform1f(loc(prog, "uSizeK"), live ? 0.82f + 0.36f * strength : 1f);
         else GLES20.glUniform1f(loc(prog, "uLenK"), live ? 0.65f + 0.75f * strength : 1f);
         GLES20.glUniform1f(loc(prog, "uQual"), saving ? Math.min(quality, 0.45f) : quality);
+        // how far the wind has carried them: added up, never wind x time (then every gust shoved the whole picture sideways)
+        drift = (drift + w * dt * (snow ? 1f : 1.4f)) % 1000f;
+        GLES20.glUniform1f(loc(prog, "uDrift"), drift);
         GLES20.glUniform1f(loc(prog, "uWind"), w);
+        if (!snow) GLES20.glUniform1f(loc(prog, "uNightK"), night ? 1f : 0f);
         GLES20.glUniform1f(loc(prog, "uDim"), d);
         float dens = live ? 0.50f + 0.65f * strength : 0.45f + 1.10f * strength;   // (live: it also falls in front of the clock)
         GLES20.glUniform1f(loc(prog, "uDensity"), dens);

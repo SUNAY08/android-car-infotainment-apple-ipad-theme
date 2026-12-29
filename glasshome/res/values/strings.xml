@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="drive_access_desc">Lets Glass Home put Google Maps and its own panel side by side (Drive mode). It does not read anything on the screen.</string>
+    <string name="vol_access_desc">Lets Glass Home handle the volume keys itself, so its own volume bar appears instead of Android\'s. It does not read anything on the screen.</string>
 </resources>

@@ -28,7 +28,7 @@ import android.widget.TextView;
  *
  * The unit shows its own call bar and volume box in the same place. This banner sits exactly on top of them, so they
  * are never seen. Calls drop in like the Dynamic Island: black, flat against the top edge, round at the bottom.
- * Volume is an iOS-style glass capsule in the very place and size of the unit's box.
+ * Volume is a glass card in the very place, size and shape of the unit's box.
  */
 final class TopBanner {
     interface Actions { void answer(); void hangUp(); void openPhone(); void volume(float f); void volumeDone();
@@ -41,13 +41,12 @@ final class TopBanner {
     /** The Bluetooth app's call bar is 800 x 90 at x 240..1040 (measured on the car); ours just covers it. */
     static final int W = 808, H_CALL = 100;
     /**
-     * Volume: exactly the box you see from the unit (com.tw.service). Its window is 721 x 158 at x 279, y 0 (or right
-     * below the status bar, in apps that show it), but the
-     * picture in it (panel_background2) has see-through edges: the box itself is x 292..988, y 14..141 with corners
-     * of 8. A capsule leaves that box's corners open, so {@link Glass} fills them with the theme's own picture from behind.
-     * Over another app that picture can't be had: there the card takes the box's outline, or the old box would show.
+     * Volume: exactly the box you see from the unit (com.tw.service), no bigger. Its window is 721 x 158, but the
+     * edges of its picture are see-through: the box itself is x 292..988, y 14..141 with corners of 8 (measured on
+     * screenshots from the car). A capsule would leave the box's corners in sight, so ours has the box's own shape,
+     * its corners a touch fuller so that the old rim can't glint through ours.
      */
-    static final int W_VOL = 696, H_VOL = 127, Y_VOL = 14, R_VOL = 8;
+    static final int W_VOL = 696, H_VOL = 127, Y_VOL = 14, R_VOL = 7;
     private static final int R = 20;
     private int sheetH = H_CALL - 6;
 
@@ -229,7 +228,10 @@ final class TopBanner {
     }
 
     private final Runnable blurWall = new Runnable() {
-        @Override public void run() { glass.backdrop(wall, (ctx.getResources().getDisplayMetrics().widthPixels - px(W_VOL)) / 2, px(Y_VOL)); }
+        @Override public void run() {
+            int x = (ctx.getResources().getDisplayMetrics().widthPixels - px(W_VOL)) / 2;
+            glass.backdrop(wall, x, px(Y_VOL));
+        }
     };
 
     private int volMax = 40;
@@ -271,14 +273,7 @@ final class TopBanner {
         if (!callUp && !volUp) { hide(); return; }
         boolean vol = !callUp;
         content(vol);
-        if (vol) {
-            if (!shown || !glassLast) {
-                lookBehind(false);                     // the wallpaper is quick; the icons and text follow once the capsule is up
-                ui.removeCallbacks(fullScene);
-                if (glass.capsule()) ui.post(fullScene);
-            }
-            glass.theme();
-        }
+        if (vol) glass.theme();
         glassLast = vol;
         show();
     }
@@ -291,30 +286,7 @@ final class TopBanner {
     }
 
     /** Another app came in front (or the theme came back) while the volume is up. */
-    void sceneChanged() { if (shown && glassLast && volUp) lookBehind(false); }
-
-    private final Runnable fullScene = new Runnable() { @Override public void run() { if (shown && glassLast) lookBehind(true); } };
-
-    private android.graphics.Bitmap scene;
-    private int slowScenes;
-
-    /** Fetches what lies behind the capsule's corners. Too slow three times: from then on only the wallpaper. */
-    private void lookBehind(boolean all) {
-        if (all && slowScenes >= 3) return;
-        long t0 = SystemClock.elapsedRealtime();
-        boolean ok = false;
-        try {
-            int w = px(W_VOL), h = px(H_VOL);
-            if (scene == null || scene.getWidth() != w || scene.getHeight() != h) scene = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
-            Canvas c = new Canvas(scene);
-            c.translate(-(ctx.getResources().getDisplayMetrics().widthPixels - w) / 2, -px(Y_VOL));
-            ok = actions.behind(c, all, addedAt);
-        } catch (Throwable t) { android.util.Log.w("GlassHome", "volume capsule: " + t); }
-        glass.behind(ok ? scene : null);
-        long ms = SystemClock.elapsedRealtime() - t0;
-        if (all) slowScenes = ms > 120 ? slowScenes + 1 : 0;
-        android.util.Log.i("GlassHome", "volume capsule " + (ok ? all ? "over the theme" : "over the wallpaper" : "over another app") + ", " + ms + " ms");
-    }
+    void sceneChanged() { if (shown && glassLast && volUp) glass.theme(); }
 
     private static final int FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
     /**
@@ -399,7 +371,6 @@ final class TopBanner {
             if (shown || !attach()) return;
             glassLast = true;
             content(true);
-            lookBehind(false);
             put(true, false);
             root.setTranslationY(0);
             root.setAlpha(1f);
@@ -566,8 +537,6 @@ final class TopBanner {
      * thin rim that is bright above and fades below. Opaque, so the unit's own box never shows through.
      */
     private static final class Glass extends View {
-        private float gr = R_VOL;
-        private android.graphics.Bitmap scene;
         private boolean drawnDark;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG),
                 rim = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -582,15 +551,6 @@ final class TopBanner {
             rim.setStyle(Paint.Style.STROKE);
             rim.setStrokeWidth(1.6f);
         }
-
-        /** The picture around the capsule; null = not to be had, then the card has the unit's own outline. */
-        void behind(android.graphics.Bitmap b) {
-            scene = b;
-            gr = b == null ? R_VOL : H_VOL / 2f;
-            invalidate();
-        }
-
-        boolean capsule() { return scene != null; }
 
         void theme() { if (drawnDark != Theme.dark) invalidate(); }
 
@@ -620,46 +580,37 @@ final class TopBanner {
                 blurred = android.graphics.Bitmap.createScaledBitmap(s2, bw, bh, true);
                 s2.recycle();
                 small.recycle();
-                android.util.Log.i("GlassHome", "glass backdrop " + w.getWidth() + "x" + w.getHeight() + " " + w.getConfig()
-                        + " alpha@centre " + Integer.toHexString(blurred.getPixel(bw / 2, bh / 2)));
             } catch (Throwable t) { blurred = null; android.util.Log.w("GlassHome", "glass backdrop: " + t); }
             invalidate();
         }
 
         @Override protected void onDraw(Canvas c) {
-            float w = getWidth(), h = getHeight();
             boolean dark = drawnDark = Theme.dark;
-            float top = 0;
-            card.set(0, 0, w, h);                       // no shadow: nothing outside the unit's own outline
-            p.setShader(null);
-            p.setColor(0xFF000000);                     // a bitmap takes the paint's alpha: it must be full
-            if (scene != null) c.drawBitmap(scene, null, card, p);
+            float w = getWidth(), h = getHeight();
+            card.set(0, 0, w, h);                                              // no shadow: nothing outside the box's outline
             clip.reset();
-            clip.addRoundRect(card, gr, gr, Path.Direction.CW);
+            clip.addRoundRect(card, R_VOL, R_VOL, Path.Direction.CW);
+            p.setShader(null);
+            p.setColorFilter(null);
+            p.setColor(dark ? 0xFF2A2A30 : 0xFFC9CCD3);
+            c.drawPath(clip, p);                                                // solid base: nothing ever shows through
             c.save();
             c.clipPath(clip);
-            p.setColor(dark ? 0xFF2A2A30 : 0xFFC9CCD3);                  // solid base: nothing ever shows through
-            c.drawRect(card, p);
             if (blurred != null) {
                 p.setColorFilter(new android.graphics.ColorMatrixColorFilter(new float[]{   // a little brighter, more colour
                         1.25f, 0, 0, 0, 14,   0, 1.25f, 0, 0, 14,   0, 0, 1.25f, 0, 14,   0, 0, 0, 1, 0}));
                 c.drawBitmap(blurred, null, card, p);
                 p.setColorFilter(null);
-            } else {
-                p.setColor(dark ? 0xFF2A2A30 : 0xFFD8DAE0);
-                c.drawRect(card, p);
             }
-            p.setShader(null);
-            p.setColor(dark ? 0x8C16161A : 0x99F4F5F8);                  // the frosted tint
+            p.setColor(dark ? 0x8C16161A : 0x99F4F5F8);                      // the frosted tint
             c.drawRect(card, p);
-            float cardH = h - top;
-            p.setShader(new LinearGradient(0, top, 0, top + cardH * 0.55f, dark ? 0x33FFFFFF : 0x66FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
-            c.drawRect(card, p);                                            // light from above
+            p.setShader(new LinearGradient(0, 0, 0, h * 0.55f, dark ? 0x33FFFFFF : 0x66FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+            c.drawRect(card, p);                                                // light from above
             p.setShader(null);
             c.restore();
             card.inset(0.8f, 0.8f);
-            rim.setShader(new LinearGradient(0, top, 0, h, dark ? 0x80FFFFFF : 0xE6FFFFFF, dark ? 0x14FFFFFF : 0x40FFFFFF, Shader.TileMode.CLAMP));
-            c.drawRoundRect(card, gr - 1, gr - 1, rim);
+            rim.setShader(new LinearGradient(0, 0, 0, h, dark ? 0x80FFFFFF : 0xE6FFFFFF, dark ? 0x14FFFFFF : 0x40FFFFFF, Shader.TileMode.CLAMP));
+            c.drawRoundRect(card, R_VOL - 1, R_VOL - 1, rim);
         }
     }
 

@@ -399,8 +399,17 @@ public class MainActivity extends Activity {
     private int twMax = 40;
     /** True once the unit's own service reports the volume: then it is the only volume source used. */
     private boolean twVolume;
-    private int twRequested = -1, lastVolStep = -1;
-    private long twRequestedAt;
+    private int lastVolStep = -1;
+    // Unit volume requests in flight. The unit answers asynchronously and its replies can arrive after a newer
+    // request (or be the level lowered for Maps' voice), so stepping from a stale reply made "+" go down.
+    // Every level we ask for is remembered for a moment: its echo confirms the step, an echo of an earlier
+    // step is ignored, and anything else is the unit's real level (a clamp, a knob, another app).
+    private static final long TW_ASK_WINDOW = 1800L;
+    private int twTarget = -1;
+    private long twTargetAt;
+    private final int[] askVal = new int[8];
+    private final long[] askAt = new long[8];
+    private int askNext, askCount;
 
     // ------------------------------------------------------------ music back to full after Google Maps speaks
     /**
@@ -470,28 +479,21 @@ public class MainActivity extends Activity {
             // you turned it yourself while the voice spoke or just after: that is the level you want. Putting the
             // old one back here is what made "-" end up louder (and the unit's own restore then made "+" quieter).
             boolean turned = keyVolAt > 0 && keyVolAt >= navStartAt - 500;
-            if (turned) {
-                android.util.Log.i("GlassVol", "volume turned during the voice: kept as you set it");
-                userVol = lastVolSeen;
-            }
+            if (turned) android.util.Log.i("GlassVol", "volume turned during the voice: kept as you set it");
             try { if (AudioFx.on) AudioFx.apply(); } catch (Throwable ignored) {}      // the equalizer back on, as set
             if (userVol <= 0 || turned) return;
             if (twVolume) {
-                volAskedAt = SystemClock.elapsedRealtime();
-                tw.requestVolume();
-                ui.postDelayed(new Runnable() {
-                    @Override public void run() {
-                        if (navSpeaking || lastVolSeen < 0 || lastVolSeen >= userVol) return;
-                        android.util.Log.i("GlassVol", "music stayed lower after the voice (" + lastVolSeen + " < " + userVol + "): back up");
-                        volRestoredAt = android.os.SystemClock.elapsedRealtime();
-                        if (tw.setVolume(userVol)) { twRequested = userVol; twRequestedAt = volRestoredAt; lastVolStep = userVol; }
-                    }
-                }, 400);
+                // the last level the unit reported (the ducked one) against what you had set
+                if (lastVolSeen >= 0 && lastVolSeen < userVol) {
+                    android.util.Log.i("GlassVol", "music stayed lower after the voice (" + lastVolSeen + " < " + userVol + "): back up");
+                    volRestoredAt = SystemClock.elapsedRealtime();
+                    if (askUnitVolume(userVol)) lastVolStep = userVol;
+                }
             } else if (audio != null) {
                 int now = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
                 if (now < userVol) {
                     android.util.Log.i("GlassVol", "music stayed lower after the voice (" + now + " < " + userVol + "): back up");
-                    volRestoredAt = android.os.SystemClock.elapsedRealtime();
+                    volRestoredAt = SystemClock.elapsedRealtime();
                     audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, userVol, 0);
                 }
             }
@@ -709,7 +711,9 @@ public class MainActivity extends Activity {
     private void btCatchUp(boolean force) {
         if (gone) return;
         long now = SystemClock.elapsedRealtime();
-        if (!force && now - btCheckedAt < (btTitle == null ? 3000 : 10_000)) return;
+        // Checked along with the one-second progress loop: app / Bluetooth switches react at once, while the
+        // expensive parts (song lookup, cover, length) keep their own limits below.
+        if (!force && now - btCheckedAt < 800) return;
         btCheckedAt = now;
         if (audio == null) return;
         if (!btPhoneConnected()) {
@@ -723,7 +727,16 @@ public class MainActivity extends Activity {
         String look = "sound " + sound + ", phone streaming " + phoneSound + ", app plays " + appPlays + ", known playing " + btPlaying;
         if (!look.equals(btLook)) { btLook = look; android.util.Log.i("GlassHome", "bt check: " + look); }
         if (appPlays) {                                         // music from the unit itself: not the phone's turn
+            boolean currentPlays = false;
+            if (controller != null && !isBt(controller)) {
+                try {
+                    PlaybackState cs = controller.getPlaybackState();
+                    currentPlays = cs != null && (cs.getState() == PlaybackState.STATE_PLAYING
+                            || cs.getState() == PlaybackState.STATE_BUFFERING);
+                } catch (Throwable ignored) {}
+            }
             if (btPlaying && !phoneSound) { setBtPlaying(false); repickSource(); }
+            else if (!currentPlays) repickSource();              // a unit app started while a paused/BT source was shown
             return;
         }
         boolean changed = false;
@@ -740,6 +753,8 @@ public class MainActivity extends Activity {
                 if (newBtSong(song[0], song[1])) changed |= !song[0].equals(before);
             } else if (btTitle == null) restoreBtSong();
             // (this unit's Android keeps no song for bt.song(): its own Bluetooth app does)
+            // Three quick asks are enough for one song; if the phone stayed silent, try a short round again a minute later.
+            if (btTitle == null && btAsks >= 3 && now - btAskedAt >= 60_000) btAsks = 0;
             if ((btTitle == null || btGuess) && btAsks < 3 && now - btAskedAt >= 6000 && tw.askSong()) { btAskedAt = now; btAsks++; }
             if (btTitle != null && !btTitle.equals(before)) changed = true;
         }
@@ -752,11 +767,10 @@ public class MainActivity extends Activity {
 
     /** When the phone's Bluetooth music last started or changed song (0 = never). */
     private long btActiveAt;
-    /** When each app on the unit was last started or changed song, and the latest such moment. */
+    /** When each app on the unit was last started or changed song. */
     private final java.util.HashMap<String, Long> appPlayingSince = new java.util.HashMap<>();
     /** Last title seen from each app, so a new song counts as a new start and beats a stale Bluetooth title. */
     private final java.util.HashMap<String, String> appTrack = new java.util.HashMap<>();
-    private long appActiveAt;
 
     /** Something changed on the Bluetooth side: look again at which source should be on screen. */
     private void repickSource() {
@@ -829,7 +843,7 @@ public class MainActivity extends Activity {
     private TopBanner banner;
     private String callName, callNumber;
     private int lastCallState = -1, lastTwVol = -1;
-    private long volAskedAt;
+    private long volBroadcastAt;
     private boolean reverseOn;
     private long callChangedAt;
 
@@ -1291,27 +1305,39 @@ public class MainActivity extends Activity {
             }
             @Override public void onVolume(int value) {
                 twVolume = true;
-                // a real change (not just our own "what is it?" question): the iPhone-style volume banner
-                boolean ours = value == twRequested && android.os.SystemClock.elapsedRealtime() - twRequestedAt < 1500;
+                long now = android.os.SystemClock.elapsedRealtime();
+                boolean voice = navVoiceWindow();
+                boolean ours = twTarget == value && now - twTargetAt < TW_ASK_WINDOW;
+                if (!ours && asked(value, now)) {
+                    // an earlier step's reply (or a query answer from before our newest step): taking it would step back
+                    android.util.Log.i("GlassVol", "unit volume stale reply " + value + " (latest ask " + twTarget + ")");
+                    return;
+                }
+                boolean pending = twTarget >= 0 && now - twTargetAt < TW_ASK_WINDOW;
+                int askedFor = twTarget;
+                if (ours) twTarget = -1;                       // confirmed; the level stays in askVal for late echoes
+                else if (pending && !voice) {
+                    // not one of our steps: a real level (the unit's top is lower than asked, or it changed elsewhere)
+                    if (value > 0 && value < askedFor && askedFor == twMax) twMax = value;
+                    twTarget = -1;
+                }
+                // The system handled a volume key in another app (Android broadcasts every volume change): our card
+                // must cover the unit's box.
+                boolean external = now - volBroadcastAt < 900;
                 if (!ours && lastTwVol >= 0 && Math.abs(value - lastTwVol) <= 2 && value != lastTwVol)
-                    keyVolAt = android.os.SystemClock.elapsedRealtime();     // one step: a key / knob, i.e. you
-                // already at the very top or bottom: the unit still shows its box for the key, so ours has to come too.
-                // (An answer to our own question looks the same, so not right after asking.)
-                boolean atEnd = value == lastTwVol && (value == 0 || value >= twMax) && android.os.SystemClock.elapsedRealtime() - volAskedAt > 1500;
+                    keyVolAt = now;                                          // one step: a key / knob, i.e. you
                 if (banner != null) {
                     banner.keep();
-                    if (!ours && lastTwVol >= 0 && (value != lastTwVol || atEnd) && !banner.callShowing())
+                    if (!ours && lastTwVol >= 0 && !banner.callShowing() && !voice
+                            && (value != lastTwVol || external))
                         banner.volume(value, twMax > 0 ? Math.max(twMax, value) : 40);
                     banner.wallpaper(currentWall());
                 }
-                android.util.Log.i("GlassVol", "unit volume " + lastTwVol + " -> " + value + (navVoiceWindow() ? " (voice)" : ""));
+                android.util.Log.i("GlassVol", "unit volume " + lastTwVol + " -> " + value
+                        + (voice ? " (voice)" : "") + (ours ? " (ours)" : ""));
                 lastTwVol = value;
                 volSeen(value);
-                // asked for the top and got less back: that is the unit's real maximum (only right after asking --
-                // a level lowered for Google's voice used to be taken as the maximum, and the music stayed quieter)
-                if (twRequested == twMax && value < twRequested && value > 0 && !navVoiceWindow()
-                        && android.os.SystemClock.elapsedRealtime() - twRequestedAt < 2000) twMax = value;
-                else if (value > twMax) twMax = value;
+                if (value > twMax) twMax = value;
                 if (volume != null && twMax > 0) volume.set(value / (float) twMax);
                 if (floatPanel != null && twMax > 0) floatPanel.setVolume(value / (float) twMax);
             }
@@ -1505,6 +1531,7 @@ public class MainActivity extends Activity {
         super.onResume();
         Fit.apply(this);
         resumed = true;
+        if (!isPanel()) enableVolumeKeys();
         if (!isPanel()) Stats.resume(this);
         if (!isPanel()) Ping.resume(this);
         if (updates != null) updates.schedule();
@@ -1515,6 +1542,7 @@ public class MainActivity extends Activity {
         updateClock();
         updateRadios();
         startGps();
+        noteForegroundSource();
         startMedia();
         phone.refresh();
         readVolume();
@@ -1549,7 +1577,6 @@ public class MainActivity extends Activity {
         if (keys != null) keys.hide();                     // leaving for an app: the keyboard goes too
         ui.removeCallbacks(netLoop);
         resumed = false;
-        if (banner != null) banner.sceneChanged();
         watchSaver();
         if (!isPanel()) Stats.pause();
         if (!isPanel()) Ping.pause();
@@ -1920,9 +1947,170 @@ public class MainActivity extends Activity {
     /** Arrow or Tab keys show which button has the focus; a touch (or any other key, like the car's volume) doesn't. */
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
+        if (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            // Keep Android/SystemUI from showing its own volume panel over Glass Home's iOS capsule.
+            // We change the unit's real volume ourselves (Tw) and show the capsule straight away.
+            if (e.getAction() == KeyEvent.ACTION_DOWN) nudgeVolume(k == KeyEvent.KEYCODE_VOLUME_UP);
+            return true;
+        }
+        if (isMediaKey(k)) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) handleMediaKey(k);
+            return true;
+        }
         if (e.getAction() == KeyEvent.ACTION_DOWN && (k == KeyEvent.KEYCODE_TAB || k >= KeyEvent.KEYCODE_DPAD_UP && k <= KeyEvent.KEYCODE_DPAD_RIGHT))
             Ui.keyNavigation = true;
         return super.dispatchKeyEvent(e);
+    }
+
+    /** For the accessibility key filter (see VolAccess): one step on the real unit volume, with our capsule. */
+    static boolean volumeKey(final boolean up) {
+        final MainActivity m = current == null ? null : current.get();
+        if (m == null || m.gone || m.isDestroyed()) return false;
+        m.ui.post(new Runnable() { @Override public void run() { m.nudgeVolume(up); } });
+        return true;
+    }
+
+    /**
+     * Answer / end / voice keys that reach Android as ordinary key events: a Bluetooth or USB headset, a phone-link
+     * app forwarding its buttons, or a firmware variant that exposes the steering wheel keys to apps. (On this unit
+     * the wheel's own keys are consumed inside com.tw.service before Android ever sees them -- see HANDOFF.md.)
+     */
+    static boolean isMediaKey(int k) {
+        return k == KeyEvent.KEYCODE_CALL || k == KeyEvent.KEYCODE_ENDCALL || k == KeyEvent.KEYCODE_HEADSETHOOK
+                || k == KeyEvent.KEYCODE_VOICE_ASSIST || k == KeyEvent.KEYCODE_ASSIST;
+    }
+
+    /** Same keys, from anywhere (the accessibility key filter): handled on the UI thread. */
+    static boolean mediaKey(final int k) {
+        final MainActivity m = current == null ? null : current.get();
+        if (m == null || m.gone || m.isDestroyed()) return false;
+        m.ui.post(new Runnable() { @Override public void run() { m.handleMediaKey(k); } });
+        return true;
+    }
+
+    private void handleMediaKey(int k) {
+        boolean ringing = lastCallState == Tw.INCOMING || lastCallState == Tw.WAITING;
+        boolean inCall = lastCallState >= 0;
+        if (k == KeyEvent.KEYCODE_CALL) {
+            if (ringing) tw.answer();
+            else if (!inCall) showPhone();                 // no call: the Call button opens the phone page
+        } else if (k == KeyEvent.KEYCODE_ENDCALL) {
+            if (inCall) tw.hangUp();
+        } else if (k == KeyEvent.KEYCODE_HEADSETHOOK) {
+            if (ringing) tw.answer();
+            else if (inCall) tw.hangUp();
+            else voice();
+        } else if (k == KeyEvent.KEYCODE_VOICE_ASSIST || k == KeyEvent.KEYCODE_ASSIST) {
+            voice();
+        }
+        android.util.Log.i("GlassHome", "media key " + k + " (call state " + lastCallState + ")");
+    }
+
+    /** Opens the voice assistant (Google's voice search on this unit). */
+    void voice() {
+        try {
+            Intent v = new Intent("android.intent.action.VOICE_COMMAND");
+            v.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(v);
+            return;
+        } catch (Exception ignored) {}
+        try {
+            Intent v = new Intent("android.speech.action.WEB_SEARCH");
+            v.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(v);
+        } catch (Exception e) {
+            Toast.makeText(this, "No voice assistant is set up", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /**
+     * Makes sure our key filter (VolAccess) is on, so volume keys are handled here in every app and Android's
+     * own volume panel never shows. Needs WRITE_SECURE_SETTINGS (the unit grants it once over adb, as for GPS).
+     * Without it everything still works on the Home screen through dispatchKeyEvent.
+     */
+    private void enableVolumeKeys() {
+        try {
+            if (VolAccess.instance != null) return;
+            android.content.ContentResolver cr = getContentResolver();
+            String comp = new android.content.ComponentName(this, VolAccess.class).flattenToString();
+            String cur = android.provider.Settings.Secure.getString(cr, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (cur != null) {
+                for (String c : cur.split(":")) if (c.equalsIgnoreCase(comp)) {
+                    if (android.provider.Settings.Secure.getInt(cr, android.provider.Settings.Secure.ACCESSIBILITY_ENABLED, 0) != 1)
+                        android.provider.Settings.Secure.putInt(cr, android.provider.Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+                    return;
+                }
+            }
+            String next = (cur == null || cur.isEmpty()) ? comp : cur + ":" + comp;
+            android.provider.Settings.Secure.putString(cr, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, next);
+            android.provider.Settings.Secure.putInt(cr, android.provider.Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+        } catch (Throwable ignored) {}
+    }
+
+    /** One volume key step on the real system volume, with the iOS capsule (no Android panel). */
+    private void nudgeVolume(boolean up) {
+        int max = twMax > 0 ? twMax : 40;
+        if (twVolume) {
+            long now = SystemClock.elapsedRealtime();
+            // While our last step is still on its way to the unit, step from what we asked for -- not from a
+            // late reply for an earlier step, which is how a quick "+" ended up quieter.
+            int cur = twPending(now) ? twTarget : lastTwVol >= 0 ? lastTwVol : 0;
+            int next = Math.max(0, Math.min(max, cur + (up ? 1 : -1)));
+            if (askUnitVolume(next)) {
+                keyVolAt = now;
+                lastVolStep = next;
+                userVol = next;
+                lastTwVol = next;
+                if (banner != null && !banner.callShowing()) {
+                    banner.keep();
+                    banner.volume(next, max);
+                    banner.wallpaper(currentWall());
+                }
+                if (volume != null && max > 0) volume.set(next / (float) max);
+                if (floatPanel != null && max > 0) floatPanel.setVolume(next / (float) max);
+                return;
+            }
+        }
+        if (audio == null) return;
+        int amax = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+        if (amax <= 0) return;
+        int cur = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+        int next = Math.max(0, Math.min(amax, cur + (up ? 1 : -1)));
+        if (next == cur && banner == null) return;
+        audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, next, 0);
+        volSeen(next);
+        keyVolAt = SystemClock.elapsedRealtime();
+        if (banner != null && !banner.callShowing()) {
+            banner.keep();
+            banner.volume(next, amax);
+            banner.wallpaper(currentWall());
+        }
+        if (volume != null) volume.set(next / (float) amax);
+        if (floatPanel != null) floatPanel.setVolume(next / (float) amax);
+    }
+
+    /** Sends a unit volume step and remembers it so its (possibly late) echo can be recognised. */
+    private boolean askUnitVolume(int v) {
+        if (!tw.setVolume(v)) return false;
+        long now = SystemClock.elapsedRealtime();
+        twTarget = v;
+        twTargetAt = now;
+        askVal[askNext] = v;
+        askAt[askNext] = now;
+        askNext = (askNext + 1) % askVal.length;
+        if (askCount < askVal.length) askCount++;
+        return true;
+    }
+
+    private boolean twPending(long now) { return twTarget >= 0 && now - twTargetAt < TW_ASK_WINDOW; }
+
+    /** Was this level one we asked the unit for in the last moment? */
+    private boolean asked(int v, long now) {
+        for (int i = 0; i < askCount; i++) {
+            int k = (askNext - 1 - i + askVal.length * 2) % askVal.length;
+            if (askVal[k] == v && now - askAt[k] <= TW_ASK_WINDOW) return true;
+        }
+        return false;
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
@@ -2667,9 +2855,10 @@ public class MainActivity extends Activity {
         navCard = buildNavCard();
         navCard.setVisibility(View.GONE);
         LinearLayout.LayoutParams ncl = new LinearLayout.LayoutParams(-1, -2);
-        ncl.bottomMargin = Ui.dp(14);
+        ncl.bottomMargin = Ui.dp(10);
         rightCol.addView(navCard, ncl);
-        // the card takes exactly the height that's left; inside it only Up Next shrinks, never the buttons
+        // the card takes exactly the height that's left; inside it the cover/title/controls keep their
+        // size and only Up Next (when there is one and there is room) fills the rest
         rightCol.addView(buildMusicCard(true), new LinearLayout.LayoutParams(-1, 0, 1));
         musicWidget = rightCol;
 
@@ -2827,30 +3016,36 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ Google Maps next-turn card
 
     private LinearLayout buildNavCard() {
-        LinearLayout c = card(LinearLayout.HORIZONTAL, 18);
+        // Compact single-line strip: the arrow, distance, road and remaining time never wrap, so the card's
+        // height is fixed and it cannot grow into the music player when Maps changes the road name.
+        LinearLayout c = card(LinearLayout.HORIZONTAL, 12);
         c.setGravity(Gravity.CENTER_VERTICAL);
         navArrow = new ImageView(this);
         navArrow.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        navArrow.setPadding(Ui.dp(10), Ui.dp(10), Ui.dp(10), Ui.dp(10));
+        navArrow.setPadding(Ui.dp(7), Ui.dp(7), Ui.dp(7), Ui.dp(7));
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
         bg.setColor(0xFF1E8E3E);
-        bg.setCornerRadius(Ui.dp(16));
+        bg.setCornerRadius(Ui.dp(14));
         navArrow.setBackground(bg);
-        c.addView(navArrow, sized(76, 76));
+        c.addView(navArrow, sized(52, 52));
         LinearLayout t = new LinearLayout(this);
         t.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams tl = lp(0, -2, 1);
-        tl.leftMargin = Ui.dp(16);
+        tl.leftMargin = Ui.dp(12);
         c.addView(t, tl);
-        navDist = Ui.text(this, 28, WHITE, Ui.MED);
+        navDist = Ui.text(this, 22, WHITE, Ui.MED);
+        navDist.setSingleLine(true);
+        navDist.setEllipsize(android.text.TextUtils.TruncateAt.END);
         t.addView(navDist);
-        navRoad = Ui.text(this, 18, WHITE, Ui.REG);
-        navRoad.setSingleLine(false);
-        navRoad.setMaxLines(2);
+        navRoad = Ui.text(this, 15, WHITE, Ui.REG);
+        navRoad.setSingleLine(true);
+        navRoad.setEllipsize(android.text.TextUtils.TruncateAt.END);
         t.addView(navRoad);
-        navEta = Ui.text(this, 15, Ui.DIM, Ui.REG);
-        LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-2, -2);
-        el.topMargin = Ui.dp(4);
+        navEta = Ui.text(this, 12, Ui.DIM, Ui.REG);
+        navEta.setSingleLine(true);
+        navEta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
+        el.topMargin = Ui.dp(2);
         t.addView(navEta, el);
         c.setClickable(true);
         Ui.pressable(c);
@@ -2863,10 +3058,12 @@ public class MainActivity extends Activity {
     private void updateNav(NavHub.Info i) {
         if (navScreen != null) navScreen.update(i);
         if (floatPanel != null) floatPanel.nav(i);
+        if (gallery != null) gallery.navChanged();
         if (navCard == null) return;
         if (i == null) { navCard.setVisibility(View.GONE); return; }
         navCard.setVisibility(View.VISIBLE);
-        navDist.setText(i.distance == null ? "" : i.distance);
+        String left = NavHub.liveDistance();                         // the running count, not Maps' rounded step in between
+        navDist.setText(left == null ? "" : left);
         navRoad.setText(i.road == null ? "" : i.road);
         navEta.setText(i.eta == null ? "" : i.eta);
         navEta.setVisibility(i.eta == null ? View.GONE : View.VISIBLE);
@@ -3018,7 +3215,7 @@ public class MainActivity extends Activity {
 
     /** fit: the card is given a height and Up Next fills what's left (home); otherwise Up Next shows 3 rows. */
     private LinearLayout buildMusicCard(boolean fit) {
-        LinearLayout music = card(LinearLayout.VERTICAL, 22);
+        LinearLayout music = card(LinearLayout.VERTICAL, 20);
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         artView = new ImageView(this);
@@ -3029,22 +3226,34 @@ public class MainActivity extends Activity {
             }
         });
         artView.setClipToOutline(true);
-        top.addView(artView, sized(100, 100));
+        top.addView(artView, sized(104, 104));
         LinearLayout mt = new LinearLayout(this);
         mt.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams mtl = lp(0, -2, 1);
-        mtl.leftMargin = Ui.dp(18);
+        mtl.leftMargin = Ui.dp(16);
         top.addView(mt, mtl);
-        titleTv = Ui.text(this, 22, WHITE, Ui.MED);
+        titleTv = Ui.text(this, 24, WHITE, Ui.MED);
         titleTv.setSingleLine(false);
         titleTv.setMaxLines(2);
+        titleTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         mt.addView(titleTv);
-        artistTv = Ui.text(this, 17, Ui.DIM, Ui.REG);
+        artistTv = Ui.text(this, 18, Ui.DIM, Ui.REG);
+        artistTv.setSingleLine(true);
+        artistTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, -2);
-        al.topMargin = Ui.dp(6);
+        al.topMargin = Ui.dp(4);
         mt.addView(artistTv, al);
         music.addView(top);
-        if (fit) { cardBody = music; cardTop = top; cardText = mt; }
+        if (fit) {
+            cardBody = music; cardTop = top; cardText = mt;
+            // The card lives in a weighted home cell: its height changes when Maps guidance appears or leaves.
+            // Re-choose the big-cover layout only when there is really room for it, so nothing is ever squeezed.
+            music.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                    if ((b - t) != (ob - ot)) v.post(new Runnable() { @Override public void run() { applyCardBig(); } });
+                }
+            });
+        }
         LinearLayout mid = new LinearLayout(this);
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setPadding(0, Ui.dp(14), 0, 0);
@@ -3061,6 +3270,7 @@ public class MainActivity extends Activity {
         queueScroll1.setFadingEdgeLength(Ui.dp(22));
         queueScroll1.addView(queue1, new FrameLayout.LayoutParams(-1, -2));
         if (fit) {
+            cardMid = mid;
             mid.addView(queueScroll1, new LinearLayout.LayoutParams(-1, 0, 1));          // as many rows as fit, scroll for the rest
             music.addView(mid, new LinearLayout.LayoutParams(-1, 0, 1));
         } else {
@@ -3087,7 +3297,7 @@ public class MainActivity extends Activity {
         Ui.GlyphView prev = control(Glyphs.PREV);
         playGlyph = control(Glyphs.PLAY);
         Ui.GlyphView next = control(Glyphs.NEXT);
-        ctr.addView(prev, lp(0, Ui.dp(56), 1));
+        ctr.addView(prev, lp(0, Ui.dp(60), 1));
         // play / pause on a white disc. The cell is taller than the disc so the card edge cannot slice it.
         FrameLayout playCell = new FrameLayout(this);
         playCell.setClipChildren(false);
@@ -3097,9 +3307,9 @@ public class MainActivity extends Activity {
         playGlyph.setBackground(disc);
         playGlyph.color = 0xFF0B1A20;
         playGlyph.scale = 0.5f;
-        playCell.addView(playGlyph, new FrameLayout.LayoutParams(Ui.dp(48), Ui.dp(48), Gravity.CENTER));
-        ctr.addView(playCell, lp(0, Ui.dp(56), 1));
-        ctr.addView(next, lp(0, Ui.dp(56), 1));
+        playCell.addView(playGlyph, new FrameLayout.LayoutParams(Ui.dp(52), Ui.dp(52), Gravity.CENTER));
+        ctr.addView(playCell, lp(0, Ui.dp(60), 1));
+        ctr.addView(next, lp(0, Ui.dp(60), 1));
         LinearLayout.LayoutParams ctl = new LinearLayout.LayoutParams(-1, -2);
         ctl.topMargin = Ui.dp(8);
         ctl.bottomMargin = Ui.dp(4);
@@ -4509,6 +4719,8 @@ public class MainActivity extends Activity {
             } else if (android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED.equals(a)) {
                 ui.removeCallbacks(phoneGoneCheck);
                 btCheckedAt = 0;
+                btAsks = 0;
+                btAskedAt = -60_000;
                 ui.removeCallbacks(btLinkCheck);
                 ui.postDelayed(btLinkCheck, 500);
             } else if ("android.bluetooth.a2dp-sink.profile.action.CONNECTION_STATE_CHANGED".equals(a)
@@ -4518,6 +4730,8 @@ public class MainActivity extends Activity {
                 if (st == 2) {                       // A2DP sink connected: look for playback shortly
                     ui.removeCallbacks(phoneGoneCheck);
                     btCheckedAt = 0;
+                    btAsks = 0;
+                    btAskedAt = -60_000;
                     ui.removeCallbacks(btLinkCheck);
                     ui.postDelayed(btLinkCheck, 500);
                 } else if (st == 0 || st == 3) {     // disconnected / disconnecting
@@ -4940,14 +5154,131 @@ public class MainActivity extends Activity {
                 @Override public void onActiveSessionsChanged(List<MediaController> list) { if (!gone) pickController(list); }
             };
 
-    private final MediaController.Callback cb = new MediaController.Callback() {
-        @Override public void onMetadataChanged(MediaMetadata m) { if (!gone) repickSource(); }
-        @Override public void onPlaybackStateChanged(PlaybackState s) { if (!gone) repickSource(); }
-        @Override public void onSessionDestroyed() {
-            ui.post(new Runnable() { @Override public void run() { if (!gone) startMedia(); } });
+    /** Every active session is watched, not only the one shown: a background player can start or change song. */
+    private static final class SessionWatch {
+        final MediaController controller;
+        final MediaController.Callback callback;
+        SessionWatch(MediaController c, MediaController.Callback cb) { controller = c; callback = cb; }
+    }
+    private final List<SessionWatch> watches = new ArrayList<>();
+    /** Last song title seen per app (also while paused), so changing it is recognised as a source switch. */
+    private final java.util.HashMap<String, String> sessionSeenTitle = new java.util.HashMap<>();
+    /** Apps just left to come back to Home, in case their media session only appears a moment later (slow app start). */
+    private final java.util.HashMap<String, Long> leftAppAt = new java.util.HashMap<>();
+    private boolean sessionBaseline;
+
+    private static boolean sameSession(MediaController a, MediaController b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        try {
+            MediaSession.Token x = a.getSessionToken(), y = b.getSessionToken();
+            return x != null && x.equals(y);
+        } catch (Throwable ignored) { return false; }
+    }
+
+    private MediaController.Callback callbackFor(final MediaController owner) {
+        return new MediaController.Callback() {
+            @Override public void onMetadataChanged(MediaMetadata m) {
+                if (gone) return;
+                noteSessionTitle(owner, m);
+                repickSource();
+            }
+            @Override public void onPlaybackStateChanged(PlaybackState s) {
+                if (gone) return;
+                noteSessionState(owner, s);
+                repickSource();
+            }
+            @Override public void onSessionDestroyed() {
+                ui.post(new Runnable() { @Override public void run() { if (!gone) startMedia(); } });
+            }
+            @Override public void onQueueChanged(List<MediaSession.QueueItem> q) {
+                if (!gone && sameSession(owner, controller)) refreshQueue();
+            }
+        };
+    }
+
+    /** A title change on an app (even while paused) makes that app the source the user last touched. */
+    private void noteSessionTitle(MediaController owner, MediaMetadata m) {
+        try {
+            String pkg = owner.getPackageName();
+            if ("com.android.bluetooth".equals(pkg) || "com.android.server.telecom".equals(pkg)) return;
+            if (m == null) m = owner.getMetadata();
+            String t = trackTitle(m);
+            if (t == null) return;
+            String prev = sessionSeenTitle.get(pkg);
+            sessionSeenTitle.put(pkg, t);
+            if (prev != null && !prev.equals(t)) markPlayed(pkg);
+        } catch (Throwable ignored) {}
+    }
+
+    /** Play / pause changes also move the source's "last active" time, so pausing the newest app keeps it on top. */
+    private void noteSessionState(MediaController owner, PlaybackState s) {
+        try {
+            String pkg = owner.getPackageName();
+            if ("com.android.bluetooth".equals(pkg) || "com.android.server.telecom".equals(pkg)) return;
+            if (s == null) s = owner.getPlaybackState();
+            int st = s == null ? -1 : s.getState();
+            if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) markPlayed(pkg);
+            else if (appPlayingSince.containsKey(pkg)) markPlayed(pkg);     // just paused after we saw it playing
+        } catch (Throwable ignored) {}
+    }
+
+    /** Keeps one callback per active session; reuses the existing watch for the same session token. */
+    private void syncWatches(List<MediaController> list) {
+        if (list == null) return;
+        List<SessionWatch> keep = new ArrayList<>();
+        for (MediaController m : list) {
+            if (m == null) continue;
+            String p = null;
+            try { p = m.getPackageName(); } catch (Throwable ignored) {}
+            if ("com.android.server.telecom".equals(p)) continue;
+            SessionWatch hit = null;
+            for (SessionWatch w : watches) if (sameSession(w.controller, m)) { hit = w; break; }
+            if (hit == null) {
+                MediaController.Callback c = callbackFor(m);
+                try { m.registerCallback(c, ui); hit = new SessionWatch(m, c); } catch (Throwable ignored) {}
+            }
+            if (hit != null && !keep.contains(hit)) keep.add(hit);
         }
-        @Override public void onQueueChanged(List<MediaSession.QueueItem> q) { if (!gone) refreshQueue(); }
-    };
+        for (SessionWatch w : watches) if (!keep.contains(w)) {
+            try { w.controller.unregisterCallback(w.callback); } catch (Throwable ignored) {}
+        }
+        watches.clear();
+        watches.addAll(keep);
+    }
+
+    /** The watched controller object for this session, registering it if it was not watched yet. */
+    private MediaController watchFor(MediaController m) {
+        if (m == null) return null;
+        for (SessionWatch w : watches) if (sameSession(w.controller, m)) return w.controller;
+        MediaController.Callback c = callbackFor(m);
+        try {
+            m.registerCallback(c, ui);
+            watches.add(new SessionWatch(m, c));
+        } catch (Throwable ignored) {}
+        return m;
+    }
+
+    /** Coming back from a music app: that app was the source the user just left, even if it is paused. */
+    private void noteForegroundSource() {
+        if (!sessionBaseline || !listenerAllowed || msm == null) return;
+        try {
+            String[][] fb = Safety.frontAndBefore(this);
+            if (fb == null) return;
+            // Usually our own resume is already the newest event; if not yet logged, the app we just left is still on top.
+            String prev = null;
+            if (fb[0] != null && fb[0][0] != null && !getPackageName().equals(fb[0][0])) prev = fb[0][0];
+            else if (fb[1] != null) prev = fb[1][0];
+            if (prev == null || prev.equals(getPackageName())) return;
+            long now = SystemClock.elapsedRealtime();
+            leftAppAt.put(prev, now);
+            android.util.Log.i("GlassHome", "foreground source: " + prev);
+            for (MediaController m : msm.getActiveSessions(new ComponentName(this, MediaListener.class))) {
+                if (isBt(m) || "com.android.server.telecom".equals(m.getPackageName())) continue;
+                if (prev.equals(m.getPackageName())) { markPlayed(prev); leftAppAt.remove(prev); return; }
+            }
+        } catch (Throwable ignored) {}
+    }
 
     private void startMedia() {
         stopMedia();
@@ -4966,7 +5297,10 @@ public class MainActivity extends Activity {
 
     private void stopMedia() {
         if (msm != null) try { msm.removeOnActiveSessionsChangedListener(sessions); } catch (Exception ignored) {}
-        if (controller != null) { try { controller.unregisterCallback(cb); } catch (Exception ignored) {} }
+        for (SessionWatch w : watches) {
+            try { w.controller.unregisterCallback(w.callback); } catch (Throwable ignored) {}
+        }
+        watches.clear();
         controller = null;
     }
 
@@ -4974,8 +5308,30 @@ public class MainActivity extends Activity {
         if (gone) return;
         MediaController best = null;
         if (list != null) {
-            MediaController playingApp = null, playingBt = null;
+            syncWatches(list);
             long now = SystemClock.elapsedRealtime();
+            // An app just left to Home whose session appears a moment later is still the source the user chose.
+            for (MediaController m : list) {
+                String p = null;
+                try { p = m.getPackageName(); } catch (Throwable ignored) {}
+                if (p == null || "com.android.bluetooth".equals(p) || "com.android.server.telecom".equals(p)) continue;
+                String t = trackTitle(m.getMetadata());
+                if (t != null && !sessionSeenTitle.containsKey(p)) sessionSeenTitle.put(p, t);
+                Long left = leftAppAt.get(p);
+                if (left != null) {
+                    leftAppAt.remove(p);
+                    if (now - left <= 30_000) markPlayed(p);
+                }
+            }
+            if (!sessionBaseline) {
+                sessionBaseline = true;
+            } else if (leftAppAt.size() > 0) {
+                for (java.util.Iterator<java.util.Map.Entry<String, Long>> it = leftAppAt.entrySet().iterator(); it.hasNext();) {
+                    java.util.Map.Entry<String, Long> e = it.next();
+                    if (e.getValue() == null || now - e.getValue() > 30_000) it.remove();
+                }
+            }
+            MediaController playingApp = null, playingBt = null;
             java.util.HashSet<String> playingNow = new java.util.HashSet<>();
             for (MediaController m : list) {
                 PlaybackState s = m.getPlaybackState();
@@ -4992,15 +5348,15 @@ public class MainActivity extends Activity {
                     String seen = trackTitle(m.getMetadata());
                     String prev = appTrack.get(pkg);
                     boolean fresh = !appPlayingSince.containsKey(pkg);
-                    if (seen != null) appTrack.put(pkg, seen);
+                    if (seen != null) {
+                        appTrack.put(pkg, seen);
+                        sessionSeenTitle.put(pkg, seen);
+                    }
                     if (fresh || (seen != null && !seen.equals(prev))) appPlayingSince.put(pkg, now);
                     if (preferMusic(m, playingApp)) playingApp = m;
                 }
             }
             appPlayingSince.keySet().retainAll(playingNow);
-            long latestApp = 0;
-            for (Long t : appPlayingSince.values()) if (t != null && t > latestApp) latestApp = t;
-            appActiveAt = latestApp;
             // Phone on Bluetooth AND an app on the unit: whichever was started last is the one you're listening to.
             boolean btLive = btPlaying && btActiveAt > 0;
             Long sinceBox = playingApp == null ? null : appPlayingSince.get(playingApp.getPackageName());
@@ -5024,12 +5380,12 @@ public class MainActivity extends Activity {
             if (best == null && !btPlaying) for (MediaController m : list) {
                 String p = m.getPackageName();
                 if ("com.android.server.telecom".equals(p) || isBt(m)) continue;
-                if (trackTitle(m.getMetadata()) == null) continue;
                 long at = playedAt(p);
                 if (at > recentAt) { recentAt = at; recentApp = m; }
             }
             long btAt = btTitle != null && btRelevant() ? playedAt("bt") : 0;
-            if (best == null && btTitle != null && btRelevant() && (btAt >= recentAt || btActiveAt > appActiveAt) && (btAt > 0 || recentApp == null)) {
+            // Compare real "last active" times only: an old Bluetooth start time must never beat a newer paused app.
+            if (best == null && btTitle != null && btRelevant() && (recentApp == null || (btAt > 0 && btAt >= recentAt))) {
                 for (MediaController m : list) if (isBt(m)) { best = m; break; }
                 useController(best);
                 refreshMusic();
@@ -5043,18 +5399,9 @@ public class MainActivity extends Activity {
         refreshMusic();
     }
 
-    /** Keeps the same session's callback in place. Re-registering on every tick dropped updates. */
+    /** All sessions stay watched, so switching source never unregisters the old player's updates. */
     private void useController(MediaController next) {
-        if (next == controller) return;
-        if (next != null && controller != null) {
-            try {
-                MediaSession.Token a = next.getSessionToken(), b = controller.getSessionToken();
-                if (a != null && a.equals(b)) return;          // same session, new controller object: keep the callback
-            } catch (Throwable ignored) {}
-        }
-        if (controller != null) { try { controller.unregisterCallback(cb); } catch (Exception ignored) {} }
-        controller = next;
-        if (controller != null) controller.registerCallback(cb, ui);
+        controller = watchFor(next);
     }
 
     /** YouTube Music before YouTube before the other music apps, when two of them are playing at once. */
@@ -5131,36 +5478,47 @@ public class MainActivity extends Activity {
                     : "This app hasn't shared what plays next.");
             queueEmpty2.setVisibility(next.isEmpty() ? View.VISIBLE : View.GONE);
         }
-        ((View) queueHead1.getParent()).setVisibility(next.isEmpty() ? View.GONE : View.VISIBLE);
-        setCardBig(next.isEmpty());
+        cardNoQueue = next.isEmpty();
+        setCardBig(cardNoQueue);
         layMusic(false);
     }
 
     // ------------------------------------------------------------ home music card: big cover when there's no Up Next
 
-    private LinearLayout cardBody, cardTop, cardText;
-    private boolean cardBig;
+    private LinearLayout cardBody, cardTop, cardText, cardMid;
+    private boolean cardBig, cardNoQueue = true;
+    private static final int CARD_BIG_MIN = 340;      // dp of card height needed for the big centred cover
 
     /**
      * No songs coming up (Bluetooth, or the app shares no queue): instead of an empty card, the cover grows to fill
-     * it, with the title and artist centred underneath. When Up Next returns, it glides back to the small cover.
+     * it, with the title and artist centred underneath. When Up Next returns -- or Maps guidance needs room above --
+     * it glides back to the small cover, keeping the cover, title, artist and controls together.
      */
     private void setCardBig(boolean big) {
-        if (cardTop == null || big == cardBig) return;
+        cardNoQueue = big;
+        applyCardBig();
+    }
+
+    private void applyCardBig() {
+        if (cardTop == null || cardBody == null) return;
+        boolean room = cardBody.getHeight() >= Ui.dp(CARD_BIG_MIN);
+        boolean big = cardNoQueue && room;
+        if (cardMid != null) cardMid.setVisibility(!cardNoQueue && room ? View.VISIBLE : View.GONE);
+        if (big == cardBig) { if (!big) setArtSize(Ui.dp(104)); return; }
         cardBig = big;
         android.transition.TransitionManager.beginDelayedTransition(cardBody,
-                new android.transition.ChangeBounds().setDuration(320).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)));
+                new android.transition.ChangeBounds().setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)));
         cardTop.setOrientation(big ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         cardTop.setGravity(big ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
         cardTop.setLayoutParams(big ? lp(-1, 0, 1) : new LinearLayout.LayoutParams(-1, -2));
         LinearLayout.LayoutParams ml = big ? new LinearLayout.LayoutParams(-1, -2) : lp(0, -2, 1);
-        if (big) ml.topMargin = Ui.dp(14); else ml.leftMargin = Ui.dp(18);
+        if (big) ml.topMargin = Ui.dp(10); else ml.leftMargin = Ui.dp(16);
         cardText.setLayoutParams(ml);
         int g = big ? Gravity.CENTER_HORIZONTAL : Gravity.START;
         titleTv.setGravity(g);
         artistTv.setGravity(g);
         titleTv.setMaxLines(big ? 1 : 2);
-        if (!big) { setArtSize(Ui.dp(100)); return; }
+        if (!big) { setArtSize(Ui.dp(104)); return; }
         cardTop.addOnLayoutChangeListener(fitArt);
         cardTop.requestLayout();
     }
@@ -5169,8 +5527,9 @@ public class MainActivity extends Activity {
     private final View.OnLayoutChangeListener fitArt = new View.OnLayoutChangeListener() {
         @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
             if (!cardBig) { v.removeOnLayoutChangeListener(this); return; }
-            int s = Math.min(r - l, (b - t) - cardText.getMeasuredHeight() - Ui.dp(14));
-            s = Math.max(Ui.dp(100), Math.min(s, Ui.dp(260)));
+            int avail = (b - t) - cardText.getMeasuredHeight() - Ui.dp(10);
+            int s = Math.min(r - l, avail);
+            s = Math.max(Ui.dp(48), Math.min(s, Ui.dp(260)));
             if (artView.getLayoutParams().width != s) {
                 final int size = s;
                 v.post(new Runnable() { @Override public void run() { if (cardBig) setArtSize(size); } });
@@ -5649,7 +6008,12 @@ public class MainActivity extends Activity {
     private void setVolume(float f) {
         int step = Math.round(f * twMax);
         if (step != lastVolStep || !twVolume) {
-            if (tw.setVolume(step)) { twRequested = step; twRequestedAt = android.os.SystemClock.elapsedRealtime(); lastVolStep = step; userVol = step; return; }
+            if (askUnitVolume(step)) {
+                lastVolStep = step;
+                userVol = step;
+                keyVolAt = SystemClock.elapsedRealtime();
+                return;
+            }
         } else return;
         if (audio == null) return;
         int max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
@@ -5657,12 +6021,25 @@ public class MainActivity extends Activity {
         if (s == lastVolStep) return;
         lastVolStep = s;
         userVol = s;
+        keyVolAt = SystemClock.elapsedRealtime();
         audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, s, 0);
     }
 
+    /** Another page's volume slider (the nav player) follows the same unit volume as the Home card and the Dock. */
+    void followVolume(MusicUi.VolumeSlider s) {
+        if (volume != null) { volume.addFollower(s); s.set(volume.level()); }
+    }
+
+    void navVolume(float f) { setVolume(f); if (volume != null) volume.set(f); }
+
+    void volumeSliderReleased() {
+        lastVolStep = -1;
+        ui.postDelayed(new Runnable() { @Override public void run() { readVolume(); } }, 250);
+    }
+
     private void readVolume() {
-        volAskedAt = SystemClock.elapsedRealtime();
-        tw.requestVolume();
+        // A question while our own step is still on its way would only add another late reply to sort out.
+        if (!twPending(SystemClock.elapsedRealtime())) tw.requestVolume();
         if (twVolume || audio == null || volume == null) return;
         int max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
         volSeen(audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC));
@@ -5670,8 +6047,26 @@ public class MainActivity extends Activity {
         if (max > 0 && floatPanel != null) floatPanel.setVolume(audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) / (float) max);
     }
 
+    private final Runnable volQuery = new Runnable() { @Override public void run() { readVolume(); } };
+
     private final BroadcastReceiver volRx = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { readVolume(); }
+        @Override public void onReceive(Context c, Intent i) {
+            if (i == null) return;
+            // Android broadcasts a volume change for every stream: calls, ring, alarm must not drag the music volume.
+            int stream = i.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1);
+            if (stream != -1 && stream != android.media.AudioManager.STREAM_MUSIC) return;
+            volBroadcastAt = SystemClock.elapsedRealtime();
+            ui.removeCallbacks(volQuery);
+            ui.postDelayed(volQuery, 120);                 // a burst of changes asks the unit once
+            // Another app handled the key: Android's white dialog is already up. Put our card over it at once,
+            // instead of waiting for the unit's own callback half a second later.
+            if (!resumed && banner != null && !banner.callShowing()) {
+                int v = lastTwVol >= 0 ? lastTwVol : Math.max(0, userVol);
+                banner.keep();
+                banner.volume(v, twMax > 0 ? Math.max(twMax, v) : 40);
+                banner.wallpaper(currentWall());
+            }
+        }
     };
 
     void media(int which) {
