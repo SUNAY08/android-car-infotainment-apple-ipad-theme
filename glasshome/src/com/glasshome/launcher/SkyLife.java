@@ -16,21 +16,25 @@ import java.util.Random;
  */
 final class SkyLife {
 
-    /** The clouds, shared by the sky, the stars and the lightning: x = how solid, y = light from above, z = how thick. */
+    /**
+     * The clouds, shared by the sky, the stars and the lightning: x = how much they hide, y = sunlight on them, z = light
+     * from the rest of the sky that reaches in between them (their own shading: ambient occlusion). The pictures in
+     * assets/sky are real volumes of cloud, ray-marched once (light scattered and absorbed inside them) and wrapped around
+     * the horizon, so here they only drift by, slowly change shape and take on the light of the hour.
+     */
     static final String GLSL_CLOUD =
-            "uniform sampler2D uNoise; uniform vec2 uC1, uC2, uC3; uniform float uCover, uClouds, uAspect;\n" +
+            "uniform sampler2D uNoise, uS1, uS2; uniform vec2 uC1, uC2, uK1, uK2; uniform float uCover, uClouds, uAspect, uSMix;\n" +
+            "vec3 deck(sampler2D s, vec2 p, vec2 k){ vec3 c = texture2D(s, p).rgb; return vec3(c.b, c.r * c.r * k.x, c.g * c.g * k.y); }\n" +
             "vec3 cloud(vec2 uv){\n" +
             " if (uClouds < 0.01) return vec3(0.0);\n" +
-            // a flat deck seen from below: near and large overhead, far and small lower down, where it thins out
-            " vec2 g = vec2((uv.x - 0.5) * uAspect, 1.0) * (0.86 / (uv.y + 0.16));\n" +
-            " vec2 w = g * vec2(0.20, 0.27) + uC1;\n" +
-            " float a1 = texture2D(uNoise, w).r;\n" +
-            " float fine = texture2D(uNoise, g * vec2(0.52, 0.66) + uC2 + a1 * 0.12).r * 0.31 + texture2D(uNoise, g * vec2(1.45, 1.75) + uC3).r * 0.14;\n" +
-            " float n = a1 * 0.55 + fine;\n" +
-            " float th = mix(0.70, 0.14, uCover);\n" +
-            " float d = smoothstep(th, th + mix(0.17, 0.30, uCover), n) * smoothstep(0.10, 0.62, uv.y) * uClouds;\n" +
-            " float above = texture2D(uNoise, w + vec2(0.022, -0.040)).r * 0.55 + fine;\n" +
-            " return vec3(d, clamp(0.5 + (n - above) * 3.4, 0.0, 1.0), clamp((n - th) * 1.25, 0.0, 1.0)); }\n";
+            " vec2 q = vec2((uv.x - 0.5) * uAspect, uv.y);\n" +
+            " vec2 w = vec2(texture2D(uNoise, q * vec2(0.42, 0.66) + uC2).r, texture2D(uNoise, q * vec2(0.55, 0.80) - uC2.yx).r) - 0.5;\n" +   // they billow
+            " vec2 p = vec2(q.x * 0.2252, 1.0 - uv.y * 0.90) + w * vec2(0.012, 0.040) * uv.y;\n" +
+            " vec3 c = deck(uS1, p + vec2(uC1.x, 0.0), uK1);\n" +
+            " if (uSMix > 0.0) c = mix(c, deck(uS2, p + vec2(uC1.x + 0.37, 0.0), uK2), uSMix);\n" +
+            " float gap = 1.0 - smoothstep(0.12, 0.70, uCover);\n" +             // fewer of them while the sky is mostly clear
+            " if (gap > 0.0) { float h = mix(0.66, 0.16, gap); c.x *= 1.0 - smoothstep(h, h + 0.20, texture2D(uNoise, vec2(p.x + uC1.x, 0.3 + p.y * 0.35)).r); }\n" +
+            " return vec3(c.x * uClouds, c.yz); }\n";
 
     // ------------------------------------------------------------ the stars
 

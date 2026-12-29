@@ -8,6 +8,11 @@ These links always download the newest version:
 
 Each version installs over the one before; nothing needs to be set up again.
 
+## 1.9.4
+
+- Small updates to the weather.
+- Updated icons.
+
 ## 1.9.3
 
 - Live weather over your own wallpaper: rain, snow, clouds, stars and lightning, on Home and the Screen Savers.

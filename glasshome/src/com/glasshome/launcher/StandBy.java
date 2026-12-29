@@ -52,11 +52,16 @@ final class StandBy {
     static boolean isWeather(int style) { return style == RAIN || style == SNOW; }
     /** "Weather Effects", the one switch for it: on = the real weather, whatever it is; off = none at all. Each face has its own. */
     static final String WX = "wx";
+    /** "Navigation Information": one switch for the whole Screen Saver, kept apart from Weather Effects. */
+    static final String NAV = "navinfo";
     /** Test builds only: 0 / 1 stands in front of the switch, never saved. */
     static int testFx = -1;
     /** These stand on plain black, always: never the home screen's wallpaper. The weather is laid straight over the black. */
     static boolean onBlack(int style) { return style == DIGITAL || style == FLOAT || style == LOCK_ART; }
     static boolean weatherOn(int style) { return style != BLANK && (testFx >= 0 ? testFx : get(style, WX)) == 1; }
+    /** Navigation directions on the Screen Saver: on by default, off for Blank, remembered across restarts. */
+    static boolean navOn(int style) { return style != BLANK && prefs != null && prefs.getBoolean("navinfo", true); }
+    static void setNav(boolean on) { prefs.edit().putBoolean("navinfo", on).apply(); }
     static int effect(int style) {
         if (!weatherOn(style) || !WeatherNow.usable()) return WX_OFF;
         int kind = WeatherNow.current().kind;
@@ -114,7 +119,8 @@ final class StandBy {
         Opt bright = new Opt("bright", "Screen brightness", 2, BRIGHT);
         Opt night = new Opt("night", "Dim at night", 1, NIGHT);
         Opt weather = new Opt(WX, "Weather Effects", weatherDefault(style), "Off", "On");
-        boolean weatherRow = true, nightRow = true;
+        Opt nav = new Opt(NAV, "Navigation Information", 1, "Off", "On");
+        boolean weatherRow = true, navRow = true, nightRow = true;
         List<Opt> list = new ArrayList<>();
         switch (style) {
             case DIGITAL: list.add(new Opt("color", "Colour", 0, COLOR_NAMES)); break;
@@ -133,7 +139,7 @@ final class StandBy {
                 night = new Opt("night", "Dim at night", 0, NIGHT);
                 bright = new Opt("bright", "Screen brightness", 0, BRIGHT);
                 break;
-            case BLANK: nightRow = false; weatherRow = false; bright = new Opt("bright", "Screen brightness", 0, BRIGHT); break;
+            case BLANK: nightRow = false; weatherRow = false; navRow = false; bright = new Opt("bright", "Screen brightness", 0, BRIGHT); break;
             // dark like the black lock screen, screen dimmed ("Low") but the words easy to read
             case LYRICS:
                 list.add(new Opt("script", "Lyrics in", 0, Lyrics.SCRIPT_NAMES));
@@ -148,6 +154,7 @@ final class StandBy {
                 break;
         }
         if (weatherRow) list.add(weather);
+        if (navRow) list.add(nav);
         if (nightRow) list.add(night);
         list.add(bright);
         return list.toArray(new Opt[0]);
@@ -183,15 +190,20 @@ final class StandBy {
     }
 
     static int get(int style, String key) {
+        if (NAV.equals(key)) return navOn(style) ? 1 : 0;
         for (Opt o : options(style)) if (o.key.equals(key)) return prefs.getInt(pref(style, key), o.def);
         return 0;
     }
 
     static void cycle(int style, Opt o) {
+        if (NAV.equals(o.key)) { setNav(!navOn(style)); return; }
         prefs.edit().putInt(pref(style, o.key), (get(style, o.key) + 1) % o.values.length).apply();
     }
 
-    static void set(int style, String key, int v) { prefs.edit().putInt(pref(style, key), v).apply(); }
+    static void set(int style, String key, int v) {
+        if (NAV.equals(key)) { setNav(v != 0); return; }
+        prefs.edit().putInt(pref(style, key), v).apply();
+    }
 
     /**
      * The Screen Saver's order for swiping down (next) and up (previous): the clocks first, then the rest, and last
@@ -419,6 +431,8 @@ final class StandBy {
         private final Date clockNow = new Date();
         private final Rect tmpRect = new Rect();
         private final RectF tmp = new RectF(), barFill = new RectF();
+        /** Screensaver navigation card: placement and inner icon / arrow boxes, reused every frame. */
+        private final RectF navCard = new RectF(), navIcon = new RectF(), navArrowBox = new RectF();
         private final Paint.FontMetrics fm = new Paint.FontMetrics();
         /** Small vertical page dots (iOS shows them while you flip faces / widgets): which, how many, until when. */
         private int dotsSide = -1, dotsIdx, dotsCount;
@@ -428,6 +442,7 @@ final class StandBy {
                 syncWeatherAnim();
                 if (!isShown() || style == BLANK) { postDelayed(this, 1000); return; }
                 invalidate();
+                if (navShowing()) { removeCallbacks(navTick); post(navTick); }
                 long nowMs = SystemClock.uptimeMillis();
                 boolean anim = wxAnimAt >= 0 && nowMs - wxAnimAt < 480L;
                 boolean storm = wxLightning();
@@ -441,6 +456,16 @@ final class StandBy {
                 else d = 1000 - System.currentTimeMillis() % 1000 + 5;
                 if (style == PHOTOS && SystemClock.uptimeMillis() - photoAt > 20000) nextPhoto(ClockView.this, 1, getWidth(), getHeight());
                 postDelayed(this, d);
+            }
+        };
+
+        /** Only the navigation card, each time its distance reads differently; the face itself keeps its own pace. */
+        private final Runnable navTick = new Runnable() {
+            @Override public void run() {
+                removeCallbacks(this);
+                if (!isShown() || !navShowing()) return;
+                invalidate((int) navCard.left, (int) navCard.top, (int) navCard.right + 1, (int) navCard.bottom + 1);
+                postDelayed(this, NavHub.nextChange());
             }
         };
 
@@ -529,7 +554,7 @@ final class StandBy {
 
         @Override protected void onSizeChanged(int w, int h, int ow, int oh) { if (style == PHOTOS) ensurePhoto(); }
         @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); removeCallbacks(tick); post(tick); if (style == PHOTOS) ensurePhoto(); }
-        @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); removeCallbacks(tick); }
+        @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); removeCallbacks(tick); removeCallbacks(navTick); }
 
         private String fmt(String pattern, Date d, TimeZone z) {
             SimpleDateFormat f = new SimpleDateFormat(pattern, Locale.ENGLISH);
@@ -723,7 +748,11 @@ final class StandBy {
                 case ANALOG: analogFace(c, w, h, now); break;
                 case WORLD: world(c, w, h, now); break;
                 case SOLAR: solar(c, w, h, now); break;
-                case FLOAT: floatFace(c, w, h, now); break;
+                case FLOAT:
+                    // these digits fill the screen: while Maps guides they stand a little smaller, below the card
+                    if (navShowing()) { c.save(); c.scale(0.87f, 0.87f, w / 2f, h * 0.985f); floatFace(c, w, h, now); c.restore(); }
+                    else floatFace(c, w, h, now);
+                    break;
                 case BLACK: blackFace(c, w, h, now); break;
                 case MUSIC: musicFace(c, w, h, now); break;
                 case LOCK: lockFace(c, w, h, now, false); break;
@@ -734,9 +763,87 @@ final class StandBy {
                 case SNOW: weatherFace(c, w, h, now, true); break;
             }
             if (!weather && lightning) drawBolt(c, w, h);
+            if (navShowing()) drawNavWidget(c, w, h);
             dots(c, w, h);
             if (red) c.restore();
             if (pressIdx >= 0 || releaseIdx >= 0) postInvalidateOnAnimation();
+        }
+
+        // ---------------------------------------------------- navigation card
+
+        /** Google Maps is guiding and "Navigation Information" is on. Same source as Home and the Navigation page. */
+        private boolean navShowing() { return NavHub.current != null && navOn(style); }
+
+        /** Always on the right, like Home. Each face gives it a free spot, clear of the clock, the date and the lock button. */
+        private void placeNav(float w, float h) {
+            float cw = Math.min(w * 0.39f, h * 0.70f), ch = h * 0.16f;
+            float right = w * 0.97f, top = h * 0.105f;                              // under the lock button
+            switch (style) {
+                case WIDGETS: case FLOAT: case BLACK: case MUSIC: right = w * 0.905f; top = h * 0.022f; break;   // beside it
+                case SOLAR: cw = Math.min(w * 0.36f, h * 0.65f); break;
+                case PHOTOS: right = w * 0.955f; top = h * 0.40f; break;              // under the time
+                case ANALOG: cw = w * 0.297f; right = w * 0.985f; top = h * 0.978f - ch; break;   // beside the dial's foot
+                case LOCK: case LOCK_ART: cw = w * 0.297f; right = w * 0.985f; break;
+                case WORLD: cw = Math.min(w * 0.36f, h * 0.65f); right = w * 0.955f; top = h * 0.665f; break;     // over the date
+                case LYRICS: cw = w * 0.3125f; right = w * 0.95f; break;                // over the small player
+                default: break;
+            }
+            navCard.set(right - cw, top, right, top + ch);
+        }
+
+        /** The next turn on dark glass: Maps' own arrow, the distance counting down, the road, and what is left of the trip. */
+        private void drawNavWidget(Canvas c, float w, float h) {
+            NavHub.Info i = NavHub.current;
+            if (i == null) return;
+            placeNav(w, h);
+            RectF r = navCard;
+            float cw = r.width(), ch = r.height(), rad = ch * 0.30f;
+            reset();
+            p.setColor(0x3D000000);                                               // soft foot under the glass
+            tmp.set(r.left, r.top + ch * 0.055f, r.right, r.bottom + ch * 0.055f);
+            c.drawRoundRect(tmp, rad, rad, p);
+            p.setColor(0xCC1A1A1F);
+            c.drawRoundRect(r, rad, rad, p);
+            rim(c, r, rad, 0x3DFFFFFF, h * 0.0018f);
+
+            float pad = ch * 0.14f, tile = ch - 2 * pad;
+            navIcon.set(r.left + pad, r.top + pad, r.left + pad + tile, r.bottom - pad);
+            reset();
+            p.setColor(0xFF1E8E3E);                                               // the green of Home's navigation card
+            c.drawRoundRect(navIcon, tile * 0.27f, tile * 0.27f, p);
+            float in = tile * 0.14f;
+            navArrowBox.set(navIcon.left + in, navIcon.top + in, navIcon.right - in, navIcon.bottom - in);
+            Bitmap arrow = i.arrow;
+            if (arrow != null && !arrow.isRecycled()) {
+                float sc = Math.min(navArrowBox.width() / arrow.getWidth(), navArrowBox.height() / arrow.getHeight());
+                float aw = arrow.getWidth() * sc / 2f, ah = arrow.getHeight() * sc / 2f;
+                tmp.set(navArrowBox.centerX() - aw, navArrowBox.centerY() - ah, navArrowBox.centerX() + aw, navArrowBox.centerY() + ah);
+                reset();
+                p.setFilterBitmap(true);
+                c.drawBitmap(arrow, null, tmp, p);
+                p.setFilterBitmap(false);
+            } else Glyphs.draw(c, Glyphs.NAV, navArrowBox.left, navArrowBox.top, navArrowBox.width(), 0xFFFFFFFF);
+
+            float x = navIcon.right + ch * 0.13f, max = r.right - pad - x;
+            boolean trip = i.eta != null && !i.eta.isEmpty();
+            float down = trip ? 0f : ch * 0.09f;                                   // two lines stand in the middle
+            navLine(c, NavHub.liveDistance(), Ui.D_SEMI, ch * 0.36f, 0xFFFFFFFF, x, r.top + ch * 0.405f + down, max);
+            navLine(c, i.road, Ui.SEMI, ch * 0.215f, 0xF2FFFFFF, x, r.top + ch * 0.645f + down, max);
+            String eta = i.eta;
+            if (trip && cw < h * 0.6f) eta = eta.replace(" ETA", "");                // the narrow card: the clock time says it
+            if (trip) navLine(c, eta, Ui.MED, ch * 0.170f, 0xB8FFFFFF, x, r.top + ch * 0.855f, max);
+            reset();
+        }
+
+        private void navLine(Canvas c, String t, android.graphics.Typeface face, float size, int color, float x, float y, float max) {
+            if (t == null || t.isEmpty()) return;
+            reset();
+            p.setTypeface(face);
+            p.setTextSize(size);
+            float wide = p.measureText(t);
+            if (wide > max) p.setTextSize(size * Math.max(0.84f, max / wide));      // a little smaller first, only then cut
+            p.setColor(color);
+            c.drawText(ellipsize(t, max), x, y, p);
         }
 
         // ---------------------------------------------------- small shared bits
@@ -1451,7 +1558,7 @@ final class StandBy {
             center(c, dEEEEdMMMM, lx, h * 0.5f + cap / 2f + h * 0.06f);
 
             // right half, Apple Music order: cover, title, timeline, controls, volume
-            float rx = w * 0.73f, half = w * 0.19f, as = Math.min(h * 0.42f, half * 2f), top = h * 0.045f;
+            float rx = w * 0.73f, half = w * 0.19f, as = Math.min(h * (navShowing() ? 0.26f : 0.42f), half * 2f), top = navShowing() ? h * 0.205f : h * 0.045f;   // room for directions
             RectF ar = new RectF(rx - as / 2f, top, rx + as / 2f, top + as);
             Bitmap pic = has ? art : null;
             float rad = as * 0.07f;
@@ -1598,7 +1705,7 @@ final class StandBy {
 
             // the small player on the right
             float top = base + h * 0.07f;
-            RectF card = new RectF(w * 0.69f, h * 0.115f, w - side, h * 0.96f);     // (from under the Lock button down: room for a big cover)
+            RectF card = new RectF(w * 0.69f, h * (navShowing() ? 0.285f : 0.115f), w - side, h * 0.96f);     // (from under the Lock button down: room for a big cover)
             miniPlayer(c, card, h, title, artist, pos, dur);
 
             // the lyrics: big, left; the sung line bright, the rest dim, scrolling smoothly
@@ -1745,7 +1852,7 @@ final class StandBy {
             p.setTypeface(Ui.D_BOLD);
             p.setTextSize(h * 0.30f);
             String t = time(now);
-            fitWidth(t, w * 0.6f);
+            fitWidth(t, w * (navShowing() ? 0.37f : 0.6f));                       // four digits must not reach the directions
             float cap = capH(), base = h * 0.13f + cap + h * 0.03f;
             p.setShader(artBg ? gLockTimeArt.get(0, base - cap, 0, base, 0xF2FFFFFF, 0xB3FFFFFF)
                     : gLockTimeBlk.get(0, base - cap, 0, base, 0xE6FFFFFF, 0x99FFFFFF));
@@ -1948,10 +2055,13 @@ final class StandBy {
          * runs the full width underneath. Centred on any screen.
          */
         private void widgets(Canvas c, float w, float h, Date now) {
-            float g = Math.min(w, h) * 0.035f;
-            float sz = Math.min((w * 0.94f - 2 * g) / 3f, (h * 0.9f - g) / 1.6f);     // square side; music is 0.6 of it tall
+            boolean nav = navShowing();                                            // leave a clean strip on top for directions
+            float g = Math.min(w, h) * (nav ? 0.030f : 0.035f);
+            float topPad = nav ? h * 0.205f : 0f, bottomPad = nav ? h * 0.025f : 0f;
+            float availH = h - topPad - bottomPad;
+            float sz = Math.min((w * 0.94f - 2 * g) / 3f, ((nav ? availH : h * 0.9f) - g) / 1.6f);   // square side; music is 0.6 of it tall
             float total = 3 * sz + 2 * g, mh = sz * 0.6f;
-            float x0 = (w - total) / 2f, y0 = (h - (sz + g + mh)) / 2f;
+            float x0 = (w - total) / 2f, y0 = nav ? topPad + (availH - (sz + g + mh)) / 2f : (h - (sz + g + mh)) / 2f;
             cornerR = Math.min(sz, mh) * 0.2f;                                   // one corner radius for every widget, like iOS
             RectF clock = new RectF(x0, y0, x0 + sz, y0 + sz);
             RectF cal = new RectF(clock.right + g, y0, clock.right + g + sz, y0 + sz);

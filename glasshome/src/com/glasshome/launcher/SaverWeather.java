@@ -69,10 +69,13 @@ final class SaverWeather {
             k.haze = sky == FOGGY ? 1f : sky == SNOWY ? 0.10f + 0.25f * strength : 0f;
             k.night = day ? 0f : 1f;
             k.grey = falls == WeatherNow.NONE ? 0f : 1f;
-            k.storm = storm ? 0.70f + 0.30f * stormPower : 0f;
+            k.storm = storm ? 0.70f + 0.30f * stormPower : falls == WeatherNow.RAIN ? 0.45f * Math.max(0f, Math.min(1f, (strength - 0.66f) / 0.26f)) : 0f;   // heavy rain: nearly as dark
             // the wind drives the clouds; a full sky rolls by faster still, a thunderstorm fastest
             k.speed = (0.55f + Math.min(60f, wind) / 16f) * (0.75f + 0.95f * cover) * (storm ? 1.5f : 1f);
             k.mist = storm ? 0.64f : sky == WET ? 0.84f : 0f;               // rain mists the glass over; dry glass isn't there at all
+            k.shaft = falls == WeatherNow.RAIN ? (drizzle ? 0.25f : 0.35f + 0.55f * strength) : 0f;
+            k.deck = storm ? RainGL.STORMY : falls == WeatherNow.RAIN ? (drizzle || strength < 0.5f ? RainGL.OVERCAST : RainGL.RAINY)
+                    : falls == WeatherNow.SNOW || cover >= 0.7f || sky == FOGGY ? RainGL.OVERCAST : RainGL.PARTLY;
             k.frost = falls == WeatherNow.SNOW ? 0.35f + 0.65f * strength : 0f;
             return k;
         }
@@ -140,7 +143,9 @@ final class SaverWeather {
         Bitmap pic = behind();
         light = shine();
         tint();
-        glass.look(l.sky());
+        RainGL.Sky k = l.sky();
+        if (weatherFace && l.known) k.full = 1f;                          // Rain Weather and Snow Weather have a whole sky of their own
+        glass.look(k);
         if (l.falls == WeatherNow.RAIN) glass.setupScene(l.strength, l.drizzle, l.storm); else glass.dry();
         if (pic != picture) { picture = pic; glass.scene(pic); }
         // (the wallpaper is still being read right after the start); a clear day on plain black has nothing to draw at all
@@ -214,6 +219,7 @@ final class SaverWeather {
             if (fallingKind == kind) {
                 falling.setStrength(strength);
                 falling.saving = saving;
+                falling.night = !l.day;
                 falling.fade(true);
             } else falling.fade(false);
             return;
@@ -222,6 +228,7 @@ final class SaverWeather {
         final WeatherGL w = new WeatherGL(ctx, kind == WeatherNow.SNOW ? WeatherGL.SNOW : WeatherGL.RAIN);
         w.live();
         w.saving = saving;
+        w.night = !l.day;
         w.setStrength(strength);
         w.setDim(StandBy.night(style) ? NIGHT_DIM : 1f);
         w.bolt = kind == WeatherNow.RAIN ? bolt : null;                  // snow never flashes
