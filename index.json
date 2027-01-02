@@ -1,0 +1,1349 @@
+{
+"version": 2,
+"cars": [
+{
+"brand": "suzuki",
+"models": [
+"Swift"
+],
+"years": "2018-24",
+"file": "maruti-suzuki-swift.car",
+"kb": 576,
+"sha256": "dbaf3fac8e2b889ac48734c77e73f42873ebdbe38e20b73f923b012f6e441171",
+"by": "Casacade Models (CC BY)",
+"source": "https://sketchfab.com/3d-models/suzuki-swift-218c3c0c6afd4d0eb343bd50d8868fd0"
+},
+{
+"brand": "suzuki",
+"models": [
+"Baleno"
+],
+"years": "2022-",
+"file": "maruti-suzuki-baleno.car",
+"kb": 434,
+"sha256": "b226615b4879b48b96a9a72b5ab9f012e1ee21a87582c7f03f57c62523f65ab2",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2022-maruti-suzuki-baleno-438c1b0c1a4e4732aa1a3cbb505d19e5"
+},
+{
+"brand": "toyota",
+"models": [
+"Glanza"
+],
+"years": "2022-",
+"file": "maruti-suzuki-baleno.car",
+"kb": 434,
+"sha256": "b226615b4879b48b96a9a72b5ab9f012e1ee21a87582c7f03f57c62523f65ab2",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2022-maruti-suzuki-baleno-438c1b0c1a4e4732aa1a3cbb505d19e5"
+},
+{
+"brand": "suzuki",
+"models": [
+"Wagon R"
+],
+"years": "2010-18",
+"file": "maruti-suzuki-wagon-r.car",
+"kb": 274,
+"sha256": "3b3f82e696b4dbf5de7f9ded95ac1afe707dbd15b0c7a90b124fa9f36f2a1cc2",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2013-suzuki-wagonr-71112627f42342099ff95b59e7532663"
+},
+{
+"brand": "suzuki",
+"models": [
+"Dzire"
+],
+"years": "2017-24",
+"file": "maruti-suzuki-dzire.car",
+"kb": 418,
+"sha256": "dc274a9370f6e3a2e6a63b3a396354d8ee8b398b8477cb8c4c1aef732c66443a",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2022-maruti-suzuki-swift-dzire-95451c00cb2d48778f67d798167e7237"
+},
+{
+"brand": "suzuki",
+"models": [
+"Brezza"
+],
+"years": "2022-",
+"file": "maruti-suzuki-brezza.car",
+"kb": 415,
+"sha256": "9446bcacfe8c17286e8c73b627768f520ddee9885e3bfbd66781623ba2c54408",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2022-maruti-suzuki-vitara-brezza-1a5cbddc8acb457e9d896d7345fd07d8"
+},
+{
+"brand": "suzuki",
+"models": [
+"Fronx"
+],
+"years": "2023-",
+"file": "maruti-suzuki-fronx.car",
+"kb": 420,
+"sha256": "3c8c175d8d6e1ddb272a2bbb0685341be483841464ed419bcd91dfc1438f7edc",
+"by": "tonielpro520 (CC BY)",
+"source": "https://sketchfab.com/3d-models/2023-suzuki-fronx-abb6d6f2c141452ea7590e2891acd60b"
+},
+{
+"brand": "toyota",
+"models": [
+"Urban Cruiser Taisor"
+],
+"years": "2024-",
+"file": "maruti-suzuki-fronx.car",
+"kb": 420,
+"sha256": "3c8c175d8d6e1ddb272a2bbb0685341be483841464ed419bcd91dfc1438f7edc",
+"by": "tonielpro520 (CC BY)",
+"source": "https://sketchfab.com/3d-models/2023-suzuki-fronx-abb6d6f2c141452ea7590e2891acd60b"
+},
+{
+"brand": "suzuki",
+"models": [
+"Ertiga"
+],
+"years": "2018-",
+"file": "maruti-suzuki-ertiga.car",
+"kb": 389,
+"sha256": "4ecf104e238eec761c9ee688246fa986f0f67a82107869ad364a5185e1b38cd9",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2022-suzuki-ertiga-4f14afac3ac44ec4a2fb153e18452f8b"
+},
+{
+"brand": "toyota",
+"models": [
+"Rumion"
+],
+"years": "2021-",
+"file": "maruti-suzuki-ertiga.car",
+"kb": 389,
+"sha256": "4ecf104e238eec761c9ee688246fa986f0f67a82107869ad364a5185e1b38cd9",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2022-suzuki-ertiga-4f14afac3ac44ec4a2fb153e18452f8b"
+},
+{
+"brand": "suzuki",
+"models": [
+"Grand Vitara"
+],
+"years": "2022-",
+"file": "maruti-suzuki-grand-vitara.car",
+"kb": 429,
+"sha256": "641f1aed65609b854773f8881e953de05a477c8834ff8ceff8736420c25b9223",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/suzuki-grand-vitara-2479f3620eea4320a6b30950347a768c"
+},
+{
+"brand": "suzuki",
+"models": [
+"Alto K10"
+],
+"years": "2014-20",
+"file": "maruti-suzuki-alto-k10.car",
+"kb": 439,
+"sha256": "b648a3f92eff53a361af9bc09081bd835e54f47ceae0889863257bf41d7d3e8a",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2016-maruti-suzuki-alto-k10-e45dbd5e86df4090abf1651e74447e1f"
+},
+{
+"brand": "suzuki",
+"models": [
+"S-Presso"
+],
+"years": "2019-",
+"file": "maruti-suzuki-s-presso.car",
+"kb": 474,
+"sha256": "5127f1dc44072454df70464915c3d974d30d4a81b4ed58ec2ec2a366e1b11909",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/suzuki-s-presso-eee53feaf00741f0a5e5535cad0dcae4"
+},
+{
+"brand": "suzuki",
+"models": [
+"Ignis"
+],
+"years": "2020-",
+"file": "maruti-suzuki-ignis.car",
+"kb": 457,
+"sha256": "b171b77a6320efc27abd51568a8acadfbd38c106707f394ff738477992dbf6b7",
+"by": "tonielpro520 (CC BY)",
+"source": "https://sketchfab.com/3d-models/2022-suzuki-ignis-c39ceb5d1ad24a8fb33cbd507d3ada94"
+},
+{
+"brand": "suzuki",
+"models": [
+"XL6"
+],
+"years": "2019-",
+"file": "maruti-suzuki-xl6.car",
+"kb": 477,
+"sha256": "5964ed8814169a9f941ac504a69bde21c7072dd57ea155abe44a5045379f0f2c",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/maruti-suzuki-xl6-ad54d15a3d774889bc3c4b095e9896dd"
+},
+{
+"brand": "suzuki",
+"models": [
+"Ciaz"
+],
+"years": "2018-25",
+"file": "maruti-suzuki-ciaz.car",
+"kb": 382,
+"sha256": "ed0babded5954977128137aeaae2532e3c7a0f5d1a062a1e20d394d1faef649d",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2021-suzuki-ciaz-aa0d768ba98b4438b20b60267673df36"
+},
+{
+"brand": "suzuki",
+"models": [
+"Eeco"
+],
+"years": "2010-",
+"file": "maruti-suzuki-eeco.car",
+"kb": 405,
+"sha256": "e3f2cfd20a7222268a5cde8697c9a13ed3ce2dee0aabf114b130e8672f9e39f6",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2024-maruti-suzuki-eeco-6d1931e262534c96a096b2d18bbc54b9"
+},
+{
+"brand": "suzuki",
+"models": [
+"Jimny"
+],
+"years": "2023-",
+"file": "maruti-suzuki-jimny.car",
+"kb": 517,
+"sha256": "dadbaacc6e02f621375be8b47a60936ef50f45af931520eeed3aba32a44b0642",
+"by": "tonielpro520 (CC BY)",
+"source": "https://sketchfab.com/3d-models/2023-suzuki-jimny-sierra-8b7c4d136f6742e180faf654d874f14a"
+},
+{
+"brand": "suzuki",
+"models": [
+"Alto 800"
+],
+"years": "2012-23",
+"file": "maruti-suzuki-alto-800.car",
+"kb": 399,
+"sha256": "7c7568ead6e5c14e8b0930fccf48789ebcd5415ec4f236beb112ac9bca8710ff",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2020-maruti-suzuki-alto-800-dad66ee4a05a4f51bd0b9bf64ba6d4ef"
+},
+{
+"brand": "suzuki",
+"models": [
+"Omni"
+],
+"years": "1998-19",
+"file": "maruti-suzuki-omni.car",
+"kb": 351,
+"sha256": "4049dca0541a630911b2f5e3992ecd57317ff8b20fe152a346d7e48026af4411",
+"by": "Subin (CC BY)",
+"source": "https://sketchfab.com/3d-models/maruti-suzuki-omni-x-outlaw-project-a5d4f141ecec45b3a7e4f3a632e9cdc4"
+},
+{
+"brand": "suzuki",
+"models": [
+"800"
+],
+"years": "1997-14",
+"file": "maruti-suzuki-800.car",
+"kb": 411,
+"sha256": "17877b59fa1aa06e83cf02400a71f208229b03519953b1aa298152b73e2517b9",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/maruti-800-ac-adcc7ff83891422d9f3dcaf55debc073"
+},
+{
+"brand": "suzuki",
+"models": [
+"Gypsy"
+],
+"years": "1985-19",
+"file": "maruti-suzuki-gypsy.car",
+"kb": 35,
+"sha256": "8ccaaf6c9eb15fc734993af3aedcd275099bd1e8774653793a2cb798c472dd3c",
+"by": "rmihir560 (CC BY)",
+"source": "https://sketchfab.com/3d-models/maruti-suzuki-gypsy-2e747fdbbd074407a83b82229cb64dd0"
+},
+{
+"brand": "toyota",
+"models": [
+"Innova Hycross"
+],
+"years": "2022-",
+"file": "toyota-innova-hycross.car",
+"kb": 365,
+"sha256": "ff2a7d069d315bac672c864975b8ae92ea11d6e5e879eafcf6e323adc7c7f75b",
+"by": "3dShowroom (CC BY)",
+"source": "https://sketchfab.com/3d-models/toyota-kijang-innova-zenix-2023-highpoly-c8e1bbc9292b4e198dba839c32f02fa9"
+},
+{
+"brand": "suzuki",
+"models": [
+"Invicto"
+],
+"years": "2023-",
+"file": "toyota-innova-hycross.car",
+"kb": 365,
+"sha256": "ff2a7d069d315bac672c864975b8ae92ea11d6e5e879eafcf6e323adc7c7f75b",
+"by": "3dShowroom (CC BY)",
+"source": "https://sketchfab.com/3d-models/toyota-kijang-innova-zenix-2023-highpoly-c8e1bbc9292b4e198dba839c32f02fa9"
+},
+{
+"brand": "toyota",
+"models": [
+"Hilux"
+],
+"years": "2022-",
+"file": "toyota-hilux.car",
+"kb": 437,
+"sha256": "52c269396f6df041b3e91a8170b0b93977c19f850a71c54f66eeed3d66ecc0ee",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2022-toyota-hilux-82bd37c5065040098fb0b86e07fcb959"
+},
+{
+"brand": "toyota",
+"models": [
+"Corolla Altis"
+],
+"years": "2014-20",
+"file": "toyota-corolla-altis.car",
+"kb": 373,
+"sha256": "efc55dfca403c528e0ef07a01cd643ae3d0fcf3b3f20b7cb24ed11fd046dfdf4",
+"by": "Blender Boy (CC BY-SA)",
+"source": "https://sketchfab.com/3d-models/toyota-corolla-e170-2017-d87af59849814c5cb35a0c233f2c2f19"
+},
+{
+"brand": "hyundai",
+"models": [
+"Creta"
+],
+"years": "2015-20",
+"file": "hyundai-creta-2016.car",
+"kb": 426,
+"sha256": "4002e91bc5ba0a13e21cfb9c9f52cfdffc3f9f0d54e3eb8a1349232c3cf0c494",
+"by": "marcianozx (CC BY)",
+"source": "https://sketchfab.com/3d-models/hyundai-creta-2016-46b66ddb3cf846f88f7348e0daec2604"
+},
+{
+"brand": "hyundai",
+"models": [
+"Creta"
+],
+"years": "2020-24",
+"file": "hyundai-creta-2022.car",
+"kb": 314,
+"sha256": "c52fdcabdf2b1b9621a0b7e25a7fdd833f7d092909312f3b2adbcf0c591487aa",
+"by": "MattDoesBlender (CC BY)",
+"source": "https://sketchfab.com/3d-models/hyundai-creta-67645b6f549441a786e2b4050dc0268b"
+},
+{
+"brand": "hyundai",
+"models": [
+"Venue"
+],
+"years": "2025-",
+"file": "hyundai-venue.car",
+"kb": 318,
+"sha256": "cf1da01e3fe34857bee5c4cac3b31269fd48f71c950ed6f1c2962df034ff2414",
+"by": "teenlin3 (CC BY)",
+"source": "https://sketchfab.com/3d-models/hyundai-venue-2025-8c35967cadbd4a55a94aad9e743ce0f7"
+},
+{
+"brand": "hyundai",
+"models": [
+"i20"
+],
+"years": "2020-",
+"file": "hyundai-i20.car",
+"kb": 266,
+"sha256": "f599842a649a009c0544a681eeb02507957f382f05f228a88e115b69b6bfae51",
+"by": "@ShreyanshChaurasia_13 (CC BY)",
+"source": "https://sketchfab.com/3d-models/2020-hyundai-i20-n-line-6c267be59fb94253bff935616eddcc99"
+},
+{
+"brand": "hyundai",
+"models": [
+"Grand i10 Nios"
+],
+"years": "2019-",
+"file": "hyundai-grand-i10-nios.car",
+"kb": 273,
+"sha256": "43202dab7c825b52f2957951317314cebab57e140a23924259c089a5200ef9be",
+"by": "@ShreyanshChaurasia_13 (CC BY)",
+"source": "https://sketchfab.com/3d-models/2020-hyundai-grand-i10-nios-d6edc956ab774c30a9418bb994136cfa"
+},
+{
+"brand": "hyundai",
+"models": [
+"Accent"
+],
+"years": "1999-13",
+"file": "hyundai-accent.car",
+"kb": 413,
+"sha256": "a31a2cc8a3ce316d957731f8a8a692cb3449cecac1cf8de3359a4ad96e2937ae",
+"by": "panderlaike_design (CC BY)",
+"source": "https://sketchfab.com/3d-models/hyundai-accent-tagaz-2004-b00b5faebc314e54aef423e46230e963"
+},
+{
+"brand": "honda",
+"models": [
+"City"
+],
+"years": "2008-13",
+"file": "honda-city-2008.car",
+"kb": 339,
+"sha256": "dc7dd7d68daedc23e090853a1a0d54fd8cde77531d46d54cbb248cb2d6df4c01",
+"by": "Palma123 JAAT (CC BY)",
+"source": "https://sketchfab.com/3d-models/2008-honda-city-v-at-65e2974c74254021b027b223190418e8"
+},
+{
+"brand": "honda",
+"models": [
+"City"
+],
+"years": "2014-20",
+"file": "honda-city-2017.car",
+"kb": 203,
+"sha256": "f4dbf71d1d6283adc199d72923ca443e0f1d9170b57dfc8fca5f200ad2ca4ae9",
+"by": "dewa (CC BY)",
+"source": "https://sketchfab.com/3d-models/honda-city-2017-75671276d4da476294202a5dc050a99e"
+},
+{
+"brand": "honda",
+"models": [
+"Amaze"
+],
+"years": "2013-18",
+"file": "honda-amaze-2013.car",
+"kb": 429,
+"sha256": "24e4e71a59c3963259132682c9aabd2ec8ea64b9932b78532b337fcdf272747d",
+"by": "Raysh (CC BY)",
+"source": "https://sketchfab.com/3d-models/2013-honda-brio-amaze-922c636df4b34c539e6b8cefabc38cbb"
+},
+{
+"brand": "honda",
+"models": [
+"Elevate"
+],
+"years": "2023-",
+"file": "honda-elevate.car",
+"kb": 376,
+"sha256": "9f2b03a32931ab8704b725e740820b8195104c0b411d8de9730aa16c7b8b4aa7",
+"by": "Palma123 JAAT (CC BY)",
+"source": "https://sketchfab.com/3d-models/2024-honda-elevate-zx-cvt-0e4eb2c531a647c597f745717c8db68b"
+},
+{
+"brand": "honda",
+"models": [
+"Brio"
+],
+"years": "2011-19",
+"file": "honda-brio.car",
+"kb": 365,
+"sha256": "fdf8a96f3e9bad5549c8dcb3058511550a28c1f66ff32a6ea3ea7fb2c155eec4",
+"by": "huggylongnap99 (CC BY)",
+"source": "https://sketchfab.com/3d-models/honda-brio-satya-e-2019-780c395d9cb2465998f923d67b392f7e"
+},
+{
+"brand": "honda",
+"models": [
+"Accord"
+],
+"years": "2013-20",
+"file": "honda-accord-2017.car",
+"kb": 473,
+"sha256": "953e21c11743e2238562108c0384cc717973ec732258ad1ce42305431dee229e",
+"by": "L95XP (CC BY)",
+"source": "https://sketchfab.com/3d-models/honda-accord-2017-68892cd369e84a218e5e5dcf82365ee3"
+},
+{
+"brand": "mahindra",
+"models": [
+"Scorpio N"
+],
+"years": "2022-",
+"file": "mahindra-scorpio-n.car",
+"kb": 456,
+"sha256": "4c253bee0aa34e358e4829c044da10af77cbdc83647d4d90898a4dac63ac86ce",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2022-mahindra-scorpio-n-538b10f2860f44e694dc3e9d3e223bf8"
+},
+{
+"brand": "mahindra",
+"models": [
+"Thar"
+],
+"years": "2020-",
+"file": "mahindra-thar.car",
+"kb": 352,
+"sha256": "c9159e8c7325a7bc33f4005fbcfa2b2815ca334481ebf15ec68994e5d9c84de4",
+"by": "MB_Mahesh (CC BY)",
+"source": "https://sketchfab.com/3d-models/thar-4x4-66ee970b18014c98a1750064b65657b0"
+},
+{
+"brand": "mahindra",
+"models": [
+"Verito"
+],
+"years": "2007-18",
+"file": "mahindra-verito.car",
+"kb": 165,
+"sha256": "63becdd134a80e75928a18e3885eac1afe8f973d7c05c17ba7d1c98187429839",
+"by": "Denis Petrushin (CC BY)",
+"source": "https://sketchfab.com/3d-models/renault-logan-2004-e4f9463f6e004b90bb977d12f6375b9c"
+},
+{
+"brand": "tata",
+"models": [
+"Safari"
+],
+"years": "2021-23",
+"file": "tata-motors-safari.car",
+"kb": 401,
+"sha256": "c9e316817b44176c80fd9ea552a98937c6b3bfa17472dd34e3da77e27a3aac19",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2021-tata-safari-3051714dba91468f9d3f4f15305c2541"
+},
+{
+"brand": "tata",
+"models": [
+"Altroz"
+],
+"years": "2020-",
+"file": "tata-motors-altroz.car",
+"kb": 352,
+"sha256": "bdcbbba8f98587fc178bc82c2fad3cc28afc547eb9708f612ce03e3f7f8adcae",
+"by": "anjalafghan (CC BY)",
+"source": "https://github.com/anjalafghan/tata-altroz-3d"
+},
+{
+"brand": "renault",
+"models": [
+"Triber"
+],
+"years": "2019-25",
+"file": "renault-triber.car",
+"kb": 491,
+"sha256": "9b32582a74226e322478d2067413c4f02a92f08aab83440f1ec546f975993289",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/renault-triber-ab5d7009da494dc0bff20fb0f0d3d8e9"
+},
+{
+"brand": "skoda",
+"models": [
+"Laura"
+],
+"years": "2005-13",
+"file": "skoda-laura.car",
+"kb": 431,
+"sha256": "79119c5cd3c14b8bf7bff6eaff7e9a675c0ec601fa061360efe48ca2b1952548",
+"by": "tonielpro520 (CC BY)",
+"source": "https://sketchfab.com/3d-models/2005-skoda-octavia-c31169ccfd354b6c9b6f09964c113ae3"
+},
+{
+"brand": "skoda",
+"models": [
+"Octavia"
+],
+"years": "2001-10",
+"file": "skoda-octavia.car",
+"kb": 378,
+"sha256": "777f90eb1913375511472364d07cd41bc7f747c7c8c32ad80040783394af4e61",
+"by": "barking_dogo (CC BY)",
+"source": "https://sketchfab.com/3d-models/skoda-octavia-af57731baf6647f2a58364c1b3dbccba"
+},
+{
+"brand": "volkswagen",
+"models": [
+"Virtus"
+],
+"years": "2022-",
+"file": "volkswagen-virtus.car",
+"kb": 384,
+"sha256": "6f86be82c8f2f4356859e916161dac32ca12a3f7e0afe69663645c055df73673",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2022-volkswagen-virtus-gt-3955e5c050f843398b49b2b21ab2f232"
+},
+{
+"brand": "volkswagen",
+"models": [
+"Passat"
+],
+"years": "2011-15",
+"file": "volkswagen-passat.car",
+"kb": 137,
+"sha256": "8b8e0f7de11b49708d15004cce57ab1825b5c8ab2ef21f3bd6909b37b520ea0b",
+"by": "I3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/volkswagen-passat-480c0793f02b43d78b0d0c4a0eb6acb6"
+},
+{
+"brand": "honda",
+"models": [
+"City"
+],
+"years": "2020-",
+"file": "honda-city-2020.car",
+"kb": 288,
+"sha256": "d5969acb13d919d911e83107892f4b674af96826d320b85c1ecaff236b37be41",
+"by": "3DHA (CC BY)",
+"source": "https://sketchfab.com/3d-models/honda-city-rs-1d5a7dc0b3674e779bf88afdd2f4fd46"
+},
+{
+"brand": "honda",
+"models": [
+"City e:HEV"
+],
+"years": "2022-",
+"file": "honda-city-2020.car",
+"kb": 288,
+"sha256": "d5969acb13d919d911e83107892f4b674af96826d320b85c1ecaff236b37be41",
+"by": "3DHA (CC BY)",
+"source": "https://sketchfab.com/3d-models/honda-city-rs-1d5a7dc0b3674e779bf88afdd2f4fd46"
+},
+{
+"brand": "honda",
+"models": [
+"Jazz"
+],
+"years": "2015-23",
+"file": "honda-jazz.car",
+"kb": 436,
+"sha256": "ff949cd9809310e5a63dc235585b4c2e2dbc0e1b4cfab11458830882f31d4fce",
+"by": "flopchik, wheels BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/honda-fit-gk5-a8204f405b5b44f6a6e2fcc927ae03b9"
+},
+{
+"brand": "honda",
+"models": [
+"Civic"
+],
+"years": "2006-13",
+"file": "honda-civic-2006.car",
+"kb": 364,
+"sha256": "a1a059f39b515cb930ac61762cac0e796a714d8cf1fea7a36259167d4f3dca7e",
+"by": "Nieve5677 (CC BY)",
+"source": "https://sketchfab.com/3d-models/honda--civic--sedan-2009-7e32e2826c844cfaaaceab146430867e"
+},
+{
+"brand": "honda",
+"models": [
+"Civic"
+],
+"years": "2019-20",
+"file": "honda-civic-2019.car",
+"kb": 375,
+"sha256": "b7855080bb39f2b617d4d76c112e371c24b60e267066890cb9363a2675cb22d6",
+"by": "Nieve5677 (CC BY)",
+"source": "https://sketchfab.com/3d-models/honda-civic-fc-sedan-428b1f3671af4e5bae092fe0ce9dd439"
+},
+{
+"brand": "honda",
+"models": [
+"Accord"
+],
+"years": "2008-13",
+"file": "honda-accord-2008.car",
+"kb": 344,
+"sha256": "ce5119d2f16fda43b2e3db48bf3c9bb859bb97d0c0932fe8be85cabea612ff86",
+"by": "David_Holiday (CC BY)",
+"source": "https://sketchfab.com/3d-models/honda-accord-2008-1e3be91c28104f6489b42248884327fe"
+},
+{
+"brand": "honda",
+"models": [
+"CR-V"
+],
+"years": "2018-20",
+"file": "honda-cr-v-2018.car",
+"kb": 438,
+"sha256": "1428dc2946866ae2f56e946e0330970e90b8db5d70d09d16eb5f0dfc8253d4f8",
+"by": "tonielpro520 (CC BY)",
+"source": "https://sketchfab.com/3d-models/2022-honda-cr-v-cf55df17d2154cbbb157c2e1b062ac23"
+},
+{
+"brand": "suzuki",
+"models": [
+"Swift"
+],
+"years": "2005-11",
+"file": "maruti-suzuki-swift-2005.car",
+"kb": 343,
+"sha256": "1e6863fbac8e966065624de96769753fed1e91bf3e7928048694623c6c9eb7ee",
+"by": "DEMON_SCARY1235, wheels BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/suzuki-swift-mk4-2004-2010-7997086238a24b94bbf5f7e7cce1576b"
+},
+{
+"brand": "suzuki",
+"models": [
+"Swift"
+],
+"years": "2011-18",
+"file": "maruti-suzuki-swift-2011.car",
+"kb": 388,
+"sha256": "fc034c89e536e4e557eb3ea81373068569c7b8a66203890d1a32595b87a21717",
+"by": "teenlin3 (CC BY)",
+"source": "https://sketchfab.com/3d-models/suzuki-swift-2011-6f78f33ab96947cbbe0f935dbe17dbd0"
+},
+{
+"brand": "honda",
+"models": [
+"Mobilio"
+],
+"years": "2014-17",
+"file": "honda-mobilio.car",
+"kb": 338,
+"sha256": "aa5b65c38eae843b1d95bee469967a782ad308fb853b91714a8805faef12de61",
+"by": "hondalover690 (CC BY)",
+"source": "https://sketchfab.com/3d-models/honda-mobilio-15-v-cvt-model-263a6bf71bde46f68555e64137959e8c"
+},
+{
+"brand": "suzuki",
+"models": [
+"Swift"
+],
+"years": "2024-",
+"file": "maruti-suzuki-swift-2024.car",
+"kb": 745,
+"sha256": "9d55073d1586c69786ea5cdfd5a3cdd209569773e2c87b5b1c5b542c91184a61",
+"by": "@ShreyanshChaurasia_13 (CC BY)",
+"source": "https://sketchfab.com/3d-models/swift-2024-07cf082bab4d430a8a764a23590e35fa"
+},
+{
+"brand": "suzuki",
+"models": [
+"Alto"
+],
+"years": "2000-12",
+"file": "maruti-suzuki-alto-2000.car",
+"kb": 379,
+"sha256": "7bbaf72788a37519cde2c224b48f4ab983019519dc67f54ce4cba2cd1aaae63d",
+"by": "rejin_dev___ (CC BY)",
+"source": "https://sketchfab.com/3d-models/alto-lxi-b9bcc78e187446ef9a6f377178911fd5"
+},
+{
+"brand": "suzuki",
+"models": [
+"Alto K10"
+],
+"years": "2022-",
+"file": "maruti-suzuki-alto-k10-2022.car",
+"kb": 403,
+"sha256": "e92e75d593468e809394d32c086ce71e338fca098cb3527851a60392bf37b7d2",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2024-maruti-suzuki-alto-k10-vxi-d870db9c6ca54e6dae5637fcf8657d6c"
+},
+{
+"brand": "suzuki",
+"models": [
+"SX4"
+],
+"years": "2007-14",
+"file": "maruti-suzuki-sx4.car",
+"kb": 587,
+"sha256": "d1ea99188fc2691f15c4f6e90def194248cd3adac106a047f080e0873faa218b",
+"by": "teenlin3 (CC BY)",
+"source": "https://sketchfab.com/3d-models/2014-suzuki-sx4-sedan-b1b998ecd48645ee87db498e663b31a6"
+},
+{
+"brand": "suzuki",
+"models": [
+"Ritz"
+],
+"years": "2009-17",
+"file": "maruti-suzuki-ritz.car",
+"kb": 318,
+"sha256": "79faf4f63840c03c6e33140c0775b592cf3e97ad3df031cf2fa7b7d85cd473bc",
+"by": "DEMON_SCARY1235, wheels BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/opel-vauxhall-agila-b-2008-2014-ef117f70c0cc4338905945df9f354acb"
+},
+{
+"brand": "suzuki",
+"models": [
+"S-Cross"
+],
+"years": "2017-22",
+"file": "maruti-suzuki-s-cross.car",
+"kb": 449,
+"sha256": "88e91fcac76bf37dcb5c7aa2c5c1bac30aaf52dfa66b6cbed24889616bdf564b",
+"by": "GARAGISTA (CC BY)",
+"source": "https://sketchfab.com/3d-models/suzuki-s-cross-2020-fbeb395ab99e4df3adac4165d0ccddef"
+},
+{
+"brand": "mahindra",
+"models": [
+"Bolero"
+],
+"years": "2011-",
+"file": "mahindra-bolero.car",
+"kb": 523,
+"sha256": "efe4e4042cb49528dca0643d27ceb1320ce19f933178e23cb74ecd08beed15f7",
+"by": "UttamChejara, wheels BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/bolero-car-modified-with-alloy-wheel-2d986b6fd6d4406f9c68612636524b80"
+},
+{
+"brand": "mahindra",
+"models": [
+"Bolero Neo"
+],
+"years": "2021-",
+"file": "mahindra-bolero-neo.car",
+"kb": 337,
+"sha256": "4e3e217768a485f678a2a31b48d5773a8c355af3a28429821c0056e248743041",
+"by": "Gouravsuthar (CC BY)",
+"source": "https://sketchfab.com/3d-models/tuv-300-and-bolero-neo-9c535f8ff7974d948eb9bd80ace73434"
+},
+{
+"brand": "mahindra",
+"models": [
+"TUV300"
+],
+"years": "2015-20",
+"file": "mahindra-bolero-neo.car",
+"kb": 337,
+"sha256": "4e3e217768a485f678a2a31b48d5773a8c355af3a28429821c0056e248743041",
+"by": "Gouravsuthar (CC BY)",
+"source": "https://sketchfab.com/3d-models/tuv-300-and-bolero-neo-9c535f8ff7974d948eb9bd80ace73434"
+},
+{
+"brand": "mahindra",
+"models": [
+"Scorpio"
+],
+"years": "2006-14",
+"file": "mahindra-scorpio.car",
+"kb": 208,
+"sha256": "397b2371c2e185a003bab0986dd11a59e8a63f6b3672c92665a2bd391e45b940",
+"by": "jsa201077 (CC BY)",
+"source": "https://sketchfab.com/3d-models/mahindra-scorpio-027c4f62a76e402c8540e3e7670b583e"
+},
+{
+"brand": "mahindra",
+"models": [
+"Scorpio"
+],
+"years": "2014-22",
+"file": "mahindra-scorpio-classic.car",
+"kb": 421,
+"sha256": "3de2102d63d4f7e2201b7f4fb3c31bf9258bc0dae55353c73031cf6917c2b4a1",
+"by": "Gouravsuthar (CC BY)",
+"source": "https://sketchfab.com/3d-models/scorpio-high-poly-72d817ff5bb5467a9a4af5b8bcec3049"
+},
+{
+"brand": "mahindra",
+"models": [
+"Scorpio Classic"
+],
+"years": "2022-",
+"file": "mahindra-scorpio-classic.car",
+"kb": 421,
+"sha256": "3de2102d63d4f7e2201b7f4fb3c31bf9258bc0dae55353c73031cf6917c2b4a1",
+"by": "Gouravsuthar (CC BY)",
+"source": "https://sketchfab.com/3d-models/scorpio-high-poly-72d817ff5bb5467a9a4af5b8bcec3049"
+},
+{
+"brand": "mahindra",
+"models": [
+"XUV 3XO"
+],
+"years": "2024-",
+"file": "mahindra-xuv-3xo.car",
+"kb": 490,
+"sha256": "31359a9d748d8e510348cc6064541ad5ba40e657b3afcf726604b69d6c4d8a05",
+"by": "@ShreyanshChaurasia_13 (CC BY)",
+"source": "https://sketchfab.com/3d-models/xuv-3xo-816995d6c3454462b62c8c44ea39ae65"
+},
+{
+"brand": "mahindra",
+"models": [
+"Thar Roxx"
+],
+"years": "2024-",
+"file": "mahindra-thar-roxx.car",
+"kb": 335,
+"sha256": "e5da7f890818d6b71ef8c7dd8f992a8c40f308ba300889bb97f737d78d0d5ce9",
+"by": "ansari_studios (CC BY)",
+"source": "https://sketchfab.com/3d-models/mahindra-thar-roxx-f85210fe98774b7fab1199d8ee151ead"
+},
+{
+"brand": "mahindra",
+"models": [
+"KUV100"
+],
+"years": "2016-23",
+"file": "mahindra-kuv100.car",
+"kb": 66,
+"sha256": "4af10a0bbd0cf5e12d919df2e607a9ab0566dd6aa9960ad8c3528860a62c016e",
+"by": "@ShreyanshChaurasia_13 (CC BY)",
+"source": "https://sketchfab.com/3d-models/mahindra-kuv100-a11f39c5eb42461aa89dfbac2ef7a22f"
+},
+{
+"brand": "tata",
+"models": [
+"Punch"
+],
+"years": "2021-",
+"file": "tata-punch.car",
+"kb": 371,
+"sha256": "4037081b938e52fc74c115e327405ea3899eb6adbb4d3ad3bdac950847afe516",
+"by": "RahulD (CC BY)",
+"source": "https://sketchfab.com/3d-models/tata-punch-1a85da7678ba4f708cfbee0d9303c5d7"
+},
+{
+"brand": "tata",
+"models": [
+"Punch EV"
+],
+"years": "2024-",
+"file": "tata-punch.car",
+"kb": 371,
+"sha256": "4037081b938e52fc74c115e327405ea3899eb6adbb4d3ad3bdac950847afe516",
+"by": "RahulD (CC BY)",
+"source": "https://sketchfab.com/3d-models/tata-punch-1a85da7678ba4f708cfbee0d9303c5d7"
+},
+{
+"brand": "tata",
+"models": [
+"Tiago"
+],
+"years": "2020-",
+"file": "tata-tiago.car",
+"kb": 470,
+"sha256": "ee5eca318842508e2336c91d04d04ee3f4b05e90756a20a6a00ee9d521fcc68c",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/tata-tiago-7ae10b287a184453b19a83ed5b37c007"
+},
+{
+"brand": "tata",
+"models": [
+"Tiago EV"
+],
+"years": "2022-",
+"file": "tata-tiago.car",
+"kb": 470,
+"sha256": "ee5eca318842508e2336c91d04d04ee3f4b05e90756a20a6a00ee9d521fcc68c",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/tata-tiago-7ae10b287a184453b19a83ed5b37c007"
+},
+{
+"brand": "tata",
+"models": [
+"Harrier"
+],
+"years": "2019-",
+"file": "tata-harrier.car",
+"kb": 371,
+"sha256": "d007debf44320e6dafd038b5268fd43595d9189bcf46d700ceebeb1c44762b28",
+"by": "Madmannobody (CC BY)",
+"source": "https://sketchfab.com/3d-models/3-d-model-of-tata-harrier-car-5955db3b145540b3baf4eddaf586ccef"
+},
+{
+"brand": "tata",
+"models": [
+"Harrier EV"
+],
+"years": "2025-",
+"file": "tata-harrier.car",
+"kb": 371,
+"sha256": "d007debf44320e6dafd038b5268fd43595d9189bcf46d700ceebeb1c44762b28",
+"by": "Madmannobody (CC BY)",
+"source": "https://sketchfab.com/3d-models/3-d-model-of-tata-harrier-car-5955db3b145540b3baf4eddaf586ccef"
+},
+{
+"brand": "tata",
+"models": [
+"Curvv"
+],
+"years": "2024-",
+"file": "tata-curvv.car",
+"kb": 640,
+"sha256": "bfa299be95eda641ecd4333b9b42e1ce57e5a53ada1cd4accab37bb7342c000f",
+"by": "teenlin3 (CC BY)",
+"source": "https://sketchfab.com/3d-models/tata-curvv-cb93a78208b4473bbfc19f582ee41acd"
+},
+{
+"brand": "tata",
+"models": [
+"Curvv EV"
+],
+"years": "2024-",
+"file": "tata-curvv.car",
+"kb": 640,
+"sha256": "bfa299be95eda641ecd4333b9b42e1ce57e5a53ada1cd4accab37bb7342c000f",
+"by": "teenlin3 (CC BY)",
+"source": "https://sketchfab.com/3d-models/tata-curvv-cb93a78208b4473bbfc19f582ee41acd"
+},
+{
+"brand": "tata",
+"models": [
+"Nano"
+],
+"years": "2009-18",
+"file": "tata-nano.car",
+"kb": 270,
+"sha256": "240bbc44261063f17830c3356287f65f0c4ba044d9972dc7431a2916db22fffa",
+"by": "e-v1u (CC BY)",
+"source": "https://sketchfab.com/3d-models/tata-nano-car-separate-four-wheel-8ab8b45e047f499099ae5164c0682894"
+},
+{
+"brand": "tata",
+"models": [
+"Indica"
+],
+"years": "2008-18",
+"file": "tata-indica.car",
+"kb": 286,
+"sha256": "1d4d57a8a4d68b21745626487f738e4d40d35b340613628207b26ea80038d580",
+"by": "@ShreyanshChaurasia_13 (CC BY)",
+"source": "https://sketchfab.com/3d-models/2011-tata-indica-vista-54247150feaa43c59514229180f4775d"
+},
+{
+"brand": "hyundai",
+"models": [
+"Santro"
+],
+"years": "2018-22",
+"file": "hyundai-santro.car",
+"kb": 322,
+"sha256": "b5b253c92d3a4bdc498efe18ef4839f2462d65e090832b696b9f2c4cb03a50e6",
+"by": "@ShreyanshChaurasia_13 (CC BY)",
+"source": "https://sketchfab.com/3d-models/hyundai-santro-d43347a799a84674a7d1543e60732298"
+},
+{
+"brand": "hyundai",
+"models": [
+"Santro"
+],
+"years": "2003-14",
+"file": "hyundai-santro-xing.car",
+"kb": 75,
+"sha256": "6e64b9fe61b6c8d897ac9f4d42515904b7f89667564b53fd9fd4f0c59118513c",
+"by": "Prasad_bhushi (CC BY)",
+"source": "https://sketchfab.com/3d-models/hyundai-santro-xing-36b682c730644263b395ff9ab9e6c249"
+},
+{
+"brand": "hyundai",
+"models": [
+"Eon"
+],
+"years": "2011-19",
+"file": "hyundai-eon.car",
+"kb": 374,
+"sha256": "7059a02d82d4488b57b6f97ed17edabed46128ce4588814afebfa607dab122ec",
+"by": "paplulol704 (CC BY)",
+"source": "https://sketchfab.com/3d-models/hyundai-eon-car-26fb9de33a964c3487457a54cddd5276"
+},
+{
+"brand": "hyundai",
+"models": [
+"Aura"
+],
+"years": "2020-",
+"file": "hyundai-aura.car",
+"kb": 338,
+"sha256": "29a9c5f0cb5368a8c64f73e9485cb2ee18008d274fd75845034bcd4579d71f40",
+"by": "L95XP (CC BY)",
+"source": "https://sketchfab.com/3d-models/hyundai-i10-aura-064ab4fa32104628890b4b130c4db143"
+},
+{
+"brand": "hyundai",
+"models": [
+"i10"
+],
+"years": "2007-10",
+"file": "hyundai-i10-2007.car",
+"kb": 617,
+"sha256": "72dfafaefff01025e1fdf25aa39f5a29fa28e932c67d035cec95a148d7a17645",
+"by": "teenlin3 (CC BY)",
+"source": "https://sketchfab.com/3d-models/hyundai-i10-2009-895ec00fe5024a2d847eaa112f87c826"
+},
+{
+"brand": "hyundai",
+"models": [
+"i10"
+],
+"years": "2010-17",
+"file": "hyundai-i10-2010.car",
+"kb": 631,
+"sha256": "98785ed2f2d079ca2564b5f82e363c6792d69ecc760210a92b699beedc785c6c",
+"by": "teenlin3 (CC BY)",
+"source": "https://sketchfab.com/3d-models/hyundai-i10-2012-b64ea1230b124a83be6eb7f006126d1f"
+},
+{
+"brand": "hyundai",
+"models": [
+"Grand i10"
+],
+"years": "2013-20",
+"file": "hyundai-grand-i10.car",
+"kb": 611,
+"sha256": "71955edd954e704868aec2926958f3cb0534d88e92ac2410aae11f1a3621bfb8",
+"by": "teenlin3 (CC BY)",
+"source": "https://sketchfab.com/3d-models/hyundai-i10-2014-27aa2ceb732648fabaaa1ee089ab0131"
+},
+{
+"brand": "hyundai",
+"models": [
+"Verna"
+],
+"years": "2006-11",
+"file": "hyundai-verna-2006.car",
+"kb": 594,
+"sha256": "42125d5e1846e4dbf1f52370e2e0849a7c5ae46eb4cfb749fb174a08bd32d827",
+"by": "teenlin3 (CC BY)",
+"source": "https://sketchfab.com/3d-models/2010-hyundai-verna-118e03b3288042c0b5e710741a3ba447"
+},
+{
+"brand": "hyundai",
+"models": [
+"Verna"
+],
+"years": "2011-17",
+"file": "hyundai-verna-2011.car",
+"kb": 428,
+"sha256": "65a9ae91bac836edceb88e5308effe8830fc5ec1fda2d931974e3e8214f59b92",
+"by": "Dave Bored SketchFab (CC BY)",
+"source": "https://sketchfab.com/3d-models/2013-hyundai-accent-8270bf067a5247f687b2d38b3b1eae39"
+},
+{
+"brand": "hyundai",
+"models": [
+"i20"
+],
+"years": "2014-20",
+"file": "hyundai-i20-2014.car",
+"kb": 403,
+"sha256": "a414dca4f5255ff1487bce23f98cb3f38a051c422f555bee13ebb247e9e07adc",
+"by": "zapkolenko07 (CC BY)",
+"source": "https://sketchfab.com/3d-models/hyundai-elite-i20-2017-870c26bc6abb4a608f0d23dea9ed6f1f"
+},
+{
+"brand": "toyota",
+"models": [
+"Innova"
+],
+"years": "2005-16",
+"file": "toyota-innova.car",
+"kb": 363,
+"sha256": "c3a8c89012cf692329b0fa673ab56e3b45932b514dfd2bed9465499ee192f3c7",
+"by": "boiledfish.vvti (CC BY)",
+"source": "https://sketchfab.com/3d-models/2013-2015-toyota-kijang-innova-25-v-kun40r-43a8142b29d542de817e9f64f5ec1846"
+},
+{
+"brand": "toyota",
+"models": [
+"Innova Crysta"
+],
+"years": "2016-",
+"file": "toyota-innova-crysta.car",
+"kb": 381,
+"sha256": "e7a96f0a89a2a7fdfd8a5e676f724d8b16ca1446ad401388f6ca6101abaa5c2b",
+"by": "Mind Illusion (CC BY)",
+"source": "https://sketchfab.com/3d-models/silver-toyota-innova-crysta-1e116ec328854156beac719ac051a472"
+},
+{
+"brand": "toyota",
+"models": [
+"Fortuner"
+],
+"years": "2021-",
+"file": "toyota-fortuner.car",
+"kb": 384,
+"sha256": "8a19c26f71305be25749c4020cf8f830a6a456269a34edd8fb50322f715242ac",
+"by": "Asadawut.Kaewma (CC BY)",
+"source": "https://sketchfab.com/3d-models/toyota-fortuner-2021-a70b997f11b7482e9affbf318a508f85"
+},
+{
+"brand": "toyota",
+"models": [
+"Etios"
+],
+"years": "2010-20",
+"file": "toyota-etios.car",
+"kb": 378,
+"sha256": "0b2b74acd8e2cc1fcae3157c7d901019fb577d9078720da19d0d6a78e823c070",
+"by": "GARAGISTA (CC BY)",
+"source": "https://sketchfab.com/3d-models/toyota-etios-sedan-2020-c83906e5609b4475bd37b178a9a269b6"
+},
+{
+"brand": "toyota",
+"models": [
+"Etios Liva"
+],
+"years": "2011-20",
+"file": "toyota-etios-liva.car",
+"kb": 370,
+"sha256": "c679f8496c346956a6b6d240b6bdf7864f30d03deacf5fc61d7ec41959695dd6",
+"by": "GARAGISTA (CC BY)",
+"source": "https://sketchfab.com/3d-models/toyota-etios-hatch-2020-b1ccdcad8db44a578bf44f7c5b2f9a1b"
+},
+{
+"brand": "toyota",
+"models": [
+"Etios Cross"
+],
+"years": "2014-20",
+"file": "toyota-etios-liva.car",
+"kb": 370,
+"sha256": "c679f8496c346956a6b6d240b6bdf7864f30d03deacf5fc61d7ec41959695dd6",
+"by": "GARAGISTA (CC BY)",
+"source": "https://sketchfab.com/3d-models/toyota-etios-hatch-2020-b1ccdcad8db44a578bf44f7c5b2f9a1b"
+},
+{
+"brand": "kia",
+"models": [
+"Seltos"
+],
+"years": "2019-23",
+"file": "kia-seltos.car",
+"kb": 265,
+"sha256": "3a81ac88fc60c87ece835b6598c93496c00b72e3700dfd962d477665b9db3613",
+"by": "Siddharth K (CC BY)",
+"source": "https://sketchfab.com/3d-models/kia-seltos-sx-tgdi-2021-7b57354723d945cd864cda2cf0f5447d"
+},
+{
+"brand": "kia",
+"models": [
+"Sonet"
+],
+"years": "2020-23",
+"file": "kia-sonet.car",
+"kb": 403,
+"sha256": "399bedb0a15a7b0e441f6e18222892c311348ab56641c92c37fe3e3d249e3dd5",
+"by": "UZBEK 3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/kia-sonet-2023-2404c3131b7e439ebb41d0d664044f15"
+},
+{
+"brand": "kia",
+"models": [
+"Syros"
+],
+"years": "2025-",
+"file": "kia-syros.car",
+"kb": 619,
+"sha256": "93de71309506b5993e6207d2001d48cb2cc3a9d29fb5edc6780fbb27ce03132a",
+"by": "teenlin3 (CC BY)",
+"source": "https://sketchfab.com/3d-models/kia-syros-8a10dec603454a93ac61c422ec3a32db"
+},
+{
+"brand": "skoda",
+"models": [
+"Karoq"
+],
+"years": "2020-21",
+"file": "skoda-karoq.car",
+"kb": 338,
+"sha256": "6d4313d72278b6be4dc6487663d3c51446ea81197c4b436aefdca93a476d9720",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2019-skoda-karoq-7e359874ebe744158eddc37c9da8f487"
+},
+{
+"brand": "skoda",
+"models": [
+"Superb"
+],
+"years": "2009-15",
+"file": "skoda-superb-2009.car",
+"kb": 369,
+"sha256": "a441e6298657d7f197e36c9c24558e07be4fb4f1253274132f38ae1cd0d428fd",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2009-skoda-superb-53dfe733a62a4a419a7e50ae1f58b54f"
+},
+{
+"brand": "skoda",
+"models": [
+"Superb"
+],
+"years": "2016-23",
+"file": "skoda-superb-2016.car",
+"kb": 317,
+"sha256": "ce6e4a0babf9b1d1b55d1b1402df1f432bae58f3cb659d947a0bcb6a66b0107e",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2017-skoda-superb-2da5059c3068448b9541eafb930a45a0"
+},
+{
+"brand": "volkswagen",
+"models": [
+"Polo"
+],
+"years": "2010-22",
+"file": "volkswagen-polo.car",
+"kb": 312,
+"sha256": "6d00acc4df41a3b34b5ba7747fa1af799b27e7822a9a797109955440442cfa72",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/2016-volkswagen-polo-bab77902c638427bb85e68b6762a481f"
+},
+{
+"brand": "renault",
+"models": [
+"Duster (2012-22)"
+],
+"years": "2012-19",
+"file": "renault-duster.car",
+"kb": 393,
+"sha256": "72674931e0cc652ffaa8fe8f57a9394c67a47a4175a98dcd87328d40bfc4a044",
+"by": "Nieve5677 (CC BY)",
+"source": "https://sketchfab.com/3d-models/renault-duster-7160027cdbd34b8782d43d870d72736e"
+},
+{
+"brand": "nissan",
+"models": [
+"Micra"
+],
+"years": "2010-17",
+"file": "nissan-micra.car",
+"kb": 337,
+"sha256": "5d9cfeab610ee9351763a6eba7970d717dd83ec0b4488d7183970f61dc5a81bd",
+"by": "BHP3D (CC BY)",
+"source": "https://sketchfab.com/3d-models/nissan-micra-4920e8c5856848afb577d8a022fe5980"
+},
+{
+"brand": "jeep",
+"models": [
+"Compass"
+],
+"years": "2021-",
+"file": "jeep-compass.car",
+"kb": 436,
+"sha256": "e6f859801b0017a0f97b30ee35a9673cf4b58339992a388e5eed145a39563ce9",
+"by": "Nieve5677 (CC BY)",
+"source": "https://sketchfab.com/3d-models/jeep-compass-limited-2022-6bafa70ee29243ab8205cb54b109a9fe"
+},
+{
+"brand": "jeep",
+"models": [
+"Meridian"
+],
+"years": "2022-",
+"file": "jeep-meridian.car",
+"kb": 604,
+"sha256": "bc7d75c7b46eae44826f2eefa65a1c46fa8c0bb850229291e788dffd01d67805",
+"by": "teenlin3 (CC BY)",
+"source": "https://sketchfab.com/3d-models/jeep-commander-2022-bee9b5828cba4b5fa796ed74d0d5c2ea"
+},
+{
+"brand": "jeep",
+"models": [
+"Wrangler"
+],
+"years": "2019-",
+"file": "jeep-wrangler.car",
+"kb": 439,
+"sha256": "aebcbcd4fd8777a09a92a141a64f4dcea3ee1d47b067a711468b06cc74b99f7e",
+"by": "tonielpro520 (CC BY)",
+"source": "https://sketchfab.com/3d-models/2021-jeep-wrangler-49a2914dff81428998a76a3043487404"
+},
+{
+"brand": "renault",
+"models": [
+"Kiger"
+],
+"years": "2021-",
+"file": "renault-kiger.car",
+"kb": 427,
+"sha256": "efcbece669cbf1d516d4ba5160bc3e05844bf95d3d37644e4d9da8bd6d8615f5",
+"by": "tonielpro520 (CC BY)",
+"source": "https://sketchfab.com/3d-models/2021-renault-kiger-fb401251d4e24430a49e85df60616ed2"
+}
+]
+}
